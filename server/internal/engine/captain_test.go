@@ -269,8 +269,7 @@ func TestChemistryHelpsRunning(t *testing.T) {
 	stats := func(linked bool) (twosPerBall, runOutsPerAttempt float64) {
 		twos, ros, balls, attempts := 0, 0, 0, 0
 		for i := 0; i < 3000; i++ {
-			rng := rand.New(rand.NewSource(int64(i + 1)))
-			_, evs := measureInnings(rng, build("b", linked), build("o", false), PitchBalanced, false)
+			_, evs := measureInnings(int64(i+1), build("b", linked), build("o", false), PitchBalanced, false)
 			for _, e := range evs {
 				if !e.Legal {
 					continue
@@ -312,7 +311,7 @@ func TestRivalEdge(t *testing.T) {
 				bowl.Rivals[c.PlayerID+"|"+b.PlayerID] = n
 			}
 		}
-		_, evs := measureInnings(rand.New(rand.NewSource(3)), bat, bowl, PitchBalanced, false)
+		_, evs := measureInnings(3, bat, bowl, PitchBalanced, false)
 		for _, e := range evs {
 			if e.Rivalry {
 				return true

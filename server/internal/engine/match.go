@@ -5,13 +5,9 @@ import (
 	"math/rand"
 )
 
-// Seeds for the parts of a match that are simulated separately, so each is
-// deterministic given the match seed and the decisions made before it.
-const (
-	secondInningsSalt = 0x2545F4914F6CDD1D
-	superOverSalt     = 0x61C8864680B583EB
-	autoCallSalt      = 0x1B873593
-)
+// Salt for the captains' automatic plan choices. Innings draw their
+// randomness from the match seed by position (see dice.go).
+const autoCallSalt = 0x1B873593
 
 // OverCall records both captains' choices for one over.
 type OverCall struct {
@@ -110,12 +106,14 @@ func SimulateFirstInnings(seed int64, home, away Lineup, toss TossResult) (First
 	secondSide := map[string]string{"home": "away", "away": "home"}[firstSide]
 
 	mem := newMemory()
-	inn, balls := playInnings(rng, &inningsCtx{
-		innings: 0, batting: sideLineup(home, away, firstSide), bowling: sideLineup(home, away, secondSide),
-		batSide: firstSide, bowlSide: secondSide, target: -1, pitch: pitch, cond: CondClear,
-		batCall: sideLineup(home, away, firstSide).BatPlan, bowlCall: sideLineup(home, away, secondSide).BowlPlan,
-		mem: mem, overs: OversPerInnings, maxWickets: MaxWickets,
-	})
+	batting, bowling := sideLineup(home, away, firstSide), sideLineup(home, away, secondSide)
+	inn, balls, err := playInnings(InningsSetup{
+		Seed: seed, Innings: 0, BatSide: firstSide, BowlSide: secondSide, Target: -1, Pitch: pitch, Cond: CondClear,
+		BatCall: batting.BatPlan, BowlCall: bowling.BowlPlan, Overs: OversPerInnings, MaxWickets: MaxWickets, Mem: mem,
+	}, batting, bowling)
+	if err != nil {
+		return FirstInnings{}, err
+	}
 	return FirstInnings{
 		Toss: toss, Pitch: pitch, Conditions: ConditionsForSeed(seed),
 		FirstSide: firstSide, SecondSide: secondSide, Innings: inn, Balls: balls, Memory: mem,
@@ -139,13 +137,13 @@ func SimulateSecondInnings(seed int64, home, away Lineup, fi FirstInnings, homeC
 	} else {
 		mem = mem.clone()
 	}
-	rng := rand.New(rand.NewSource(seed ^ secondInningsSalt))
-	inn2, balls2 := playInnings(rng, &inningsCtx{
-		innings: 1, batting: chasing, bowling: defending,
-		batSide: fi.SecondSide, bowlSide: fi.FirstSide, target: fi.Target(), pitch: fi.Pitch, cond: fi.Conditions,
-		batCall: calls[fi.SecondSide], bowlCall: calls[fi.FirstSide],
-		mem: mem, overs: OversPerInnings, maxWickets: MaxWickets,
-	})
+	inn2, balls2, err := playInnings(InningsSetup{
+		Seed: seed, Innings: 1, BatSide: fi.SecondSide, BowlSide: fi.FirstSide, Target: fi.Target(), Pitch: fi.Pitch, Cond: fi.Conditions,
+		BatCall: calls[fi.SecondSide], BowlCall: calls[fi.FirstSide], Overs: OversPerInnings, MaxWickets: MaxWickets, Mem: mem,
+	}, chasing, defending)
+	if err != nil {
+		return MatchResult{}, err
+	}
 	res := MatchResult{Toss: fi.Toss, Pitch: fi.Pitch, Conditions: fi.Conditions}
 	res.Innings[0], res.Innings[1] = fi.Innings, inn2
 	res.Balls = append(append([]BallEvent(nil), fi.Balls...), balls2...)
@@ -278,12 +276,19 @@ func SimulateSuperOver(seed int64, home, away Lineup, res MatchResult, homePicks
 		}
 		return l
 	}
-	rng := rand.New(rand.NewSource(seed ^ superOverSalt))
 	mem := newMemory()
-	a, ballsA := playInnings(rng, &inningsCtx{innings: 2, batting: so(first, true), bowling: so(second, false), batSide: first, bowlSide: second,
-		target: -1, pitch: res.Pitch, cond: res.Conditions, mem: mem, overs: 1, maxWickets: SuperOverWickets, superOver: true})
-	b, ballsB := playInnings(rng, &inningsCtx{innings: 3, batting: so(second, true), bowling: so(first, false), batSide: second, bowlSide: first,
-		target: a.Runs + 1, pitch: res.Pitch, cond: res.Conditions, mem: mem, overs: 1, maxWickets: SuperOverWickets, superOver: true})
+	superOver := func(innings int, bat, bowl string, target int) InningsSetup {
+		return InningsSetup{Seed: seed, Innings: innings, BatSide: bat, BowlSide: bowl, Target: target, Pitch: res.Pitch,
+			Cond: res.Conditions, Overs: 1, MaxWickets: SuperOverWickets, SuperOver: true, Mem: mem}
+	}
+	a, ballsA, err := playInnings(superOver(2, first, second, -1), so(first, true), so(second, false))
+	if err != nil {
+		return res, err
+	}
+	b, ballsB, err := playInnings(superOver(3, second, first, a.Runs+1), so(second, true), so(first, false))
+	if err != nil {
+		return res, err
+	}
 
 	out := &SuperOverResult{Innings: [2]InningsResult{a, b}, Picks: picks}
 	bound := func(inns ...InningsResult) int {
