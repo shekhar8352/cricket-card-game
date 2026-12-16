@@ -37,16 +37,13 @@ func roundTrip(t *testing.T, s *InningsState) *InningsState {
 // the state as JSON before every over.
 func playThrough(t *testing.T, setup InningsSetup, bat, bowl Lineup, reload bool) ([]BallEvent, InningsResult) {
 	t.Helper()
-	s := NewInnings(setup, bat, bowl)
+	s := mustInnings(t, setup, bat, bowl)
 	var evs []BallEvent
 	for !s.Done() {
 		if reload {
 			s = roundTrip(t, s)
 		}
-		e, err := s.PlayOver(bat, bowl, OverInput{})
-		if err != nil {
-			t.Fatal(err)
-		}
+		e := playOver(t, s, bat, bowl, OverInput{})
 		evs = append(evs, e...)
 	}
 	return evs, s.Result(bat, bowl)
@@ -76,13 +73,10 @@ func TestResumeMatchesOneGo(t *testing.T) {
 func TestStepEndsMidOver(t *testing.T) {
 	for seed := int64(1); seed <= 500; seed++ {
 		bat, bowl := makeXI("h", 0), makeXI("a", 0)
-		s := NewInnings(chaseSetup(seed, 8), bat, bowl)
+		s := mustInnings(t, chaseSetup(seed, 8), bat, bowl)
 		var evs []BallEvent
 		for !s.Done() {
-			e, err := s.PlayOver(bat, bowl, OverInput{})
-			if err != nil {
-				t.Fatal(err)
-			}
+			e := playOver(t, s, bat, bowl, OverInput{})
 			evs = append(evs, e...)
 		}
 		legalInLast, legal := 0, 0
@@ -98,7 +92,7 @@ func TestStepEndsMidOver(t *testing.T) {
 		if legalInLast == BallsPerOver || s.Runs < 8 {
 			continue // ended on an over boundary, or fell short
 		}
-		if _, err := s.PlayOver(bat, bowl, OverInput{}); err == nil {
+		if _, err := s.Play(bat, bowl, OverInput{}); err == nil {
 			t.Fatal("PlayOver after the target was reached should fail")
 		}
 		r := s.Result(bat, bowl)
@@ -115,14 +109,11 @@ func TestStepEndsMidOver(t *testing.T) {
 func TestPressureCarriesAcrossOvers(t *testing.T) {
 	for seed := int64(1); seed <= 2000; seed++ {
 		bat, bowl := makeXI("h", 0), makeXI("a", 0)
-		s := NewInnings(firstInningsSetup(seed), bat, bowl)
+		s := mustInnings(t, firstInningsSetup(seed), bat, bowl)
 		var prev []BallEvent
 		for !s.Done() {
 			s = roundTrip(t, s)
-			e, err := s.PlayOver(bat, bowl, OverInput{})
-			if err != nil {
-				t.Fatal(err)
-			}
+			e := playOver(t, s, bat, bowl, OverInput{})
 			streak := 0
 			for i := len(prev) - 1; i >= 0; i-- {
 				if !prev[i].Legal || prev[i].Runs != 0 || prev[i].Dismissal != nil {
@@ -153,10 +144,8 @@ func TestSuperOverRunsOutOfBatters(t *testing.T) {
 		bowl.Tactics = Tactics{FieldPlan: []FieldPlan{FieldAttack}}
 		setup := InningsSetup{Seed: seed, Innings: 2, BatSide: "home", BowlSide: "away", Target: -1,
 			Pitch: PitchGreen, Overs: 1, MaxWickets: SuperOverWickets, SuperOver: true}
-		s := NewInnings(setup, bat, bowl)
-		if _, err := s.PlayOver(bat, bowl, OverInput{}); err != nil {
-			t.Fatal(err)
-		}
+		s := mustInnings(t, setup, bat, bowl)
+		playOver(t, s, bat, bowl, OverInput{})
 		if s.Wickets < SuperOverWickets {
 			continue
 		}
@@ -180,11 +169,8 @@ func TestOverInputOverridesPlan(t *testing.T) {
 	bat, bowl := makeXI("h", 0), makeXI("a", 0)
 	setup := firstInningsSetup(5)
 	setup.BatCall, setup.BowlCall = CallWicketsHand, CallHunt
-	s := NewInnings(setup, bat, bowl)
-	evs, err := s.PlayOver(bat, bowl, OverInput{Approach: ApproachAttack, Field: FieldDefend})
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := mustInnings(t, setup, bat, bowl)
+	evs := playOver(t, s, bat, bowl, OverInput{Bat: &SideCall{Approach: ApproachAttack}, Bowl: &SideCall{Field: FieldDefend}})
 	for _, e := range evs {
 		if e.Approach != "attack" || e.Field != "defend" || e.Counter != "Holing out" {
 			t.Fatalf("ball %d: approach %q field %q counter %q", e.Seq, e.Approach, e.Field, e.Counter)
@@ -241,11 +227,12 @@ func TestOldBreakStateResumes(t *testing.T) {
 func BenchmarkPlayInnings(b *testing.B) {
 	bat, bowl := makeXI("h", 0), makeXI("a", 0)
 	for i := 0; i < b.N; i++ {
-		s := NewInnings(firstInningsSetup(int64(i)), bat, bowl)
-		for !s.Done() {
-			if _, err := s.PlayOver(bat, bowl, OverInput{}); err != nil {
-				b.Fatal(err)
-			}
+		s, err := NewInnings(firstInningsSetup(int64(i)), bat, bowl)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if _, err := s.PlayToEnd(bat, bowl); err != nil {
+			b.Fatal(err)
 		}
 	}
 }
@@ -256,20 +243,17 @@ func TestExplicitCallKeepsOtherDecisions(t *testing.T) {
 	overs, strokes := 0, 0
 	for seed := int64(1); seed <= 500; seed++ {
 		bat, bowl := makeXI("h", 0), makeXI("a", 0)
-		auto := NewInnings(firstInningsSetup(seed), bat, bowl)
-		byBat := NewInnings(firstInningsSetup(seed), bat, bowl)
-		byField := NewInnings(firstInningsSetup(seed), bat, bowl)
+		auto := mustInnings(t, firstInningsSetup(seed), bat, bowl)
+		byBat := mustInnings(t, firstInningsSetup(seed), bat, bowl)
+		byField := mustInnings(t, firstInningsSetup(seed), bat, bowl)
 		for !auto.Done() {
-			want, err := auto.PlayOver(bat, bowl, OverInput{})
-			if err != nil {
-				t.Fatal(err)
-			}
+			want := playOver(t, auto, bat, bowl, OverInput{})
 			call := auto.Calls[len(auto.Calls)-1]
 			if call.Masterstroke != "" {
 				strokes++
 			}
-			gotBat, _ := byBat.PlayOver(bat, bowl, OverInput{Approach: call.Approach})
-			gotField, _ := byField.PlayOver(bat, bowl, OverInput{Field: call.Field})
+			gotBat := playOver(t, byBat, bat, bowl, OverInput{Bat: &SideCall{Approach: call.Approach, Stroke: call.MasterstrokeBy == "bat"}})
+			gotField := playOver(t, byField, bat, bowl, OverInput{Bowl: &SideCall{Field: call.Field, Stroke: call.MasterstrokeBy == "bowl"}})
 			if !reflect.DeepEqual(want, gotBat) {
 				t.Fatalf("seed %d over %d: calling the captain's own approach changed the over", seed, call.Over+1)
 			}

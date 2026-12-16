@@ -82,10 +82,11 @@ func TestDecisionLeverage(t *testing.T) {
 	p("best plan pair vs captain: %+.1f points", (rows[0].win-base)*100)
 
 	// 3. Per-over reads: the most a call every over could be worth with
-	// today's numbers. The bot's calls are drawn at random each match (one
-	// approach per phase, one field per phase); home answers each with the
-	// best reply (it reads the bot perfectly), the worst reply, always
-	// balanced, or at random.
+	// today's numbers, played one decision at a time through Play. The bot's
+	// calls are drawn at random each match (one approach per phase, one
+	// field per phase); home answers each with the best reply (it reads the
+	// bot perfectly), the worst reply, always balanced, or at random.
+	// Masterstrokes stay with the captains where they are legal calls.
 	p("\n## 3. A call every over, with today's numbers")
 	m := StrategyMatrix(3000)
 	p("runs per innings, approach (rows) vs field (columns): defend / balanced / attack")
@@ -110,6 +111,36 @@ func TestDecisionLeverage(t *testing.T) {
 		p("home %d points weaker, %-8s every over: %5.1f%%", underdogGap, mode, under[mode]*100)
 	}
 	p("reading every over is worth about %.0f attribute points (vs balanced)", ratingEquivalent(ratingWin, gaps, readWin["read"]-readWin["balanced"]+0.5))
+
+	// The bot's edge on auto calls (spec 6): home leaves every call to its
+	// captain; the bot sees each auto call and answers it with the best reply.
+	captainOnly := homeWinRate(t, n, 600000, func(seed int64) (MatchResult, error) {
+		r, _, _, err := playCalls(seed, makeXI("h", 0), makeXI("a", 0), nil)
+		return r, err
+	})
+	fullRead := homeWinRate(t, n, 600000, func(seed int64) (MatchResult, error) {
+		r, _, _, err := playCalls(seed, makeXI("h", 0), makeXI("a", 0), botReads(1))
+		return r, err
+	})
+	shareRead := homeWinRate(t, n, 600000, func(seed int64) (MatchResult, error) {
+		r, _, _, err := playCalls(seed, makeXI("h", 0), makeXI("a", 0), botReads(BotReadShare))
+		return r, err
+	})
+	p("home's captain decides, away's captain decides: %5.1f%%", captainOnly*100)
+	p("home's captain decides, away reads every auto call: %5.1f%% (%+.1f points)", fullRead*100, (fullRead-captainOnly)*100)
+	p("home's captain decides, bot reads BotReadShare (%.2f) of auto calls: %5.1f%% (%+.1f points)", BotReadShare, shareRead*100, (shareRead-captainOnly)*100)
+	var overCalls, picks, homePicks float64
+	for i := 0; i < n; i++ {
+		_, oc, pk, err := playCalls(int64(700000+i), makeXI("h", 0), makeXI("a", 0), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		overCalls += float64(oc)
+		picks += float64(pk[0] + pk[1])
+		homePicks += float64(pk[0])
+	}
+	p("decision points per match: %.1f over calls (both sides call each), %.1f next-batter picks (%.1f for home)",
+		overCalls/float64(n), picks/float64(n), homePicks/float64(n))
 
 	// 4. Watching time and drama, captains deciding.
 	p("\n## 4. Match length and drama (today's playback timings)")
@@ -169,7 +200,7 @@ func botFlow(seed int64, home, away Lineup, homeBat, homeBowl BreakCall) (MatchR
 	return SimulateSuperOver(seed, home, away, res, AutoSuperOverPicks(home), AutoSuperOverPicks(away))
 }
 
-// readFlow fixes both sides' calls for every over. The bot draws one
+// readFlow gives both sides' calls for every over. The bot draws one
 // approach and one field per phase at random; home replies per mode.
 func readFlow(seed int64, home, away Lineup, mode string, m []MatrixCell) (MatchResult, error) {
 	rng := rand.New(rand.NewSource(seed ^ 0x5bd1e995))
@@ -231,9 +262,104 @@ func readFlow(seed int64, home, away Lineup, mode string, m []MatrixCell) (Match
 		botField[o] = botFieldPhase[PhaseOf(o)]
 		homeField[o] = field(botApp[PhaseOf(o)])
 	}
-	home.Tactics = Tactics{BatApproach: homeApp[:], FieldPlan: homeField[:]}
-	away.Tactics = Tactics{BatApproach: botApp[:], FieldPlan: botField[:]}
-	return Simulate(seed, home, away, TossResult{})
+	r, _, _, err := playCalls(seed, home, away, func(st *InningsState, bat, bowl Lineup, homeBats bool) OverInput {
+		o := st.Over
+		if homeBats {
+			return withStrokes(st, bat, bowl, OverInput{Bat: &SideCall{Approach: homeApp[PhaseOf(o)]}, Bowl: &SideCall{Field: botField[o]}})
+		}
+		return withStrokes(st, bat, bowl, OverInput{Bat: &SideCall{Approach: botApp[PhaseOf(o)]}, Bowl: &SideCall{Field: homeField[o]}})
+	})
+	return r, err
+}
+
+// withStrokes leaves each side's masterstroke timing to its captain where
+// the captain's choice is a legal call.
+func withStrokes(st *InningsState, bat, bowl Lineup, in OverInput) OverInput {
+	batOpt, bowlOpt := st.StrokeOptions(bat, bowl)
+	in.Bat.Stroke = batOpt != "" && st.AutoCall(bat, bowl, "bat").Stroke
+	in.Bowl.Stroke = bowlOpt != "" && st.AutoCall(bat, bowl, "bowl").Stroke
+	return in
+}
+
+// botReads: home's calls are left to its captain; away reads a share of
+// them (BotCall) and plays the best reply.
+func botReads(share float64) func(st *InningsState, bat, bowl Lineup, homeBats bool) OverInput {
+	return func(st *InningsState, bat, bowl Lineup, homeBats bool) OverInput {
+		if homeBats {
+			call, _ := st.botCall(bat, bowl, "bowl", true, share)
+			return OverInput{Bowl: call}
+		}
+		call, _ := st.botCall(bat, bowl, "bat", true, share)
+		return OverInput{Bat: call}
+	}
+}
+
+// playCalls plays a match one decision at a time: call gives each over's
+// calls (nil, or a nil side, leaves them to the captains) and every
+// next-batter pick goes to the default. A tie stays a tie. It returns the
+// over calls made and the picks raised for home and away.
+func playCalls(seed int64, home, away Lineup, call func(st *InningsState, bat, bowl Lineup, homeBats bool) OverInput) (MatchResult, int, [2]int, error) {
+	var picks [2]int
+	rng := rand.New(rand.NewSource(seed))
+	pitch := PitchForSeed(seed)
+	winner := "away"
+	if rng.Intn(2) == 0 {
+		winner = "home"
+	}
+	decision := sideLineup(home, away, winner).TossPref
+	if decision == "" {
+		decision = captainToss(rng, *CaptainOf(sideLineup(home, away, winner)), pitch)
+	}
+	first := "away"
+	if (winner == "home") == (decision == "bat") {
+		first = "home"
+	}
+	second := map[string]string{"home": "away", "away": "home"}[first]
+	mem := newMemory()
+	overCalls := 0
+	var inns [2]InningsResult
+	for i, side := range []string{first, second} {
+		bat, bowl := sideLineup(home, away, side), sideLineup(home, away, map[string]string{"home": "away", "away": "home"}[side])
+		setup := InningsSetup{Seed: seed, Innings: i, BatSide: side, BowlSide: map[string]string{"home": "away", "away": "home"}[side],
+			Target: -1, Pitch: pitch, Cond: CondClear, BatCall: bat.BatPlan, BowlCall: bowl.BowlPlan,
+			Overs: OversPerInnings, MaxWickets: MaxWickets, Mem: mem}
+		if i == 1 {
+			setup.Target, setup.Cond, setup.BatCall, setup.BowlCall = inns[0].Runs+1, ConditionsForSeed(seed), CallCaptain, CallCaptain
+		}
+		st, err := NewInnings(setup, bat, bowl)
+		if err != nil {
+			return MatchResult{}, 0, picks, err
+		}
+		for !st.Done() {
+			d := st.Pending(bat, bowl)
+			switch {
+			case d != nil && d.Kind == DecisionNextBatter:
+				if side == "home" {
+					picks[0]++
+				} else {
+					picks[1]++
+				}
+				if err := st.SetNextBatter(bat, ""); err != nil {
+					return MatchResult{}, 0, picks, err
+				}
+				continue
+			case d != nil:
+				overCalls++
+			}
+			in := OverInput{}
+			if d != nil && call != nil {
+				in = call(st, bat, bowl, side == "home")
+			}
+			if _, err := st.Play(bat, bowl, in); err != nil {
+				return MatchResult{}, 0, picks, err
+			}
+		}
+		inns[i] = st.Result(bat, bowl)
+	}
+	res := MatchResult{}
+	res.Innings = inns
+	res.Winner, res.Margin = decide(first, second, inns[0], inns[1])
+	return res, overCalls, picks, nil
 }
 
 func homeWinRate(t *testing.T, n int, seedBase int64, play func(seed int64) (MatchResult, error)) float64 {

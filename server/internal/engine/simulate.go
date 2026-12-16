@@ -41,14 +41,13 @@ func plural(n int) string {
 // playInnings plays a whole innings with every call left to fixed plans,
 // game plans and captains.
 func playInnings(setup InningsSetup, batting, bowling Lineup) (InningsResult, []BallEvent, error) {
-	s := NewInnings(setup, batting, bowling)
-	var events []BallEvent
-	for !s.Done() {
-		evs, err := s.PlayOver(batting, bowling, OverInput{})
-		if err != nil {
-			return InningsResult{}, nil, err
-		}
-		events = append(events, evs...)
+	s, err := NewInnings(setup, batting, bowling)
+	if err != nil {
+		return InningsResult{}, nil, err
+	}
+	events, err := s.PlayToEnd(batting, bowling)
+	if err != nil {
+		return InningsResult{}, nil, err
 	}
 	return s.Result(batting, bowling), events, nil
 }
@@ -320,10 +319,30 @@ func resolveWicketChance(rng *rand.Rand, ev BallEvent, striker, bowler *Card, ba
 }
 
 func pickDismissalKind(rng *rand.Rand, bt BowlType, movement int, aggressive bool, seamEdges int) DismissalType {
-	type pair struct {
-		k DismissalType
-		w int
+	ps := dismissalWeights(bt, movement, aggressive, seamEdges)
+	total := 0
+	for _, p := range ps {
+		total += p.w
 	}
+	r := rng.Intn(total)
+	acc := 0
+	for _, p := range ps {
+		acc += p.w
+		if r < acc {
+			return p.k
+		}
+	}
+	return DismissCaught
+}
+
+type dismissalWeight struct {
+	k DismissalType
+	w int
+}
+
+// dismissalWeights is how a wicket ball's dismissals are shared out.
+func dismissalWeights(bt BowlType, movement int, aggressive bool, seamEdges int) []dismissalWeight {
+	type pair = dismissalWeight
 	var ps []pair
 	if bt == BowlPace {
 		ps = []pair{{DismissBowled, 18}, {DismissLBW, 14}, {DismissCaughtWK, 30}, {DismissCaught, 32}, {DismissCaughtBowl, 6}}
@@ -351,19 +370,7 @@ func pickDismissalKind(rng *rand.Rand, bt BowlType, movement int, aggressive boo
 			}
 		}
 	}
-	total := 0
-	for _, p := range ps {
-		total += p.w
-	}
-	r := rng.Intn(total)
-	acc := 0
-	for _, p := range ps {
-		acc += p.w
-		if r < acc {
-			return p.k
-		}
-	}
-	return DismissCaught
+	return ps
 }
 
 func tryRunOut(rng *rand.Rand, striker, non, bowler *Card, bowling Lineup, zone Zone, runs int, tight bool, wk *Card, link int) *Dismissal {

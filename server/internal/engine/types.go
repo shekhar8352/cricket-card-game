@@ -214,6 +214,7 @@ type BallEvent struct {
 	FreeHit         bool       `json:"freeHit,omitempty"`
 	Masterstroke    string     `json:"masterstroke,omitempty"`   // name of a masterstroke active this over
 	MasterstrokeBy  string     `json:"masterstrokeBy,omitempty"` // "bat" or "bowl"
+	BowlStroke      string     `json:"bowlStroke,omitempty"`     // the bowling side's masterstroke when both sides play one
 	Chemistry       int        `json:"chemistry,omitempty"`      // link level 0-3 between the two batters
 	Rivalry         bool       `json:"rivalry,omitempty"`        // the bowler "has his number"
 	Score           int        `json:"score"`

@@ -176,3 +176,72 @@ func DefaultBattingOrder(cards []Card) []string {
 	}
 	return order
 }
+
+// bowlingQuota is how many overs each eligible bowler bowls in an innings:
+// 2 for each bowler, 1 for the all-rounder (see ValidateBowlingPlan).
+func bowlingQuota(l Lineup) map[string]int {
+	q := map[string]int{}
+	for _, c := range l.Cards {
+		switch c.Role {
+		case RoleBOWL:
+			q[c.ID] = 2
+		case RoleAR:
+			q[c.ID] = 1
+		}
+	}
+	return q
+}
+
+// BowlerOptions lists, in l.Cards order, who can legally bowl the next over
+// after the overs in bowled: overs left, not the previous over's bowler, and
+// a legal order must still exist for the overs after it.
+func BowlerOptions(l Lineup, bowled []string) []string {
+	if len(bowled) >= OversPerInnings {
+		return nil
+	}
+	left := bowlingQuota(l)
+	for _, id := range bowled {
+		left[id]--
+	}
+	prev := ""
+	if len(bowled) > 0 {
+		prev = bowled[len(bowled)-1]
+	}
+	var opts []string
+	for _, c := range l.Cards {
+		if left[c.ID] <= 0 || c.ID == prev {
+			continue
+		}
+		left[c.ID]--
+		if canFinish(left, c.ID, OversPerInnings-len(bowled)-1) {
+			opts = append(opts, c.ID)
+		}
+		left[c.ID]++
+	}
+	return opts
+}
+
+// canFinish reports whether slots overs can be bowled using up exactly the
+// overs left, with nobody bowling two in a row (prev bowled the last one).
+func canFinish(left map[string]int, prev string, slots int) bool {
+	if slots == 0 {
+		for _, n := range left {
+			if n != 0 {
+				return false
+			}
+		}
+		return true
+	}
+	for id, n := range left {
+		if n <= 0 || id == prev {
+			continue
+		}
+		left[id]--
+		ok := canFinish(left, id, slots-1)
+		left[id]++
+		if ok {
+			return true
+		}
+	}
+	return false
+}
