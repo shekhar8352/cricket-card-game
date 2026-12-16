@@ -3,7 +3,7 @@ import { PlanOvers } from '../components/match/GamePlanPicker'
 import { ArenaBadge } from '../components/trophy/ArenaBadge'
 import { useQuery } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
-import { Calculator, Clock, Crown, Dice5, Eye, Gauge, Layers, Link2, ListChecks, Lock, Scale, Shield, ShieldAlert, Sparkles, Star, Swords, Trophy, Wind, Zap } from 'lucide-react'
+import { Calculator, Clock, Crown, Dice5, Eye, Gauge, Hand, Percent, Layers, Link2, ListChecks, Lock, Scale, Shield, ShieldAlert, Sparkles, Star, Swords, Trophy, Wind, Zap } from 'lucide-react'
 import { CAPTAINCY_ATTRS } from '../lib/captaincy'
 import { api } from '../api/client'
 import { Panel } from '../components/ui/chrome'
@@ -28,6 +28,8 @@ const OUTCOMES: { key: Outcome; label: string; color: string }[] = [
 const TOC = [
   ['overview', 'The short version'],
   ['flow', 'How a match runs'],
+  ['calls', 'Calls every over'],
+  ['winchance', 'Win chance'],
   ['ball', 'One ball, step by step'],
   ['strategy', 'Strategy: approach & field'],
   ['conditions', 'Pitch, matchups, pressure'],
@@ -73,6 +75,8 @@ export function EnginePage() {
           <>
             <Overview m={m} />
             <Flow m={m} />
+            <Calls m={m} />
+            <WinChance m={m} />
             <OneBall m={m} />
             <Strategy m={m} />
             <Conditions m={m} />
@@ -238,7 +242,7 @@ function Flow({ m }: { m: EngineModel }) {
           ['Pitch revealed', 'Both captains see the pitch report before choosing a lineup, so you can pick players who suit it.'],
           ['Lineups locked', 'Each side locks 7 players (3 batters, 1 keeper, 1 all-rounder, 2 bowlers), a captain, a batting order and who bowls each over.'],
           ['Toss', 'A 50/50 coin flip from the seed. The winning captain decides to bat or chase, reading the pitch if they are sharp enough.'],
-          ['First innings', `${f.overs} overs of ${f.ballsPerOver} legal balls. It ends after ${f.maxWickets} wickets or ${f.overs} overs. Overs 1–2 are the powerplay. Captains make a call every over.`],
+          ['First innings', `${f.overs} overs of ${f.ballsPerOver} legal balls. It ends after ${f.maxWickets} wickets or ${f.overs} overs. Overs 1–2 are the powerplay. Both sides make a call every over.`],
           ['Innings break', 'The match pauses. The second-innings conditions are revealed and each side makes a captain’s call, and may change its batting order (chasing) or bowling order (defending).'],
           ['Chase', 'The second innings ends the moment the target is passed. A tie goes to a Super Over.'],
           ['Result', 'Most runs wins. Equal scores is a tie. Then trophies, rewards and player of the match are worked out.'],
@@ -249,6 +253,47 @@ function Flow({ m }: { m: EngineModel }) {
           </li>
         ))}
       </ol>
+    </Section>
+  )
+}
+
+function Calls({ m }: { m: EngineModel }) {
+  const c = m.calls
+  const w = m.winChance
+  const pct = (x?: number) => (x == null ? '' : `${Math.round(x * 100)}%`)
+  const items: [string, string][] = [
+    ['Batting side', 'How to bat this over: Play safe, Balanced or Go big. Add your captain’s masterstroke when its condition is met.'],
+    ['Bowling side', 'Your field (Protect the rope, Balanced or Attack) and who bowls the next over. Bowlers are named an over ahead, so both sides know who is bowling when they call. Add your masterstroke when its condition is met.'],
+    ['Next batter', 'After a wicket, the batting side picks who goes in. The default is the next batter in the order.'],
+    ['Let my captain decide', 'One tap. Your captain follows your pre-match game plan if you set one, otherwise makes their own call.'],
+    ['The bot’s read', `A captain’s call is predictable. Against a bot, the bot reads ${c ? pct(c.botReadShare) : 'some'} of the calls you leave to your captain and answers them. The reveal marks every over it read. It doesn’t read calls you make yourself, or any call after you finish the match.`],
+    ['Timers', c
+      ? `Against people, you have ${c.overCallGraceSeconds} seconds for an over call and ${c.nextBatterGraceSeconds} seconds to pick a batter, counted from when the over’s balls finish playing. When time runs out, your captain decides. Miss ${c.missedInARow} calls in a row and your captain makes the rest. Against a bot there’s no timer, but if you leave a match for ${c.botIdleMinutes} minutes, your captain finishes it and the result counts.`
+      : 'Against people, each call has a timer. When it runs out, your captain decides.'],
+    ['Skip', 'Skip jumps to your next call. It never makes a call for you.'],
+    ['Finish the match', `Once the result is settled (your win chance below ${pct(w?.settledLow)} or above ${pct(w?.settledHigh)}), you can hand the rest of your calls to your captain. No penalty, and the bot gets no read. Against a person, they keep making their own calls.`],
+  ]
+  return (
+    <Section id="calls" icon={<Hand size={20} />} title="Calls every over" lede="Every over, both sides make a call at the same time. Neither sees the other’s call until the reveal, just before the over’s first ball.">
+      <dl className="grid sm:grid-cols-2 gap-3">
+        {items.map(([t, b]) => (
+          <div key={t} className="glass border border-border rounded-2xl p-4">
+            <dt className="font-bold">{t}</dt>
+            <dd className="text-muted text-sm mt-0.5">{b}</dd>
+          </div>
+        ))}
+      </dl>
+    </Section>
+  )
+}
+
+function WinChance({ m }: { m: EngineModel }) {
+  const w = m.winChance
+  if (!w) return null
+  return (
+    <Section id="winchance" icon={<Percent size={20} />} title="Win chance" lede="Matches played on calls show your chance of winning after every ball, as a percent and in plain words, like “about 6 in 10”.">
+      <p className="max-w-3xl">{w.method}</p>
+      <p className="max-w-3xl text-muted">The number stays between {w.shownMin}% and {w.shownMax}% until the result is certain, and the same match situation always gives the same number.</p>
     </Section>
   )
 }
@@ -386,7 +431,7 @@ function Strategy({ m }: { m: EngineModel }) {
       <div className="grid sm:grid-cols-2 gap-3">
         {m.counters.map((c) => (
           <Panel key={c.name} className="!p-4">
-            <p className="text-xs font-bold uppercase tracking-wider text-muted">{APPROACH[c.approach].label} batting vs {FIELD[c.field].label.toLowerCase()} field</p>
+            <p className="text-xs font-bold uppercase tracking-wider text-muted">{APPROACH[c.approach].label} against {FIELD[c.field].label}</p>
             <p className="font-display text-2xl font-bold text-cta">{c.name}</p>
             <p className="text-sm text-muted">{c.why}</p>
             <DeltaChips d={c.effect} />
@@ -422,10 +467,10 @@ function Strategy({ m }: { m: EngineModel }) {
         </tbody>
       </Table>
       <Panel className="!p-4 text-sm">
-        <b>Reading the table.</b> Against a defensive field, defensive batting scores most. Against an attacking field, attacking batting does. The fielding side wants the opposite, so each side guesses at the other. Balanced batting has the best worst case, which makes it the safe default.
+        <b>Reading the table.</b> Against Protect the rope, Play safe scores most. Against Attack, Go big does. The fielding side wants the opposite, so each side guesses at the other. Balanced batting has the best worst case, which makes it the safe default.
       </Panel>
 
-      <p className="text-sm text-muted">You never set these by hand: captains choose an approach and a field every over. See <a className="underline" href="#captains">Captains</a>.</p>
+      <p className="text-sm text-muted">In matches played on calls you pick the approach or field every over (see <a className="underline" href="#calls">Calls every over</a>). Any call you leave to your captain, and every call in older matches, is made by the captain. See <a className="underline" href="#captains">Captains</a>.</p>
     </Section>
   )
 }
@@ -567,7 +612,7 @@ function OddsCalculator({ m }: { m: EngineModel }) {
 function Captains({ m }: { m: EngineModel }) {
   const c = m.captain
   return (
-    <Section id="captains" icon={<Crown size={20} />} title="Captains" lede="You pick a captain; the captain makes every tactical call. Each player has captaincy ratings, and every call involves some chance, so a captain’s style tells you their tendencies but not their next move.">
+    <Section id="captains" icon={<Crown size={20} />} title="Captains" lede="You pick a captain; the captain makes every call you leave to them. Each player has captaincy ratings, and every call involves some chance, so a captain’s style tells you their tendencies but not their next move.">
       <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
         {CAPTAINCY_ATTRS.map((a) => (
           <Panel key={a.key} className="!p-4">
@@ -620,7 +665,7 @@ function Quirks({ m }: { m: EngineModel }) {
       <div className="grid md:grid-cols-2 gap-4">
         <Panel>
           <h3 className="font-bold">Powerplay (overs 1–{m.powerplay.overs})</h3>
-          <p className="text-sm text-muted mt-1">Only 2 fielders are allowed outside the ring. Defensive fields work at half strength (so does the Holing out counter), fielders can’t save grounded boundaries, and every ball gets:</p>
+          <p className="text-sm text-muted mt-1">Only 2 fielders are allowed outside the ring. Protect the rope works at half strength (so does the Holing out counter), fielders can’t save grounded boundaries, and every ball gets:</p>
           <DeltaChips d={m.powerplay.effect} />
         </Panel>
         <Panel>
@@ -822,10 +867,10 @@ function Fairness() {
   return (
     <Section id="fairness" icon={<Lock size={20} />} title="Fairness & bots">
       <ul className="space-y-3">
-        <li><b>Deterministic.</b> The seed is fixed when the match is created, before lineups are picked. The same seed, the same two lineups and the same break calls and Super Over picks always produce exactly the same match, which is why replays are identical. Captains’ choices are random only in the sense of being drawn from that seed.</li>
+        <li><b>Deterministic.</b> The seed is fixed when the match is created, before lineups are picked. The same seed, the same two lineups and the same over calls, next-batter picks, break calls and Super Over picks always produce exactly the same match, which is why replays are identical. Captains’ choices are random only in the sense of being drawn from that seed.</li>
         <li><b>Blind to players.</b> The engine only sees cards, captains, orders, the calls made and the pitch. It does not know which side is a person or a bot, how many trophies anyone has, or who is ahead. Nothing changes the odds to keep a match close.</li>
-        <li><b>Bots play by the same rules.</b> A bot’s cards are drawn from the rarities allowed in your arena, at levels typical for it, with up to ±5% random strength. Its trophy count is within 30 of yours. Its captain is one of its three best captains, chosen at random, and uses the same captain AI as yours.</li>
-        <li><b>Estimates on screen.</b> The live win predictor and “heading for” projection are rough guides worked out on your device from the score and the pitch’s par. They are not part of the engine and never affect the result.</li>
+        <li><b>Bots play by the same rules.</b> A bot’s cards are drawn from the rarities allowed in your arena, at levels typical for it, with up to ±5% random strength. Its trophy count is within 30 of yours. Its captain is one of its three best captains, chosen at random, and uses the same captain AI as yours. When you leave a call to your captain, it may also read that call, as described under Calls every over.</li>
+        <li><b>Estimates on screen.</b> In matches played on calls, the win chance comes from the engine (see Win chance). In older matches the win predictor, and in every match the “heading for” projection, are rough guides worked out on your device from the score and the pitch’s par. None of them affect the result.</li>
       </ul>
     </Section>
   )

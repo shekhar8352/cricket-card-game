@@ -30,7 +30,7 @@ export function HomePage() {
   const played = done.length
   const wins = done.filter((m) => m.winnerUserId === user?.id).length
   const streak = me.data?.streak
-  const paused = (hist.data ?? []).filter((m) => m.status === 'INNINGS_BREAK' || m.status === 'SUPER_OVER')
+  const paused = (hist.data ?? []).filter((m) => m.status === 'INNINGS_BREAK' || m.status === 'SUPER_OVER' || (m.status === 'AWAITING_CALL' && m.pending?.yourTurn))
 
   async function start(mode: 'bot' | 'pvp') {
     setBusy(mode)

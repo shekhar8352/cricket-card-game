@@ -6,16 +6,17 @@ export const PHASES = [
   { label: 'Death', overs: 'Over 5' },
 ] as const
 
+/** Call names as the spec gives them; the keys are the engine's wire values. */
 export const APPROACH: Record<Approach, { label: string; short: string; help: string }> = {
-  defend: { label: 'Defend', short: 'DEF', help: 'Protect wickets, work singles. Feasts on a defensive field, gets strangled by an attacking one.' },
-  balanced: { label: 'Balanced', short: 'BAL', help: 'The safe choice. Never great, never terrible.' },
-  attack: { label: 'Attack', short: 'ATT', help: 'Swing for boundaries. Big runs against an attacking field, but holes out to a defensive one.' },
+  defend: { label: 'Play safe', short: 'SAFE', help: 'Protects wickets. Scores off Protect the rope, stalls against Attack.' },
+  balanced: { label: 'Balanced', short: 'BAL', help: 'No big strength, no big weakness.' },
+  attack: { label: 'Go big', short: 'BIG', help: 'Hunts boundaries. Cashes in against Attack, holes out against Protect the rope.' },
 }
 
 export const FIELD: Record<FieldPlan, { label: string; short: string; help: string }> = {
-  defend: { label: 'Defensive', short: 'DEF', help: 'Sweepers on the rope. Stops attacking batters but gives away free singles.' },
-  balanced: { label: 'Balanced', short: 'BAL', help: 'A standard field. No big weakness.' },
-  attack: { label: 'Attacking', short: 'ATT', help: 'Catchers in. Strangles a defensive batter, but gets hit over the top.' },
+  defend: { label: 'Protect the rope', short: 'ROPE', help: 'Stops Go big. Gives Play safe easy singles.' },
+  balanced: { label: 'Balanced', short: 'BAL', help: 'No big strength, no big weakness.' },
+  attack: { label: 'Attack', short: 'ATT', help: 'Squeezes Play safe. Gets hit over the top by Go big.' },
 }
 
 export const BALANCED_TACTICS: Tactics = {

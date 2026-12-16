@@ -206,6 +206,8 @@ export interface BallEvent {
   freeHit?: boolean
   masterstroke?: string
   masterstrokeBy?: 'bat' | 'bowl'
+  /** The bowling side's masterstroke when both sides play one in the over. */
+  bowlStroke?: string
   chemistry?: number
   rivalry?: boolean
   score: number
@@ -307,6 +309,65 @@ export interface MatchDTO {
   awayUserId?: string
   winnerUserId?: string
   createdAt: string
+  /** 2 = played on calls, over by over; 1 or missing = the old flow. */
+  flowVersion?: number
+  /** The open decision as you see it; null when nothing waits on you or the match isn't on calls. */
+  pending?: PendingCall | null
+  /** You may hand the rest of your calls to your captain: the result is settled. */
+  canFinish?: boolean
+  /** Why your calls now go to your captain: you finished the match, missed calls in a row, or left it idle. Empty while you make your own. */
+  captainPlays?: '' | 'finish' | 'missed' | 'idle'
+  /** Home's win chance after every ball of the main match, in ball-log order. */
+  homeWin?: number[] | null
+  /** Overs where the bot read the call you left to your captain. */
+  botReads?: OverRef[] | null
+}
+
+export interface OverRef {
+  innings: number
+  over: number
+}
+
+/** The open decision in a match played on calls. Never carries the other side's call. */
+export interface PendingCall {
+  seq: number
+  kind: 'over' | 'next_batter'
+  innings: number
+  over: number
+  /** Legal balls bowled in the over so far. */
+  ball: number
+  deadline?: string | null
+  /** It's your call and you haven't made it. */
+  yourTurn: boolean
+  answered: boolean
+  /** The other side has answered, or has nothing to answer. */
+  opponentAnswered: boolean
+  /** Who bowls the over being called. */
+  bowler?: string
+  /** The batter on strike for the over being called. */
+  striker?: string
+  approaches?: Approach[]
+  fields?: FieldPlan[]
+  /** Who may bowl the over after this one (bowling side). */
+  nextBowlers?: string[]
+  /** Batters not yet in, in batting order (next_batter, batting side). */
+  batters?: string[]
+  captainCall?: { approach?: Approach; field?: FieldPlan; nextBowler?: string; stroke?: boolean }
+  /** Your captain's masterstroke code when you may play it this over. */
+  stroke?: string
+  /** A bot match: the bot may read a call left to your captain. */
+  botMayRead?: boolean
+}
+
+/** POST /matches/{id}/calls. */
+export interface CallBody {
+  seq: number
+  captain?: boolean
+  approach?: Approach
+  field?: FieldPlan
+  nextBowler?: string
+  stroke?: boolean
+  batter?: string
 }
 
 export interface InningsResult {
@@ -473,6 +534,8 @@ export interface EngineModel {
   ratings: RatingRules
   captain: CaptainRules
   masterstrokes: MasterstrokeDef[]
+  winChance?: { method: string; settledLow: number; settledHigh: number; shownMin: number; shownMax: number }
+  calls?: { botReadShare: number; overCallGraceSeconds: number; nextBatterGraceSeconds: number; botIdleMinutes: number; missedInARow: number }
   breakCalls: BreakCallDef[]
   plans?: { chaseOverrideRRR: number }
   conditions: ConditionsDef[]

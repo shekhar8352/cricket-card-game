@@ -1,17 +1,21 @@
 import { useNavigate, useParams } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Brain, FastForward, Flame, Gauge, Link2, ShieldAlert, SkipForward, Sparkles, Swords, Target, TrendingDown, TrendingUp, Zap } from 'lucide-react'
 import { BreakPanel, ConditionsCard, SuperOverPanel } from '../components/match/PausePanels'
-import { bestApproachVs, bestFieldVs } from '../lib/captaincy'
+import { captainTendency } from '../lib/captaincy'
 import { api } from '../api/client'
 import { useMatchPlayback } from '../components/match/useMatchPlayback'
 import { FieldSvg } from '../components/match/FieldSvg'
 import { PlayerAvatar } from '../components/card/PlayerAvatar'
 import { PlanBadge } from '../components/match/MatchPlan'
+import { CallPanel } from '../components/match/CallPanel'
+import { RevealCard } from '../components/match/RevealCard'
+import { callCue, opponentTendency, panelMode, plainChance, readSides, revealSummary, shownPercent, usesCalls, winChanceAt } from '../lib/calls'
+import { APPROACH, FIELD } from '../lib/strategy'
 import { Panel } from '../components/ui/chrome'
 import { useUI } from '../store/ui'
-import type { BallEvent, PlayerCard as Card } from '../types/engine'
+import type { Approach, BallEvent, FieldPlan, MatchDTO, PlayerCard as Card } from '../types/engine'
 import { cn } from '../lib/cn'
 import {
   BALLS_PER_OVER, MAX_WICKETS, OVERS, ballChip, cleanCommentary, computeLive, oversText, rate, situation, strikeRate,
@@ -46,8 +50,18 @@ export function LiveMatchPage() {
   const me = useQuery({ queryKey: ['me'], queryFn: api.me })
   const model = useQuery({ queryKey: ['engine-model'], queryFn: api.engineModel, staleTime: Infinity })
   const m = match.data
+  const qc = useQueryClient()
+  const flow2 = usesCalls(m)
   const balls = (m?.ballLog?.length ?? 0) >= (m?.result?.balls?.length ?? 0) ? m?.ballLog ?? [] : m?.result?.balls ?? []
-  const { shown, current, inningsBreak, done, skipToEnd } = useMatchPlayback(id!, balls, m?.status === 'COMPLETE')
+  const { shown, current, inningsBreak, done, caughtUp, reveal, skipToEnd } = useMatchPlayback(id!, balls, m?.status === 'COMPLETE', {
+    reveals: flow2,
+    botReads: m?.botReads,
+    // Live events say something changed; the open call is per viewer, so fetch it.
+    onEvent: () => qc.invalidateQueries({ queryKey: ['match', id] }),
+    ready: match.isFetchedAfterMount,
+    ownCallOpen: !!m && !m.isBot && !!m.pending?.yourTurn && !m.pending.answered,
+  })
+  const callDone = (next?: MatchDTO) => (next ? qc.setQueryData(['match', id], next) : qc.invalidateQueries({ queryKey: ['match', id] }))
   const { speed, setSpeed } = useUI()
   const [tab, setTab] = useState<'crease' | 'balls' | 'overs'>('crease')
 
@@ -94,6 +108,28 @@ export function LiveMatchPage() {
   const sit = situation(state, mainShown, name, team(battingSide), team(bowlingSide))
 
   const youWinProb = battingSide === yourSide ? state.battingWinProb : 1 - state.battingWinProb
+  // Matches on calls show the server's number after every ball; none before the first ball or in a Super Over.
+  const serverWin = flow2 ? winChanceAt(m?.homeWin, shown.length, !!m?.youAreHome) : null
+  const winPct = flow2
+    ? serverWin == null ? null : shownPercent(serverWin, m?.status === 'COMPLETE' && done, model.data?.winChance?.shownMin, model.data?.winChance?.shownMax)
+    : Math.round(youWinProb * 100)
+  const oppPct = flow2 ? (winPct == null ? null : 100 - winPct) : Math.round((1 - youWinProb) * 100)
+  const showWin = !(flow2 && inSuperOver)
+
+  // The open call: who bats in its innings, what the opponent has called so far.
+  const callInn = m?.pending?.innings ?? inn
+  const youBatInCall = (callInn === 0 ? firstBatSide : secondBatSide) === yourSide
+  const mode = m ? panelMode(m, caughtUp) : 'none'
+  const tendencyLine = (() => {
+    if (mode !== 'over' || !m) return ''
+    const opp = m.opponent.name
+    const t = opponentTendency(shown, (i) => (i === 0 ? firstBatSide : secondBatSide) !== yourSide, youBatInCall ? 'bowl' : 'bat')
+    if (t) {
+      const label = youBatInCall ? FIELD[t.value as FieldPlan]?.label : APPROACH[t.value as Approach]?.label
+      return `${opp} so far: ${label} in ${t.count} of ${t.overs} ${t.overs === 1 ? 'over' : 'overs'}`
+    }
+    return m.opponentCaptain ? `${opp}’s captain: ${captainTendency(m.opponentCaptain.captaincy)}` : ''
+  })()
 
   // When play pauses for a call, bring the panel into view: on a phone the
   // player is usually watching the field further down.
@@ -225,18 +261,29 @@ export function LiveMatchPage() {
             </>
           )}
         </div>
-        {/* Win predictor */}
+        {/* Win predictor (matches on calls: the server's win chance, hidden in a Super Over) */}
+        {showWin && (
         <div className="px-3 sm:px-4 pb-2.5 sm:pb-4 pt-2 sm:pt-3 border-t border-white/10">
-          <div className="flex justify-between text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-white/60 mb-1 sm:mb-1.5">
-            <span>{team(yourSide)} {Math.round(youWinProb * 100)}%</span>
-            <span className="hidden sm:inline">Win predictor</span>
-            <span>{Math.round((1 - youWinProb) * 100)}% {m.opponent.name}</span>
+          <div className="flex justify-between gap-2 text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-white/60 mb-1 sm:mb-1.5">
+            <span className="truncate">{team(yourSide)} {winPct == null ? '—' : `${winPct}%`}</span>
+            <span className={cn('hidden sm:inline truncate', flow2 && 'normal-case tracking-normal text-white/75')}>{flow2 ? (winPct == null ? 'Your chance' : `Your chance: ${plainChance(winPct)}`) : 'Win predictor'}</span>
+            <span className="truncate text-right">{oppPct == null ? '—' : `${oppPct}%`} {m.opponent.name}</span>
           </div>
-          <div className="h-2 sm:h-2.5 rounded-full overflow-hidden flex bg-white/10" role="meter" aria-label="Your chance to win" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(youWinProb * 100)}>
-            <div className="h-full bg-gradient-to-r from-[#1fc77a] to-[#5ff0a8] transition-[width] duration-700" style={{ width: `${youWinProb * 100}%` }} />
+          <div
+            className="h-2 sm:h-2.5 rounded-full overflow-hidden flex bg-white/10"
+            role="meter"
+            aria-label="Your chance to win"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={winPct ?? 50}
+            aria-valuetext={winPct == null ? 'Not known yet' : flow2 ? `${winPct}%, ${plainChance(winPct)}` : `${winPct}%`}
+          >
+            <div className="h-full bg-gradient-to-r from-[#1fc77a] to-[#5ff0a8] transition-[width] duration-700" style={{ width: `${winPct ?? 50}%` }} />
             <div className="h-full flex-1 bg-gradient-to-r from-[#ff7a7a] to-[#e04848]" />
           </div>
+          {flow2 && winPct != null && <p className="sm:hidden mt-1 text-center text-xs font-semibold text-white/75">Your chance: {plainChance(winPct)}</p>}
         </div>
+        )}
       </section>
 
       {soState && (
@@ -279,7 +326,7 @@ export function LiveMatchPage() {
               <div className="flex shrink-0 gap-1" role="group" aria-label="Playback">
                 <SpeedBtn on={speed === 1} onClick={() => setSpeed(1)} label="1×" />
                 <SpeedBtn on={speed === 2} onClick={() => setSpeed(2)} label="2×" icon={<FastForward size={14} aria-hidden />} />
-                <button type="button" onClick={skipToEnd} aria-label="Skip to the end" className="inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 sm:px-3 min-h-9 text-sm font-semibold cursor-pointer hover:bg-black/5 dark:hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
+                <button type="button" onClick={skipToEnd} aria-label={flow2 && m.status !== 'COMPLETE' ? 'Skip to the next call' : 'Skip to the end'} className="inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 sm:px-3 min-h-9 text-sm font-semibold cursor-pointer hover:bg-black/5 dark:hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
                   <SkipForward size={14} aria-hidden /> <span className="hidden sm:inline">Skip</span>
                 </button>
               </div>
@@ -295,12 +342,12 @@ export function LiveMatchPage() {
                       <Swords size={12} aria-hidden /> {current.counter}
                     </span>
                   )}
-                  {current.approach && current.field && current.approach === bestApproachVs(current.field) && (
+                  {readSides(current.approach, current.field).bat && (
                     <span className="shrink-0 inline-flex items-center gap-1 rounded-md bg-success/15 px-2 py-0.5 text-xs font-bold text-success whitespace-nowrap" title="The batting captain's call was the best reply to the field">
                       <Brain size={12} aria-hidden /> {team(battingSide)} read it
                     </span>
                   )}
-                  {current.approach && current.field && current.field === bestFieldVs(current.approach) && (
+                  {readSides(current.approach, current.field).bowl && (
                     <span className="shrink-0 inline-flex items-center gap-1 rounded-md bg-success/15 px-2 py-0.5 text-xs font-bold text-success whitespace-nowrap" title="The fielding captain's field was the best reply to the batting approach">
                       <Brain size={12} aria-hidden /> {team(bowlingSide)} read it
                     </span>
@@ -327,6 +374,16 @@ export function LiveMatchPage() {
             {/* The field fits the screen height on phones; pop-ups float over it. */}
             <div className="relative mx-auto w-full max-w-[min(100%,48svh)] sm:max-w-md">
               <FieldSvg event={current} powerplay={current?.powerplay} />
+              {reveal && (
+                <RevealCard
+                  key={`${reveal.innings}-${reveal.over}`}
+                  reveal={reveal}
+                  youBat={(reveal.innings === 0 ? firstBatSide : secondBatSide) === yourSide}
+                  opponent={m.opponent.name}
+                  isBot={m.isBot}
+                  name={fullName}
+                />
+              )}
               {moment && (
                 <div className="moment" key={moment.key} aria-hidden>
                   <span className={cn('moment-text', moment.cls)}>{moment.text}</span>
@@ -381,6 +438,30 @@ export function LiveMatchPage() {
           </div>
         </Panel>
       </div>
+
+      {/* One live region, always mounted, so a call opening or a reveal is announced. */}
+      <p className="sr-only" aria-live="polite">
+        {reveal
+          ? revealSummary(reveal, (reveal.innings === 0 ? firstBatSide : secondBatSide) === yourSide, m.opponent.name, m.isBot)
+          : m.pending && mode !== 'none'
+            ? callCue(mode, m.pending, m.opponent.name, m.isBot, current?.dismissal ? fullName(current.strikerId) : undefined)
+            : ''}
+      </p>
+
+      {mode !== 'none' && m.pending && (
+        <CallPanel
+          key={`${m.pending.seq}-${mode}`}
+          m={m}
+          mode={mode}
+          cards={cards}
+          model={model.data}
+          youBat={youBatInCall}
+          opponent={m.opponent.name}
+          outBatterId={current?.dismissal ? current.strikerId : undefined}
+          tendency={tendencyLine}
+          onDone={callDone}
+        />
+      )}
     </div>
   )
 }

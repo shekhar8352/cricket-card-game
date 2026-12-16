@@ -36,7 +36,7 @@ export function statusLabel(status: string, outcome?: 'win' | 'loss' | 'tie') {
   if (status === 'MATCHING') return 'Finding opponent'
   if (status === 'WAITING_ROOM') return 'Waiting for a friend'
   if (status === 'LINEUP_PENDING') return 'Lineup needed'
-  if (status === 'SIMULATING') return 'Live now'
+  if (status === 'SIMULATING' || status === 'AWAITING_CALL') return 'Live now'
   if (status === 'INNINGS_BREAK') return 'Innings break: your call'
   if (status === 'SUPER_OVER') return 'Super Over: pick your team'
   return 'In progress'

@@ -9,6 +9,7 @@ import { ROLE_LABEL } from '../../lib/labels'
 import { validateBowlingPlan } from '../../lib/rules'
 import { GamePlanPicker } from './GamePlanPicker'
 import type { ConditionsDef, LineupDTO, MatchDTO, MatchPause, PlayerCard } from '../../types/engine'
+import { countdownCue } from '../../lib/calls'
 
 const COND_ICON: Record<string, typeof CloudSun> = { clear: CloudSun, dew: Droplets, crumbling: Mountain, overcast: CloudRain }
 
@@ -22,12 +23,15 @@ function useSecondsLeft(deadline?: string | null) {
   return deadline ? Math.max(0, Math.round((new Date(deadline).getTime() - now) / 1000)) : null
 }
 
-function Countdown({ deadline }: { deadline?: string | null }) {
+/** Time left on a call; red in the last 5 seconds. `who` says whose captain takes over. */
+export function Countdown({ deadline, who = 'you' }: { deadline?: string | null; who?: 'you' | 'them' }) {
   const s = useSecondsLeft(deadline)
   if (s == null) return null
   return (
-    <p className="flex items-center gap-2 text-sm font-semibold text-cta" role="status">
-      <Clock size={16} aria-hidden /> {Math.floor(s / 60)}:{String(s % 60).padStart(2, '0')} left, then your captain decides
+    <p className={cn('flex items-center gap-2 text-sm font-semibold tabular', s <= 5 ? 'text-wicket' : 'text-cta')}>
+      <Clock size={16} aria-hidden /> {Math.floor(s / 60)}:{String(s % 60).padStart(2, '0')} left, then {who === 'you' ? 'your' : 'their'} captain decides
+      {/* The visible clock ticks every second; screen readers hear it only at 10 and 5 seconds. */}
+      <span className="sr-only" aria-live="polite">{countdownCue(s)}</span>
     </p>
   )
 }
