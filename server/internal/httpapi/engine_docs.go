@@ -71,6 +71,15 @@ func (s *Server) engineModel(w http.ResponseWriter, r *http.Request) {
 			"weakEffect": engine.MatchupWeakEffect, "strongEffect": engine.MatchupStrongEffect,
 		},
 		"traits": engine.TraitCatalog,
+		"winChance": map[string]any{
+			"method": engine.WinChanceMethod, "settledLow": engine.WinChanceSettledLow, "settledHigh": engine.WinChanceSettledHigh,
+			"shownMin": engine.WinChanceShownMin, "shownMax": engine.WinChanceShownMax,
+		},
+		"calls": map[string]any{
+			"botReadShare": engine.BotReadShare, "missedInARow": match.MissedInARow,
+			"overCallGraceSeconds": int(match.OverCallGrace.Seconds()), "nextBatterGraceSeconds": int(match.NextBatterGrace.Seconds()),
+			"botIdleMinutes": int(match.BotIdle.Minutes()),
+		},
 		"arenas": trophy.Arenas,
 		"trophyRules": map[string]any{
 			"buffer": trophy.Buffer, "divisions": trophy.Divisions, "road": trophy.Road(),

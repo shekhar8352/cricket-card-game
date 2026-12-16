@@ -176,7 +176,8 @@ func (s *Service) rivals(ctx context.Context, userID uuid.UUID, mine, theirs eng
 }
 
 // trySimulate starts the match once both lineups are locked: it plays the
-// first innings and pauses at the break.
+// first innings and pauses at the break. A match played on calls (flow 2)
+// instead stops at its first call.
 func (s *Service) trySimulate(ctx context.Context, matchID uuid.UUID) error {
 	m, homeL, awayL, err := s.loadSides(ctx, matchID)
 	if err != nil || m.Status != StatusLineup {
@@ -191,6 +192,7 @@ func (s *Service) trySimulate(ctx context.Context, matchID uuid.UUID) error {
 	if won, err := s.Store.TransitionStatus(ctx, m.ID, StatusLineup, StatusSimulating); err != nil || !won {
 		return err
 	}
+	ctx = context.WithoutCancel(ctx) // once locked, finish even if the caller goes away
 	home, away, err := s.lineups(ctx, m, homeL, awayL, nil)
 	if err != nil {
 		return err
@@ -198,6 +200,23 @@ func (s *Service) trySimulate(ctx context.Context, matchID uuid.UUID) error {
 	if m.IsBot {
 		// The bot's captain picks its game plans from personality.
 		away.BatPlan, away.BowlPlan = engine.AutoPlans(m.Seed, away)
+	}
+	if UsesCalls(m) {
+		bot := ""
+		if m.IsBot {
+			bot = "away"
+		}
+		live, step, err := NewLive(m.Seed, home, away, bot)
+		if err != nil {
+			s.release(ctx, m.ID, StatusLineup)
+			return err
+		}
+		m.Toss = mustJSON(live.First.Toss)
+		if err := s.afterStep(ctx, m, live, step); err != nil {
+			s.releaseUnlessKept(ctx, m.ID, StatusLineup, err)
+			return err
+		}
+		return nil
 	}
 	fi, err := engine.SimulateFirstInnings(m.Seed, home, away, engine.TossResult{})
 	if err != nil {
@@ -311,9 +330,17 @@ func (s *Service) tryResumeAfterBreak(ctx context.Context, matchID uuid.UUID) er
 	if won, err := s.Store.TransitionStatus(ctx, m.ID, StatusBreak, StatusSimulating); err != nil || !won {
 		return err
 	}
+	ctx = context.WithoutCancel(ctx) // once locked, finish even if the caller goes away
 	fi, err := breakState(m)
 	if err != nil {
 		return err
+	}
+	if UsesCalls(m) {
+		if err := s.resumeOnCalls(ctx, m, homeL, awayL, fi); err != nil {
+			s.releaseUnlessKept(ctx, m.ID, StatusBreak, err)
+			return err
+		}
+		return nil
 	}
 	home, away, err := s.lineups(ctx, m, homeL, awayL, &fi)
 	if err != nil {
@@ -394,6 +421,7 @@ func (s *Service) tryFinishSuperOver(ctx context.Context, matchID uuid.UUID) err
 	if won, err := s.Store.TransitionStatus(ctx, m.ID, StatusSuperOver, StatusSimulating); err != nil || !won {
 		return err
 	}
+	ctx = context.WithoutCancel(ctx) // once locked, finish even if the caller goes away
 	var res engine.MatchResult
 	if err := json.Unmarshal(m.SuperState, &res); err != nil {
 		return err
@@ -535,6 +563,7 @@ func (s *Service) finishMatch(ctx context.Context, m store.MatchRow, res engine.
 	m.TrophyDeltaHome = &hd
 	m.TrophyDeltaAway = &ad
 	m.CompletedAt = &now
+	m.CallDeadline = nil
 	if err := s.Store.UpdateMatch(ctx, m); err != nil {
 		return err
 	}

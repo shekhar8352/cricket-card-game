@@ -2,7 +2,9 @@ package match
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -32,9 +34,12 @@ func (s *Service) CreateFixture(ctx context.Context, tournamentID uuid.UUID, sta
 
 // AutoPlay plays a player-vs-player match through for whoever hasn't acted:
 // idle sides lock their default team, and their captain makes the calls at the
-// innings break and any Super Over. Sides that already acted keep their choices.
+// innings break and any Super Over, and, in a match played on calls, every
+// over's calls and next batter. Sides that already acted keep their choices.
 func (s *Service) AutoPlay(ctx context.Context, matchID uuid.UUID) error {
-	for range 6 { // lineup -> break -> super over -> complete, with room to spare
+	// lineup, each call (about 10 overs and up to 20 next batters, a side at
+	// a time), break and Super Over, with room to spare
+	for range 400 {
 		m, err := s.Store.MatchByID(ctx, matchID)
 		if err != nil {
 			return err
@@ -49,6 +54,16 @@ func (s *Service) AutoPlay(ctx context.Context, matchID uuid.UUID) error {
 		row := map[string]*store.LineupRow{}
 		for i := range lus {
 			row[lus[i].UserID] = &lus[i]
+		}
+		var live *LiveState
+		answered := map[string]Answer{}
+		if m.Status == StatusAwaitingCall {
+			if live, err = liveOf(m); err != nil {
+				return err
+			}
+			if answered, _, err = s.answersFor(ctx, m, live); err != nil {
+				return err
+			}
 		}
 		acted := false
 	sides:
@@ -82,6 +97,17 @@ func (s *Service) AutoPlay(ctx context.Context, matchID uuid.UUID) error {
 					continue
 				}
 				if err := s.SubmitSuperOver(ctx, u, m.ID, engine.SuperOverPicks{}); err != nil {
+					return err
+				}
+			case StatusAwaitingCall:
+				side := SideOf(m, uid)
+				_, done := answered[side]
+				if live.Pending == nil || !slices.Contains(live.Pending.Sides, side) || done || live.handed(side) {
+					continue
+				}
+				// A call that went stale meanwhile (the ticker played on) only
+				// means the match moved: reload and carry on.
+				if err := s.SubmitCall(ctx, u, m.ID, CallReq{Seq: live.Pending.Seq, Captain: true}); err != nil && !errors.Is(err, ErrStaleCall) {
 					return err
 				}
 			default:
