@@ -4,8 +4,8 @@ import "math/rand"
 
 // BotReadShare is the share of a player's auto calls the bot reads (spec 6),
 // set so a player who leaves every call to the captain wins about 40-45%
-// against an equal bot (TestDecisionLeverage, section 3).
-const BotReadShare = 0.32
+// against an equal bot (43% after the Phase 3 retune, TestPhase3Targets).
+const BotReadShare = 0.27
 
 const botReadSalt = 0x2d358dccaa6c78a5
 

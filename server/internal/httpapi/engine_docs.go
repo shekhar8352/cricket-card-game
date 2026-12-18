@@ -66,6 +66,12 @@ func (s *Server) engineModel(w http.ResponseWriter, r *http.Request) {
 		"pressure": map[string]int{
 			"startsAt": engine.PressureStartsAt, "max": engine.PressureMax,
 		},
+		"ballShape": map[string]any{
+			"baseWicketByPhase": engine.BaseWicketByPhase, "setBatterAt": engine.SetBatterAt,
+			"setBatterEffect": engine.SetBatterEffect, "deathEffect": engine.DeathEffect,
+			"pressureDeathExtra": engine.PressureDeathExtra, "wicketKnee": engine.WicketKnee, "wicketMax": engine.WicketMax,
+			"deathBowlingFrom": engine.DeathBowlingFrom, "deathBowlingWeight": engine.DeathBowlingWeight,
+		},
 		"matchup": map[string]any{
 			"weakBelow": engine.MatchupWeakBelow, "strongAtLeast": engine.MatchupStrongAtLeast,
 			"weakEffect": engine.MatchupWeakEffect, "strongEffect": engine.MatchupStrongEffect,

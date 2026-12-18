@@ -16,7 +16,7 @@ type weights struct {
 }
 
 func baseWeights() weights {
-	return weights{dot: 32, one: 30, two: 8, three: 1, four: 12, six: 7, wicket: 6, wide: 3, noball: 1}
+	return weights{dot: 30, one: 42, two: 6, three: 1, four: 7, six: 4, wicket: BaseWicketByPhase[PhaseMiddle], wide: 3, noball: 1}
 }
 
 func decide(firstSide, secondSide string, a, b InningsResult) (string, string) {

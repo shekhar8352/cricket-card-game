@@ -265,6 +265,11 @@ type ballModel struct {
 	faced, drops           map[string]int
 	rivals                 map[string]int
 	cache                  map[int]*ballDist
+	// planOver is an over played on planApp and planFld instead of balanced
+	// plans (the over game); -1 for none.
+	planOver int
+	planApp  Approach
+	planFld  FieldPlan
 }
 
 func newBallModel(batting, bowling Lineup, st *InningsState) *ballModel {
@@ -273,6 +278,7 @@ func newBallModel(batting, bowling Lineup, st *InningsState) *ballModel {
 		chasing: st.Target > 0, pitch: st.Pitch, cond: CondClear, superOver: st.SuperOver, noPowerplay: st.NoPowerplay,
 		keeper: Keeper(bowling.Cards), captain: CaptainOf(batting), calm: 50,
 		faced: st.Faced, drops: st.Reprieve, rivals: bowling.Rivals, cache: map[int]*ballDist{},
+		planOver: -1,
 	}
 	if st.Innings >= 1 {
 		m.cond = st.Cond
@@ -352,9 +358,13 @@ func (m *ballModel) dist(ballsLeft, k, runsNeeded int) ballDist {
 		if k+1 < len(m.order) {
 			b = m.order[k+1]
 		}
+		app, fld := ApproachBalanced, FieldBalanced
+		if over == m.planOver {
+			app, fld = m.planApp, m.planFld
+		}
 		in := BallInput{
 			Bowler: m.bowlers[over], Keeper: m.keeper, Innings: m.innings, Over: over, Ball: ball,
-			Wickets: m.wicketsDown + k, Target: target, Approach: ApproachBalanced, Field: FieldBalanced,
+			Wickets: m.wicketsDown + k, Target: target, Approach: app, Field: fld,
 			Pitch: m.pitch, Conditions: m.cond, Link: Link(a, b), CaptainCalm: m.calm,
 			Powerplay: !m.superOver && !m.noPowerplay && PhaseOf(over) == PhasePowerplay,
 		}
@@ -378,17 +388,32 @@ func (m *ballModel) batter(in BallInput, striker *Card, k int) ballDist {
 	in.Rival = m.rivals[in.Bowler.PlayerID+"|"+striker.PlayerID] >= RivalDismissals
 	if k == 0 {
 		in.Drops = m.drops[striker.ID]
-		if f := m.faced[striker.ID]; f >= 4 {
+		if f := m.faced[striker.ID]; f >= SetBatterAt {
 			in.Faced = f
 			return ballOutcomes(in, m.bowling)
 		}
 	}
+	share := setShare
+	if in.Over == m.planOver {
+		share = setShareThisOver(m.faced[striker.ID], k)
+	}
 	var d ballDist
-	in.Faced = 4
-	d.mix(ballOutcomes(in, m.bowling), setShare)
+	in.Faced = SetBatterAt
+	d.mix(ballOutcomes(in, m.bowling), share)
 	in.Faced = 0
-	d.mix(ballOutcomes(in, m.bowling), 1-setShare)
+	d.mix(ballOutcomes(in, m.bowling), 1-share)
 	return d
+}
+
+// setShareThisOver is, for the over game's one over, the share of a batter
+// not yet set's balls that come once they are: they face about half the
+// over, and a batter who came in during it (k > 0) starts from none.
+func setShareThisOver(faced, k int) float64 {
+	if k > 0 {
+		faced = 0
+	}
+	half := BallsPerOver / 2
+	return float64(max(0, half-(SetBatterAt-faced))) / float64(half)
 }
 
 func pct(n int) float64 {

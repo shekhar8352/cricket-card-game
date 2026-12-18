@@ -128,10 +128,15 @@ func BestApproachVs(f FieldPlan) Approach {
 }
 
 func BestFieldVs(a Approach) FieldPlan {
-	if a == ApproachDefend {
+	switch a {
+	case ApproachDefend:
 		return FieldAttack
+	case ApproachAttack:
+		return FieldDefend
+	default:
+		// Not Protect the rope: Balanced batting works the gaps against it.
+		return FieldBalanced
 	}
-	return FieldDefend
 }
 
 var options3 = [3]int{-1, 0, 1}

@@ -205,7 +205,7 @@ func TestEngineModelHasCallRules(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]float64{"botReadShare": 0.32, "overCallGraceSeconds": 15, "nextBatterGraceSeconds": 8, "botIdleMinutes": 10, "missedInARow": 2}
+	want := map[string]float64{"botReadShare": 0.27, "overCallGraceSeconds": 15, "nextBatterGraceSeconds": 8, "botIdleMinutes": 10, "missedInARow": 2}
 	if !reflect.DeepEqual(body.Calls, want) {
 		t.Fatalf("calls = %v, want %v", body.Calls, want)
 	}
