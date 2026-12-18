@@ -18,7 +18,7 @@ import { useUI } from '../store/ui'
 import type { Approach, BallEvent, FieldPlan, MatchDTO, PlayerCard as Card } from '../types/engine'
 import { cn } from '../lib/cn'
 import {
-  BALLS_PER_OVER, MAX_WICKETS, OVERS, ballChip, cleanCommentary, computeLive, oversText, rate, situation, strikeRate,
+  BALLS_PER_OVER, MAX_WICKETS, OVERS, ballChip, cleanCommentary, computeLive, oversText, pressureOn, rate, situation, strikeRate,
   type BatLine, type BowlLine, type InningsState, type Situation,
 } from '../lib/matchState'
 
@@ -627,7 +627,7 @@ function CommentaryRow({ b }: { b: BallEvent }) {
 function PressureMeter({ dots }: { dots: number }) {
   const max = 5
   const level = Math.min(dots, max)
-  const on = dots >= 2
+  const on = pressureOn(dots)
   return (
     <span className="inline-flex items-center gap-1.5" role="meter" aria-label={`Pressure: ${dots} dot balls in a row`} aria-valuemin={0} aria-valuemax={max} aria-valuenow={level}>
       <span className={cn('text-xs font-bold uppercase tracking-wide', on ? 'text-wicket' : 'text-muted')}>Pressure</span>

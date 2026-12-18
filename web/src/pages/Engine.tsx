@@ -145,6 +145,13 @@ function DeltaCells({ d }: { d?: WeightDelta }) {
 }
 
 /** Labeled, non-zero weight changes, e.g. "Wicket +4". Good for/bad for the batter is colour coded. */
+const DELTA_WORD: Record<keyof WeightDelta, string> = { dot: 'dots', one: 'singles', two: 'twos', four: 'fours', six: 'sixes', wicket: 'wickets' }
+
+/** An effect in words, e.g. "singles +1, fours +2, sixes +1". */
+function deltaWords(d: WeightDelta): string {
+  return DELTA_KEYS.filter((k) => d[k]).map((k) => `${DELTA_WORD[k]} ${d[k] > 0 ? '+' : '−'}${Math.abs(d[k])}`).join(', ')
+}
+
 function DeltaChips({ d }: { d: WeightDelta }) {
   const items = DELTA_KEYS.filter((k) => d[k])
   return (
@@ -324,11 +331,17 @@ function SkillCurve({ scale, width }: { scale: number; width: number }) {
 function OneBall({ m }: { m: EngineModel }) {
   const total = Object.values(m.baseWeights).reduce((a, b) => a + b, 0)
   const baseOdds = Object.fromEntries(Object.entries(m.baseWeights).map(([k, v]) => [k, v / total])) as Record<Outcome, number>
+  const bs = m.ballShape
   return (
     <Section id="ball" icon={<Dice5 size={20} />} title="One ball, step by step" lede="The engine builds a set of weights for the nine possible outcomes, adjusts them in this exact order, then picks one at random in proportion to its weight.">
       <Step n={1} title="Start from the base weights">
         <p>Before anything else, an average ball looks like this (weights sum to {total}):</p>
         <OddsBar odds={baseOdds} />
+        {bs && (
+          <p className="text-sm text-muted mt-2">
+            That is a ball in the middle overs. The wicket weight is {bs.baseWicketByPhase[0]} in the powerplay, {bs.baseWicketByPhase[1]} in the middle overs and {bs.baseWicketByPhase[2]} in the last over.
+          </p>
+        )}
       </Step>
       <Step n={2} title="Traits adjust attributes">
         <p>Traits that apply to this ball (see <a className="underline" href="#traits">Player traits</a>) change the batter’s or bowler’s attributes for this delivery only. Card levels have already added <b>+{m.progression.levelBonus}</b> per level above 1 to the attributes of that card’s role.</p>
@@ -336,7 +349,7 @@ function OneBall({ m }: { m: EngineModel }) {
       <Step n={3} title="Rate the batter and the bowler">
         <Formula>{`Batter skill = 0.5 × Technique + 0.3 × Power + 0.2 × (vs Pace or vs Spin)  + pitch batter bonus
 Bowler skill = 0.4 × Accuracy + 0.3 × Variation + 0.3 × Wicket-taking  + pitch pace/spin bonus
-              + 0.15 × Death bowling   (last over, or a chase needing more than 12 an over)
+              + ${bs ? `${bs.deathBowlingWeight} × (Death bowling − ${bs.deathBowlingFrom})` : '0.15 × Death bowling'}   (last over, or a chase needing more than 12 an over)
 Skill gap    = Batter skill − Bowler skill`}</Formula>
       </Step>
       <Step n={4} title="Bowler accuracy">
@@ -344,7 +357,7 @@ Skill gap    = Batter skill − Bowler skill`}</Formula>
       </Step>
       <Step n={5} title="Turn the skill gap into weight shifts">
         <Formula>{`shift = round(${m.skillCurve.scale} × tanh(gap ÷ ${m.skillCurve.width}))
-fours +shift (4–22)   sixes +shift÷2 (2–16)   singles +shift÷4 (18–38)
+fours +shift (4–22)   sixes +shift÷2 (2–16)   singles +shift÷4 (18–46)
 dots −shift (14–42)   wickets −shift÷2 (3–14)`}</Formula>
         <SkillCurve scale={m.skillCurve.scale} width={m.skillCurve.width} />
       </Step>
@@ -352,8 +365,8 @@ dots −shift (14–42)   wickets −shift÷2 (3–14)`}</Formula>
         <ul className="list-disc pl-5 space-y-1 text-muted">
           <li><b className="text-fg">Power above 75:</b> sixes +(Power−75)÷8, fours +(Power−75)÷12.</li>
           <li><b className="text-fg">Timing above 70:</b> singles +(Timing−70)÷6, dots −(Timing−70)÷8.</li>
-          <li><b className="text-fg">Set batter</b> (4+ balls faced): wickets −2, singles +2. <b className="text-fg">Already dropped:</b> wickets −1.</li>
-          <li><b className="text-fg">Last over, or chasing at more than 12 an over:</b> fours +3, sixes +3, wickets +2, dots −4.</li>
+          <li><b className="text-fg">Set batter</b> ({bs?.setBatterAt ?? 4}+ balls faced): {bs ? deltaWords(bs.setBatterEffect) : 'wickets −2, singles +2'}. <b className="text-fg">Already dropped:</b> wickets −1.</li>
+          <li><b className="text-fg">Last over, or chasing at more than 12 an over:</b> {bs ? deltaWords(bs.deathEffect) : 'fours +3, sixes +3, wickets +2, dots −4'}.</li>
           <li><b className="text-fg">Chasing above 10 an over:</b> fours, sixes and wickets rise further with the required rate (up to +8).</li>
           <li><b className="text-fg">4+ wickets down:</b> wickets −1 (the tail digs in).</li>
           <li><b className="text-fg">Temperament under pressure</b> (last over, tight chase or 3+ down): wickets −(Temperament−70)÷8, singles by the same amount.</li>
@@ -367,7 +380,7 @@ dots −shift (14–42)   wickets −shift÷2 (3–14)`}</Formula>
         <p>A batter weak against this bowling type (below {m.matchup.weakBelow}) or strong against it ({m.matchup.strongAtLeast}+) gets a matchup effect, and consecutive dot balls add pressure. See <a className="underline" href="#conditions">Pitch, matchups, pressure</a>.</p>
       </Step>
       <Step n={9} title="Trait multipliers, then roll">
-        <p>Boundary and wicket multipliers from traits apply last (for example Yorker King ×0.85 on sixes). Dot, single, four, six and wicket weights never drop below 1. Then one outcome is drawn: an outcome with weight 12 out of a total of 100 has a 12% chance.</p>
+        <p>Boundary and wicket multipliers from traits apply last (for example Yorker King ×0.85 on sixes). Dot, single, four, six and wicket weights never drop below 1{bs && <>. Above {bs.wicketKnee}, each extra point of wicket weight counts half, and it never goes above {bs.wicketMax}</>}. Then one outcome is drawn: an outcome with weight 12 out of a total of 100 has a 12% chance.</p>
       </Step>
       <Step n={10} title="Resolve what happened">
         <div className="grid sm:grid-cols-2 gap-3">
@@ -501,9 +514,9 @@ function Conditions({ m }: { m: EngineModel }) {
         <Panel>
           <h3 className="font-bold flex items-center gap-2"><Gauge size={18} aria-hidden /> Pressure</h3>
           <p className="text-sm text-muted mt-1">
-            Consecutive dot balls build pressure. From {m.pressure.startsAt} dots in a row (counting up to {m.pressure.max}), the next ball gets wickets +(dots − {m.pressure.startsAt - 1}) and singles +1. Calm batters resist: subtract (Temperament − 60) ÷ 15. Any run, extra or wicket resets the count.
+            Consecutive dot balls build pressure. From {m.pressure.startsAt} dots in a row (counting up to {m.pressure.max}), the next ball gets wickets +(dots − {m.pressure.startsAt - 1}) and singles +1.{m.ballShape && <> In the last over or a tight chase it bites harder: wickets +{m.ballShape.pressureDeathExtra} more.</>} Calm batters resist: subtract (Temperament − 60) ÷ 15. Any run, extra or wicket resets the count.
           </p>
-          <Formula>{`extra wicket weight = min(dots, ${m.pressure.max}) − ${m.pressure.startsAt - 1} − (Temperament − 60) ÷ 15`}</Formula>
+          <Formula>{`extra wicket weight = min(dots, ${m.pressure.max}) − ${m.pressure.startsAt - 1} − (Temperament − 60) ÷ 15${m.ballShape ? `\n                    + ${m.ballShape.pressureDeathExtra} in the last over or a tight chase` : ''}`}</Formula>
         </Panel>
       </div>
     </Section>
@@ -638,7 +651,7 @@ pick at random, weighted by exp(score ÷ temperature)
         <li><b className="text-fg">Calm:</b> each point above 50 reduces the dot-ball pressure on that team’s batters ({c.calmDivisor} calm = 1 weight).</li>
         <li><b className="text-fg">Armband:</b> the captain gets +{c.armbandTemperament} temperament when batting.</li>
         <li><b className="text-fg">Reputation:</b> captains earn reputation every match; each {c.repPerTactics} points adds +1 Tactics, up to +{c.repMaxBonus}.</li>
-        <li><b className="text-fg">Reading pays most against predictable captains.</b> In testing, a sharp captain wins about 68% against a predictable one between equal teams, but only about 55% against a hard-to-read one.</li>
+        <li><b className="text-fg">Reading pays most against predictable captains.</b> In testing, a sharp captain wins about 65% against a predictable one between equal teams, but only about 53% against a hard-to-read one.</li>
       </ul>
       <h3 className="font-bold pt-2">Masterstrokes</h3>
       <p className="text-sm text-muted">Each captain has one signature move per match, lasting one over. When its trigger condition is met, the captain plays it with a chance based on Tactics (always by the last over). High-flair captains may play it early.</p>
@@ -665,7 +678,7 @@ function Quirks({ m }: { m: EngineModel }) {
       <div className="grid md:grid-cols-2 gap-4">
         <Panel>
           <h3 className="font-bold">Powerplay (overs 1–{m.powerplay.overs})</h3>
-          <p className="text-sm text-muted mt-1">Only 2 fielders are allowed outside the ring. Protect the rope works at half strength (so does the Holing out counter), fielders can’t save grounded boundaries, and every ball gets:</p>
+          <p className="text-sm text-muted mt-1">Only 2 fielders are allowed outside the ring. Protect the rope and the counters against it work at half strength, fielders can’t save grounded boundaries, and every ball gets:</p>
           <DeltaChips d={m.powerplay.effect} />
         </Panel>
         <Panel>

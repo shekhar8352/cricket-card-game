@@ -69,5 +69,5 @@ export function bestApproachVs(f?: FieldPlan): Approach {
   return f === 'defend' ? 'defend' : 'attack'
 }
 export function bestFieldVs(a?: Approach): FieldPlan {
-  return a === 'defend' ? 'attack' : 'defend'
+  return a === 'defend' ? 'attack' : a === 'attack' ? 'defend' : 'balanced'
 }

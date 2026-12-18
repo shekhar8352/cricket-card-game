@@ -515,6 +515,24 @@ export interface EngineModel {
   matrix: { approach: Approach; field: FieldPlan; runs: number; wickets: number }[]
   pitches: PitchDef[]
   pressure: { startsAt: number; max: number }
+  /** How the neutral ball changes through the innings. Missing from servers before Phase 3. */
+  ballShape?: {
+    /** Wicket weight of the neutral ball in each phase (powerplay, middle, death); baseWeights carries the middle's. */
+    baseWicketByPhase: number[]
+    setBatterAt: number
+    setBatterEffect: WeightDelta
+    /** Last over, or a chase needing more than 12 an over. */
+    deathEffect: WeightDelta
+    /** Added to the pressure's wicket weight in the last over or a tight chase. */
+    pressureDeathExtra: number
+    /** Above this, each extra point of wicket weight counts half. */
+    wicketKnee: number
+    /** No ball's wicket weight goes above this. */
+    wicketMax: number
+    /** At the death the bowler's skill moves by deathBowlingWeight per point of Death bowling above or below deathBowlingFrom. */
+    deathBowlingFrom: number
+    deathBowlingWeight: number
+  }
   matchup: { weakBelow: number; strongAtLeast: number; weakEffect: WeightDelta; strongEffect: WeightDelta }
   traits: { code: string; name: string; description: string }[]
   arenas: { name: string; minTrophy: number }[]

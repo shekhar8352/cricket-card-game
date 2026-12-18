@@ -132,13 +132,16 @@ function near(actual: number | null, expected: number, what: string) {
 
 console.log('calls ok')
 
-// "Read it" only where a published counter worked for that side; Balanced has no counter.
+// "Read it" only where a published counter worked for that side. A Balanced
+// field has no counter; Balanced batting has one, against Protect the rope.
 {
   eq(readSides('attack', 'defend'), { bat: false, bowl: true }, 'Go big into Protect the rope: the field read it')
   eq(readSides('defend', 'attack'), { bat: false, bowl: true }, 'Play safe into Attack: the field read it')
   eq(readSides('defend', 'defend'), { bat: true, bowl: false }, 'Play safe against Protect the rope: the batter read it')
   eq(readSides('attack', 'attack'), { bat: true, bowl: false }, 'Go big against Attack: the batter read it')
-  eq(readSides('balanced', 'defend'), { bat: false, bowl: false }, 'against Balanced nobody read anything')
+  eq(readSides('balanced', 'defend'), { bat: true, bowl: false }, 'Balanced against Protect the rope: the batter worked the gaps')
+  eq(readSides('balanced', 'attack'), { bat: false, bowl: false }, 'Balanced against Attack: no counter')
+  eq(readSides('balanced', 'balanced'), { bat: false, bowl: false }, 'Balanced against Balanced: no counter')
   eq(readSides('attack', 'balanced'), { bat: false, bowl: false }, 'into a Balanced field nobody read anything')
   eq(readSides(undefined, 'attack'), { bat: false, bowl: false }, 'missing call')
   console.log('read sides ok')

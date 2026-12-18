@@ -139,10 +139,12 @@ export function playbackDelay(last: BallEvent | undefined, next: BallEvent | und
 
 /**
  * Which side "read" the other: its call was the published counter to theirs.
- * Balanced has no counter, so a Balanced call is never read and never reads.
+ * A Balanced field has no counter. Balanced batting has one: Working the gaps,
+ * against Protect the rope.
  */
 export function readSides(approach?: Approach, field?: FieldPlan): { bat: boolean; bowl: boolean } {
-  if (!approach || !field || approach === 'balanced' || field === 'balanced') return { bat: false, bowl: false }
+  if (!approach || !field || field === 'balanced') return { bat: false, bowl: false }
+  if (approach === 'balanced') return { bat: field === 'defend', bowl: false }
   const bat = approach === field // Play safe vs Protect the rope, Go big vs Attack
   return { bat, bowl: !bat }
 }

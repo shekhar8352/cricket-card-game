@@ -225,6 +225,14 @@ export interface Situation {
  * Turns the raw state into the one line a TV graphic would show: what just
  * happened that matters, and what the batting side needs next.
  */
+/** Dot balls in a row before the engine adds pressure. Mirrors engine.PressureStartsAt. */
+export const PRESSURE_STARTS_AT = 3
+
+/** Whether a run of dot balls is long enough for the engine's pressure to apply. */
+export function pressureOn(dots: number): boolean {
+  return dots >= PRESSURE_STARTS_AT
+}
+
 export function situation(state: LiveState, shown: BallEvent[], name: (id: string) => string, battingTeam: string, bowlingTeam: string): Situation {
   const b = state.current
   if (!b) return { tone: 'neutral', headline: `${battingTeam} to bat first`, detail: `${OVERS} overs, ${MAX_WICKETS} wickets. Every ball counts.` }
@@ -278,7 +286,7 @@ export function situation(state: LiveState, shown: BallEvent[], name: (id: strin
     for (let i = recent.length - 1; i >= 0 && recent[i].legal && recent[i].runs === 0 && !recent[i].dismissal; i--) n++
     return n
   })()
-  if (dots >= 3) return { tone: 'bad', headline: `${dots} dot balls in a row`, detail: `Pressure is building: every extra dot raises the chance of a wicket.` }
+  if (pressureOn(dots)) return { tone: 'bad', headline: `${dots} dot balls in a row`, detail: `Pressure is building: every extra dot raises the chance of a wicket.` }
 
   // Default: the equation
   if (state.second) {

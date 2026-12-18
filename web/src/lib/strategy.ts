@@ -9,12 +9,12 @@ export const PHASES = [
 /** Call names as the spec gives them; the keys are the engine's wire values. */
 export const APPROACH: Record<Approach, { label: string; short: string; help: string }> = {
   defend: { label: 'Play safe', short: 'SAFE', help: 'Protects wickets. Scores off Protect the rope, stalls against Attack.' },
-  balanced: { label: 'Balanced', short: 'BAL', help: 'No big strength, no big weakness.' },
+  balanced: { label: 'Balanced', short: 'BAL', help: 'Works the gaps against Protect the rope. No big weakness.' },
   attack: { label: 'Go big', short: 'BIG', help: 'Hunts boundaries. Cashes in against Attack, holes out against Protect the rope.' },
 }
 
 export const FIELD: Record<FieldPlan, { label: string; short: string; help: string }> = {
-  defend: { label: 'Protect the rope', short: 'ROPE', help: 'Stops Go big. Gives Play safe easy singles.' },
+  defend: { label: 'Protect the rope', short: 'ROPE', help: 'Stops Go big. Gives Play safe and Balanced easy runs.' },
   balanced: { label: 'Balanced', short: 'BAL', help: 'No big strength, no big weakness.' },
   attack: { label: 'Attack', short: 'ATT', help: 'Squeezes Play safe. Gets hit over the top by Go big.' },
 }
