@@ -350,3 +350,72 @@ func TestOverGameWithCards(t *testing.T) {
 		t.Error("an unknown card was scored")
 	}
 }
+
+// CardOptions is what each side may play in the coming over: its hand,
+// less the cards the over's bowler can't take.
+func TestCardOptions(t *testing.T) {
+	bat, bowl := makeXI("h", 0), makeXI("a", 0)
+	s := mustInnings(t, firstInningsSetup(5), bat, bowl)
+	s.Hands["home"] = []string{"take_on_spin", "dig_in", "short_boundary"}
+	s.Hands["away"] = []string{"spin_choke", "bouncer_barrage", "run_saver"}
+	for _, c := range []struct {
+		bowler    string
+		bat, bowl []string
+	}{
+		{"ap1", []string{"dig_in", "short_boundary"}, []string{"bouncer_barrage", "run_saver"}},
+		{"as1", []string{"take_on_spin", "dig_in", "short_boundary"}, []string{"spin_choke", "run_saver"}},
+	} {
+		s.NextBowler = c.bowler
+		before := stateJSON(t, s)
+		gotBat, gotBowl := s.CardOptions(bat, bowl)
+		if !reflect.DeepEqual(gotBat, c.bat) || !reflect.DeepEqual(gotBowl, c.bowl) {
+			t.Errorf("%s to bowl: options %v / %v, want %v / %v", c.bowler, gotBat, gotBowl, c.bat, c.bowl)
+		}
+		if stateJSON(t, s) != before {
+			t.Errorf("%s to bowl: CardOptions changed the state", c.bowler)
+		}
+		for side, codes := range map[string][]string{"bat": gotBat, "bowl": gotBowl} {
+			for _, code := range codes {
+				in := OverInput{Bat: &SideCall{Card: code}}
+				if side == "bowl" {
+					in = OverInput{Bowl: &SideCall{Card: code}}
+				}
+				if err := s.CheckCall(bat, bowl, in); err != nil {
+					t.Errorf("%s to bowl: offered %s, then refused it: %v", c.bowler, code, err)
+				}
+			}
+		}
+	}
+
+	// A played card is gone from the next over's options.
+	s.NextBowler = "as1"
+	playOver(t, s, bat, bowl, OverInput{Bat: &SideCall{Card: "take_on_spin"}, Bowl: &SideCall{}})
+	s.NextBowler = "as1"
+	if got, _ := s.CardOptions(bat, bowl); slices.Contains(got, "take_on_spin") {
+		t.Errorf("a played card is still offered: %v", got)
+	}
+
+	// None while an over is under way, or once the innings is over.
+	s.Mid = &OverInProgress{}
+	if b, w := s.CardOptions(bat, bowl); b != nil || w != nil {
+		t.Errorf("mid-over options %v / %v, want none", b, w)
+	}
+	s.Mid, s.Over = nil, s.Overs
+	if b, w := s.CardOptions(bat, bowl); b != nil || w != nil {
+		t.Errorf("options after the innings %v / %v, want none", b, w)
+	}
+}
+
+// A refusal names everything the side may call, its card included.
+func TestCallRefusalNamesCards(t *testing.T) {
+	bat, bowl := makeXI("h", 0), makeXI("a", 0)
+	s := mustInnings(t, firstInningsSetup(5), bat, bowl)
+	for want, in := range map[string]OverInput{
+		"the batting side calls only its approach, masterstroke and card":           {Bat: &SideCall{Field: FieldAttack}},
+		"the bowling side calls only its field, next bowler, masterstroke and card": {Bowl: &SideCall{Approach: ApproachAttack}},
+	} {
+		if err := s.CheckCall(bat, bowl, in); err == nil || err.Error() != want {
+			t.Errorf("refusal %v, want %q", err, want)
+		}
+	}
+}

@@ -35,10 +35,11 @@ func (s *Service) CreateFixture(ctx context.Context, tournamentID uuid.UUID, sta
 // AutoPlay plays a player-vs-player match through for whoever hasn't acted:
 // idle sides lock their default team, and their captain makes the calls at the
 // innings break and any Super Over, and, in a match played on calls, every
-// over's calls and next batter. Sides that already acted keep their choices.
+// over's calls, next batter and review. Sides that already acted keep their
+// choices.
 func (s *Service) AutoPlay(ctx context.Context, matchID uuid.UUID) error {
-	// lineup, each call (about 10 overs and up to 20 next batters, a side at
-	// a time), break and Super Over, with room to spare
+	// lineup, each call (about 10 overs, up to 20 next batters and a few
+	// reviews, a side at a time), break and Super Over, with room to spare
 	for range 400 {
 		m, err := s.Store.MatchByID(ctx, matchID)
 		if err != nil {

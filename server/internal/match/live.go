@@ -9,8 +9,8 @@ import (
 	"github.com/sudhanshushekhar/cricket-card-game/internal/engine"
 )
 
-// LiveState is a match played one decision at a time: an over's calls or
-// a pick of the next batter. It is saved as JSON between decisions, and
+// LiveState is a match played one decision at a time: an over's calls, a
+// pick of the next batter, or whether to review a close call. It is saved as JSON between decisions, and
 // everything that happens comes from it and the answers given, so a
 // reloaded state plays on exactly as before.
 type LiveState struct {
@@ -46,6 +46,7 @@ type Answer struct {
 	Side   string           `json:"side"`
 	Call   *engine.SideCall `json:"call,omitempty"`   // over decision; nil = captain decides
 	Batter string           `json:"batter,omitempty"` // next_batter; "" = next in order
+	Review *bool            `json:"review,omitempty"` // review; a player's yes or no
 	Source string           `json:"source"`           // "player" | "captain" | "timeout" | "idle" | "missed" | "finish" | "bot"
 }
 
@@ -56,8 +57,9 @@ type CallRecord struct {
 	Kind    engine.DecisionKind `json:"kind"`
 	Call    *engine.SideCall    `json:"call,omitempty"`
 	Batter  string              `json:"batter,omitempty"`
+	Review  *bool               `json:"review,omitempty"` // review: whether the call was sent upstairs
 	Source  string              `json:"source"`
-	Auto    bool                `json:"auto"`              // left to the captain without a choice
+	Auto    bool                `json:"auto"`              // made without the player choosing
 	BotRead bool                `json:"botRead,omitempty"` // the bot read the other side's call this over
 }
 
@@ -68,7 +70,8 @@ type OverRef struct {
 }
 
 // MissedInARow is how many calls a player-vs-player side may miss in a row
-// before the rest of its calls go to its captain.
+// before the rest of its calls go to its captain. A missed review doesn't
+// count: its time is short, and the umpire's call simply stands.
 const MissedInARow = 2
 
 // Reveal is what both captains chose for an over, shown once it starts.
@@ -103,6 +106,7 @@ func NewLive(seed int64, home, away engine.Lineup, bot string) (*LiveState, Step
 	if err != nil {
 		return nil, Step{}, err
 	}
+	st.ReviewDecisions = true
 	l := &LiveState{Seq: 1, Home: home, Away: away, Bot: bot, First: &fi, Inn: st,
 		Handed: map[string]string{}, Missed: map[string]int{}}
 	var step Step
@@ -137,12 +141,24 @@ func (l *LiveState) Check(seq int, a Answer) error {
 		return ErrNotYourCall
 	case a.Source == "player":
 	case autoSources[a.Source] || a.Source == "finish":
-		if a.Call != nil || a.Batter != "" {
+		if a.Call != nil || a.Batter != "" || a.Review != nil {
 			return errors.New("a call left to the captain carries no choices")
 		}
 		return nil
 	default:
 		return fmt.Errorf("%q is not a source of calls", a.Source)
+	}
+	if p.Kind == engine.DecisionReview {
+		switch {
+		case a.Call != nil || a.Batter != "":
+			return errors.New("decide on the review first")
+		case a.Review == nil:
+			return errors.New("say whether to review the call")
+		}
+		return nil
+	}
+	if a.Review != nil {
+		return errors.New("there's no call to review")
 	}
 	if p.Kind == engine.DecisionNextBatter {
 		switch {
@@ -247,13 +263,13 @@ func (l *LiveState) playOn(step *Step, given map[string]Answer) error {
 	bat, bowl := l.lineups()
 	for !l.Inn.Done() {
 		d := l.Inn.Pending(bat, bowl)
-		if d == nil { // resuming an over after a new batter
+		if d == nil { // resuming an over after a new batter or a review
 			if err := l.play(step, bat, bowl, engine.OverInput{}); err != nil {
 				return err
 			}
 			continue
 		}
-		sides := []string{l.Inn.BatSide}
+		sides := []string{d.Side}
 		if d.Kind == engine.DecisionOver {
 			sides = []string{"home", "away"}
 		}
@@ -282,29 +298,35 @@ func (l *LiveState) playOn(step *Step, given map[string]Answer) error {
 }
 
 func (l *LiveState) pending(d *engine.Decision, sides []string) *Pending {
-	p := &Pending{Seq: l.Seq, Kind: d.Kind, Innings: l.Inn.Innings, Over: d.Over, Sides: sides}
-	if d.Kind == engine.DecisionNextBatter {
-		p.Batters = d.Options
-		if l.Inn.Mid != nil {
-			p.Ball = l.Inn.Mid.Legal
-		}
-	} else {
-		p.Bowler, p.NextBowlers = d.Bowler, d.NextBowlers
+	p := &Pending{Seq: l.Seq, Kind: d.Kind, Innings: l.Inn.Innings, Over: d.Over, Sides: sides,
+		Batters: d.Options, Bowler: d.Bowler, NextBowlers: d.NextBowlers}
+	if l.Inn.Mid != nil {
+		p.Ball = l.Inn.Mid.Legal
 	}
 	return p
+}
+
+// CloseCall is a copy of the close call the match waits on, nil when it
+// isn't waiting on a review.
+func (l *LiveState) CloseCall() *engine.ReviewPrompt {
+	if l.Pending == nil || l.Pending.Kind != engine.DecisionReview || l.Inn.Mid == nil || l.Inn.Mid.Pending == nil {
+		return nil
+	}
+	c := *l.Inn.Mid.Pending
+	return &c
 }
 
 // decide plays one decision with every side's answer.
 func (l *LiveState) decide(step *Step, d *engine.Decision, bat, bowl engine.Lineup, answers map[string]Answer) error {
 	record := func(a Answer, read bool) {
-		step.Calls = append(step.Calls, CallRecord{Seq: l.Seq, Side: a.Side, Kind: d.Kind, Call: a.Call, Batter: a.Batter,
+		step.Calls = append(step.Calls, CallRecord{Seq: l.Seq, Side: a.Side, Kind: d.Kind, Call: a.Call, Batter: a.Batter, Review: a.Review,
 			Source: a.Source, Auto: autoSources[a.Source], BotRead: read})
-		switch a.Source {
-		case "timeout":
+		switch {
+		case a.Source == "timeout" && d.Kind != engine.DecisionReview:
 			if l.Missed[a.Side]++; l.Missed[a.Side] >= MissedInARow {
 				l.Handed[a.Side] = "missed"
 			}
-		case "player", "captain":
+		case a.Source == "player" || a.Source == "captain":
 			l.Missed[a.Side] = 0
 		}
 	}
@@ -313,6 +335,23 @@ func (l *LiveState) decide(step *Step, d *engine.Decision, bat, bowl engine.Line
 		if err := l.Inn.SetNextBatter(bat, a.Batter); err != nil {
 			return err
 		}
+		record(a, false)
+		return nil
+	}
+	if d.Kind == engine.DecisionReview {
+		a := answers[d.Side]
+		review := false // nobody answered in time: the umpire's call stands
+		switch a.Source {
+		case "player":
+			review = *a.Review
+		case "timeout":
+		default: // the bot, or a side's captain
+			review = l.Inn.AutoReview(bat, bowl)
+		}
+		if err := l.Inn.SetReview(bat, bowl, review); err != nil {
+			return err
+		}
+		a.Review = &review
 		record(a, false)
 		return nil
 	}
@@ -422,6 +461,7 @@ func (l *LiveState) StartSecond(seed int64, home, away engine.Lineup, homeCall, 
 	if err != nil {
 		return Step{}, err
 	}
+	st.ReviewDecisions = true
 	l.Home, l.Away, l.Inn, l.Balls, l.Pending = home, away, st, nil, nil
 	var step Step
 	if err := l.playOn(&step, nil); err != nil {

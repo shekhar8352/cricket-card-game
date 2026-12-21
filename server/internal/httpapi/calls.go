@@ -78,9 +78,9 @@ var (
 )
 
 // pendingDTO is the open decision as the viewer sees it: when it's due,
-// whether each side has answered, and the viewer's own options and
-// captain's call. It never carries the other side's call, options or
-// captain's call. nil unless the match waits on a call and the viewer
+// whether each side has answered, the viewer's own options and captain's
+// call, and at a review the close call, which both players see. It never
+// carries the other side's call, options or captain's call. nil unless the match waits on a call and the viewer
 // plays in it.
 func pendingDTO(m store.MatchRow, live *match.LiveState, calls []store.CallRow, viewer store.User) map[string]any {
 	side := match.SideOf(m, viewer.ID)
@@ -101,6 +101,12 @@ func pendingDTO(m store.MatchRow, live *match.LiveState, calls []store.CallRow, 
 		"seq": p.Seq, "kind": p.Kind, "innings": p.Innings, "over": p.Over, "ball": p.Ball,
 		"deadline": m.CallDeadline, "yourTurn": mine && !has[side], "answered": has[side], "opponentAnswered": theirsDone,
 	}
+	if p.Kind == engine.DecisionReview {
+		if c := live.CloseCall(); c != nil {
+			dto["review"] = map[string]any{"side": c.Side, "ball": c.Ball, "kind": c.Kind, "onFieldOut": c.OnFieldOut, "cue": c.Cue}
+		}
+		return dto
+	}
 	if p.Kind == engine.DecisionNextBatter {
 		if side == live.Inn.BatSide {
 			dto["batters"] = p.Batters
@@ -112,9 +118,11 @@ func pendingDTO(m store.MatchRow, live *match.LiveState, calls []store.CallRow, 
 		bat, bowl = bowl, bat
 	}
 	batStroke, bowlStroke := live.Inn.StrokeOptions(bat, bowl)
+	batCards, bowlCards := live.Inn.CardOptions(bat, bowl)
 	dto["bowler"], dto["striker"] = p.Bowler, live.Inn.StrikerID
 	if side == live.Inn.BatSide {
 		dto["approaches"] = approachOptions
+		dto["cards"] = append([]string{}, batCards...)
 		dto["captainCall"] = live.Inn.AutoCall(bat, bowl, "bat")
 		if batStroke != "" {
 			dto["stroke"] = batStroke
@@ -122,13 +130,94 @@ func pendingDTO(m store.MatchRow, live *match.LiveState, calls []store.CallRow, 
 	} else {
 		dto["fields"] = fieldOptions
 		dto["nextBowlers"] = p.NextBowlers
+		dto["cards"] = append([]string{}, bowlCards...)
 		dto["captainCall"] = live.Inn.AutoCall(bat, bowl, "bowl")
 		if bowlStroke != "" {
 			dto["stroke"] = bowlStroke
 		}
 	}
+	if dto["yourTurn"] == true {
+		dto["odds"] = oddsDTO(live.Inn, bat, bowl, side == live.Inn.BatSide, dto["cards"].([]string))
+	}
 	if m.IsBot {
 		dto["botMayRead"] = true
 	}
 	return dto
+}
+
+// cardOdds is the odds preview with one of the viewer's cards played, or
+// with none ("").
+type cardOdds struct {
+	Card string          `json:"card"`
+	Grid engine.OddsGrid `json:"grid"`
+}
+
+// oddsDTO previews the coming over for one side: with no card, then with
+// each card it can play. The other side's card is never counted.
+func oddsDTO(inn *engine.InningsState, bat, bowl engine.Lineup, batting bool, cards []string) []cardOdds {
+	var out []cardOdds
+	for _, code := range append([]string{""}, cards...) {
+		batCard, bowlCard := code, ""
+		if !batting {
+			batCard, bowlCard = "", code
+		}
+		if g, err := inn.OverOdds(bat, bowl, batCard, bowlCard); err == nil {
+			out = append(out, cardOdds{Card: code, Grid: g})
+		}
+	}
+	return out
+}
+
+// handsDTO is the tactic cards each side still holds this innings. Both
+// players see both hands: which cards, not when they'll be played.
+func handsDTO(live *match.LiveState) map[string][]string {
+	if live == nil || live.Inn == nil {
+		return nil
+	}
+	return map[string][]string{
+		"home": append([]string{}, live.Inn.Hands["home"]...),
+		"away": append([]string{}, live.Inn.Hands["away"]...),
+	}
+}
+
+// reviewsLeftDTO says whether each side still has its review this innings.
+func reviewsLeftDTO(live *match.LiveState) map[string]bool {
+	if live == nil || live.Inn == nil {
+		return nil
+	}
+	return map[string]bool{"home": !live.Inn.ReviewLost["home"], "away": !live.Inn.ReviewLost["away"]}
+}
+
+// momentumOver is one finished over on the momentum bar.
+type momentumOver struct {
+	Innings int    `json:"innings"`
+	Over    int    `json:"over"`
+	Bar     int    `json:"bar"`     // after the over, home-positive
+	WonBy   string `json:"wonBy"`   // "home", "away" or ""
+	Charged string `json:"charged"` // the side whose masterstroke it charged, or ""
+}
+
+// momentumDTO is the momentum bar now, who holds an extra use of its
+// masterstroke, and every finished over of the match, so the page can move
+// the bar in step with the balls. The over under way isn't decided yet.
+func momentumDTO(live *match.LiveState) map[string]any {
+	if live == nil || live.Inn == nil || live.Inn.Mem == nil {
+		return nil
+	}
+	overs := []momentumOver{}
+	add := func(innings int, calls []engine.OverCall) {
+		for _, c := range calls {
+			overs = append(overs, momentumOver{Innings: innings, Over: c.Over, Bar: c.Momentum, WonBy: c.WonBy, Charged: c.Charged})
+		}
+	}
+	if live.Inn.Innings == 1 && live.First != nil {
+		add(0, live.First.Innings.Calls)
+	}
+	calls := live.Inn.Calls
+	if live.Inn.Mid != nil && len(calls) > 0 {
+		calls = calls[:len(calls)-1]
+	}
+	add(live.Inn.Innings, calls)
+	mem := live.Inn.Mem
+	return map[string]any{"bar": mem.Bar, "charged": map[string]bool{"home": mem.Charged["home"], "away": mem.Charged["away"]}, "overs": overs}
 }

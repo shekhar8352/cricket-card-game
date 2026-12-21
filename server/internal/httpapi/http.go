@@ -653,6 +653,9 @@ func (s *Server) matchDTO(ctx context.Context, m store.MatchRow, viewer store.Us
 	if live != nil {
 		dto["homeWin"] = live.HomeWin
 		dto["botReads"] = append([]match.OverRef{}, live.Reads...)
+		dto["hands"] = handsDTO(live)
+		dto["reviewsLeft"] = reviewsLeftDTO(live)
+		dto["momentum"] = momentumDTO(live)
 	}
 	return dto
 }

@@ -1,14 +1,18 @@
 package match
 
 import (
+	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/engine"
 )
 
 func TestCallReqToAnswer(t *testing.T) {
+	yes, no := true, false
 	for _, c := range []struct {
 		name string
 		req  CallReq
@@ -26,10 +30,31 @@ func TestCallReqToAnswer(t *testing.T) {
 			Answer{Side: "home", Source: "player", Batter: "c9"}},
 		{"an empty over call", CallReq{Seq: 5},
 			Answer{Side: "home", Source: "player", Call: &engine.SideCall{}}},
+		{"a call with a card", CallReq{Seq: 5, Approach: "attack", Card: "rotate_strike"},
+			Answer{Side: "home", Source: "player", Call: &engine.SideCall{Approach: engine.ApproachAttack, Card: "rotate_strike"}}},
+		{"captain decides, card and all", CallReq{Seq: 5, Captain: true, Card: "rotate_strike"},
+			Answer{Side: "home", Source: "captain"}},
+		{"next batter with a card is passed through", CallReq{Seq: 5, Batter: "c9", Card: "rotate_strike"},
+			Answer{Side: "home", Source: "player", Batter: "c9", Call: &engine.SideCall{Card: "rotate_strike"}}},
+		{"review: yes", CallReq{Seq: 6, Review: &yes},
+			Answer{Side: "home", Source: "player", Review: &yes}},
+		{"review: no", CallReq{Seq: 6, Review: &no},
+			Answer{Side: "home", Source: "player", Review: &no}},
+		{"review: unsaid", CallReq{Seq: 6},
+			Answer{Side: "home", Source: "player"}},
+		{"review: captain decides", CallReq{Seq: 6, Captain: true, Review: &yes},
+			Answer{Side: "home", Source: "captain"}},
+		{"review: with an approach is passed through", CallReq{Seq: 6, Review: &yes, Approach: "attack"},
+			Answer{Side: "home", Source: "player", Review: &yes, Call: &engine.SideCall{Approach: engine.ApproachAttack}}},
+		{"a review at an over call is passed through", CallReq{Seq: 6, Review: &no},
+			Answer{Side: "home", Source: "player", Review: &no, Call: &engine.SideCall{}}},
 	} {
 		kind := engine.DecisionOver
-		if c.name == "next batter" {
+		if strings.HasPrefix(c.name, "next batter") {
 			kind = engine.DecisionNextBatter
+		}
+		if strings.HasPrefix(c.name, "review:") {
+			kind = engine.DecisionReview
 		}
 		if got := c.req.answer("home", kind); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: got %+v (call %+v), want %+v (call %+v)", c.name, got, got.Call, c.want, c.want.Call)
@@ -51,5 +76,24 @@ func TestCallReqToAnswer(t *testing.T) {
 	}
 	if !errors.Is(l.Check(req.Seq-1, req.answer(l.Inn.BatSide, engine.DecisionOver)), ErrStaleCall) {
 		t.Fatal("an old seq was not stale")
+	}
+}
+
+// A review answer sent as JSON keeps "no" apart from "not said", and what
+// match_calls stores comes back as the same answer.
+func TestReviewAnswerRoundTrip(t *testing.T) {
+	for body, want := range map[string]string{
+		`{"seq": 6, "review": true}`:  `{"review":true,"source":"player"}`,
+		`{"seq": 6, "review": false}`: `{"review":false,"source":"player"}`,
+		`{"seq": 6}`:                  `{"source":"player"}`,
+	} {
+		var req CallReq
+		if err := json.Unmarshal([]byte(body), &req); err != nil {
+			t.Fatal(err)
+		}
+		row := callRow(uuid.New(), answerRecord(6, engine.DecisionReview, req.answer("home", engine.DecisionReview)))
+		if string(row.Payload) != want || row.Kind != "review" || row.Auto {
+			t.Errorf("%s stored as %s (kind %s, auto %v), want %s", body, row.Payload, row.Kind, row.Auto, want)
+		}
 	}
 }

@@ -258,6 +258,29 @@ func (s *InningsState) checkCard(code, side, role string, bowler *Card) error {
 	return nil
 }
 
+// CardOptions are the tactic cards each side may play in the coming over,
+// in hand order: those it holds that the over's bowler allows. Both are nil
+// when no over call is open.
+func (s *InningsState) CardOptions(batting, bowling Lineup) (bat, bowl []string) {
+	if d := s.Pending(batting, bowling); d == nil || d.Kind != DecisionOver {
+		return nil, nil
+	}
+	o, err := s.overStartFor(batting, bowling)
+	if err != nil {
+		return nil, nil
+	}
+	playable := func(side, role string) []string {
+		var out []string
+		for _, code := range s.Hands[side] {
+			if s.checkCard(code, side, role, o.bowler) == nil {
+				out = append(out, code)
+			}
+		}
+		return out
+	}
+	return playable(s.BatSide, "bat"), playable(s.BowlSide, "bowl")
+}
+
 // playCard takes a card out of a side's hand and returns it.
 func (s *InningsState) playCard(code, side string) *TacticCard {
 	if code == "" {

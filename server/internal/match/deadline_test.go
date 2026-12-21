@@ -89,6 +89,20 @@ func TestCallDeadline(t *testing.T) {
 	if d := CallDeadline(pvp, next, played, now); d == nil || !d.Equal(now.Add(5*time.Second+NextBatterGrace)) {
 		t.Fatalf("PvP next batter: %v, want now + 5s playback + 8s", d)
 	}
+	// A review has 8 seconds in every match, once the balls and the appeal
+	// have played; a bot match's other calls still wait 10 minutes.
+	review := &Pending{Kind: engine.DecisionReview, Sides: []string{"home"}}
+	if ReviewGrace != 8*time.Second || AppealSeconds != 5 {
+		t.Fatalf("review grace %v after a %vs appeal", ReviewGrace, AppealSeconds)
+	}
+	for name, m := range map[string]store.MatchRow{"PvP": pvp, "bot": bot} {
+		if d := CallDeadline(m, review, played, now); d == nil || !d.Equal(now.Add(18*time.Second)) {
+			t.Fatalf("%s review: %v, want now + 5s playback + 5s appeal + 8s", name, d)
+		}
+		if d := CallDeadline(m, review, nil, now); d == nil || !d.Equal(now.Add(13*time.Second)) {
+			t.Fatalf("%s review on an over's first ball: %v, want now + 13s", name, d)
+		}
+	}
 	if d := CallDeadline(pvp, nil, played, now); d != nil {
 		t.Fatalf("no pending call: %v, want nil", d)
 	}

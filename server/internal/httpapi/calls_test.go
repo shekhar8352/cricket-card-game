@@ -205,7 +205,7 @@ func TestEngineModelHasCallRules(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]float64{"botReadShare": 0.27, "overCallGraceSeconds": 15, "nextBatterGraceSeconds": 8, "botIdleMinutes": 10, "missedInARow": 2}
+	want := map[string]float64{"botReadShare": 0.27, "overCallGraceSeconds": 15, "nextBatterGraceSeconds": 8, "reviewGraceSeconds": 8, "botIdleMinutes": 10, "missedInARow": 2}
 	if !reflect.DeepEqual(body.Calls, want) {
 		t.Fatalf("calls = %v, want %v", body.Calls, want)
 	}
@@ -220,6 +220,7 @@ func TestEngineModelHasPhase3bRules(t *testing.T) {
 		TacticHand map[string]float64 `json:"tacticHand"`
 		Momentum   map[string]float64 `json:"momentum"`
 		Reviews    map[string]float64 `json:"reviews"`
+		Odds       map[string]float64 `json:"oddsPreview"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
@@ -233,6 +234,7 @@ func TestEngineModelHasPhase3bRules(t *testing.T) {
 			"captainPlayBase": 0.6, "captainPlayTacticsDivisor": 250}},
 		{"reviews", body.Reviews, map[string]float64{"closeDotShare": 0.10, "umpireWrongOut": 0.22, "umpireWrongNotOut": 0.22, "cueRight": 0.70,
 			"appealLbwSpin": 0.6, "appealLbwPace": 0.4, "captainReviewBase": 0.5, "captainReviewTacticsDivisor": 200}},
+		{"oddsPreview", body.Odds, map[string]float64{"runsLow": 0.25, "runsHigh": 0.75}},
 	} {
 		if !reflect.DeepEqual(c.got, c.want) {
 			t.Errorf("%s = %v, want %v", c.name, c.got, c.want)
@@ -270,8 +272,14 @@ func TestPendingDTONamesStriker(t *testing.T) {
 				t.Fatal(err)
 			}
 			if want != "" {
-				if len(step.Balls) == 0 || step.Balls[0].StrikerID != want {
-					t.Fatalf("over %d: named %s on strike, first ball faced by %v", p.Over+1, want, step.Balls)
+				first := ""
+				if len(step.Balls) > 0 {
+					first = step.Balls[0].StrikerID
+				} else if c := live.CloseCall(); c != nil { // the first ball waits on a review
+					first = c.Ball.StrikerID
+				}
+				if first != want {
+					t.Fatalf("over %d: named %s on strike, first ball faced by %q", p.Over+1, want, first)
 				}
 				checked++
 			}
@@ -301,5 +309,266 @@ func TestCaptainPlaysForViewerOnly(t *testing.T) {
 	}
 	if got := captainPlays(m, nil, hu); got != "" {
 		t.Fatalf("no live state, got %q", got)
+	}
+}
+
+// Both hands are public ("which cards, not when they'll be played"); the
+// cards playable this over are each viewer's own.
+func TestPendingDTOCards(t *testing.T) {
+	for _, homeBats := range []bool{true, false} {
+		live, m, hu, au := overDecision(t, homeBats)
+		bat, bowl := live.Home, live.Away
+		if !homeBats {
+			bat, bowl = bowl, bat
+		}
+		batCards, bowlCards := reloaded(t, live).Inn.CardOptions(bat, bowl)
+		want := map[string][]string{live.Inn.BatSide: batCards, live.Inn.BowlSide: bowlCards}
+		for side, u := range map[string]store.User{"home": hu, "away": au} {
+			other := map[string]string{"home": "away", "away": "home"}[side]
+			rows := []store.CallRow{callRowFor(t, m, live.Pending.Seq, other, engine.SideCall{Card: want[other][0]})}
+			dto := pendingDTO(m, reloaded(t, live), rows, u)
+			if got, _ := dto["cards"].([]string); len(got) == 0 || !reflect.DeepEqual(got, want[side]) {
+				t.Errorf("home bats %v: %s sees cards %v, want its own %v", homeBats, side, dto["cards"], want[side])
+			}
+			if raw := string(mustMarshal(t, dto)); strings.Contains(raw, want[other][0]) {
+				t.Errorf("home bats %v: %s's view names the other side's card %s: %s", homeBats, side, want[other][0], raw)
+			}
+		}
+		hands := handsDTO(live)
+		for _, side := range []string{"home", "away"} {
+			if got := hands[side]; len(got) != engine.HandSize || !reflect.DeepEqual(got, live.Inn.Hands[side]) {
+				t.Errorf("hands[%s] = %v, want %v", side, got, live.Inn.Hands[side])
+			}
+		}
+	}
+
+	// A match saved before tactic cards shows empty hands, not null.
+	live, _, _, _ := overDecision(t, true)
+	live.Inn.Hands = nil
+	if raw := string(mustMarshal(t, handsDTO(live))); raw != `{"away":[],"home":[]}` {
+		t.Errorf("hands without cards: %s", raw)
+	}
+	if handsDTO(nil) != nil {
+		t.Error("hands shown without a live match")
+	}
+}
+
+// Both players see the close call; only the side that may review it can
+// answer, and nothing about the truth or the dice is in either view.
+func TestPendingDTOReview(t *testing.T) {
+	sides := map[string]bool{}
+	for _, homeBats := range []bool{true, false} {
+		live, m, hu, au := overDecision(t, homeBats)
+		for live.Pending != nil {
+			if live.Pending.Kind == engine.DecisionReview {
+				c := live.CloseCall()
+				sides[c.Side] = true
+				m.State = mustMarshal(t, live)
+				for side, u := range map[string]store.User{"home": hu, "away": au} {
+					dto := pendingDTO(m, reloaded(t, live), nil, u)
+					var got map[string]any
+					if err := json.Unmarshal(mustMarshal(t, dto), &got); err != nil {
+						t.Fatal(err)
+					}
+					if mine := side == c.Side; got["yourTurn"] != mine || got["opponentAnswered"] != mine {
+						t.Fatalf("%s's review, %s's view: yourTurn %v, opponentAnswered %v", c.Side, side, got["yourTurn"], got["opponentAnswered"])
+					}
+					rv, _ := got["review"].(map[string]any)
+					ball, _ := rv["ball"].(map[string]any)
+					if rv["side"] != c.Side || rv["kind"] != string(c.Kind) || rv["onFieldOut"] != c.OnFieldOut || rv["cue"] != c.Cue ||
+						ball["strikerId"] != c.Ball.StrikerID || ball["seq"] != float64(c.Ball.Seq) {
+						t.Fatalf("review shown as %v, want %+v", rv, c)
+					}
+					if len(rv) != 5 {
+						t.Fatalf("review carries %d parts: %v", len(rv), rv)
+					}
+					for _, key := range []string{"delivery", "answer", "seed", "captainCall", "approaches", "fields", "cards", "batters", "odds"} {
+						if hasKey(got, key) {
+							t.Fatalf("%s's view of a review carries %q: %v", side, key, got)
+						}
+					}
+				}
+			}
+			answers := map[string]match.Answer{}
+			for _, side := range live.Pending.Sides {
+				answers[side] = match.Answer{Side: side, Source: "captain"}
+			}
+			if _, err := live.Resolve(live.Pending.Seq, answers); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if len(sides) != 2 {
+		t.Fatalf("only %v had a review to show", sides)
+	}
+}
+
+// Each side starts the innings with its review and has it until one fails.
+func TestReviewsLeftDTO(t *testing.T) {
+	live, _, _, _ := overDecision(t, true)
+	if got := reviewsLeftDTO(live); !reflect.DeepEqual(got, map[string]bool{"home": true, "away": true}) {
+		t.Fatalf("at the start: %v", got)
+	}
+	live.Inn.ReviewLost = map[string]bool{"away": true}
+	if got := reviewsLeftDTO(live); !reflect.DeepEqual(got, map[string]bool{"home": true, "away": false}) {
+		t.Fatalf("after away's review failed: %v", got)
+	}
+	if reviewsLeftDTO(nil) != nil {
+		t.Fatal("reviews shown without a live match")
+	}
+}
+
+// The bar, who holds an extra use, and one entry per finished over of the
+// match, so the page can move the bar in step with the balls.
+func TestMomentumDTO(t *testing.T) {
+	if momentumDTO(nil) != nil {
+		t.Fatal("momentum shown without a live match")
+	}
+	charged := 0
+	for seed := int64(1); seed <= 12; seed++ {
+		cat := seedcatalog.All()
+		home, away := bot.Generate(seed, 1000, cat).Lineup, bot.Generate(seed+7919, 1000, cat).Lineup
+		live, _, err := match.NewLive(seed, home, away, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		firstOvers := 0
+		check := func() {
+			t.Helper()
+			var got struct {
+				Bar     int             `json:"bar"`
+				Charged map[string]bool `json:"charged"`
+				Overs   []momentumOver  `json:"overs"`
+			}
+			if err := json.Unmarshal(mustMarshal(t, momentumDTO(live)), &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Bar != live.Inn.Mem.Bar || got.Charged["home"] != live.Inn.Mem.Charged["home"] || got.Charged["away"] != live.Inn.Mem.Charged["away"] || len(got.Charged) != 2 {
+				t.Fatalf("seed %d: %+v, memory %+v", seed, got, live.Inn.Mem)
+			}
+			finished := len(live.Inn.Calls)
+			if live.Inn.Mid != nil {
+				finished-- // the over under way isn't decided
+			}
+			if len(got.Overs) != firstOvers+finished || got.Overs == nil {
+				t.Fatalf("seed %d: %d overs shown, want %d + %d", seed, len(got.Overs), firstOvers, finished)
+			}
+			for i, o := range got.Overs {
+				innings, over := 0, i
+				if i >= firstOvers && live.Inn.Innings == 1 {
+					innings, over = 1, i-firstOvers
+				}
+				if o.Innings != innings || o.Over != over {
+					t.Fatalf("seed %d: entry %d is over %d of innings %d", seed, i, o.Over, o.Innings)
+				}
+				if o.Charged != "" {
+					charged++
+					if o.Charged != o.WonBy {
+						t.Fatalf("seed %d: %s charged by an over %q won", seed, o.Charged, o.WonBy)
+					}
+				}
+			}
+			if n := len(got.Overs); n > 0 && got.Overs[n-1].Bar != got.Bar {
+				t.Fatalf("seed %d: last over left the bar at %d, now %d", seed, got.Overs[n-1].Bar, got.Bar)
+			}
+		}
+		for innings := 0; innings < 2; innings++ {
+			for live.Pending != nil {
+				check()
+				answers := map[string]match.Answer{}
+				for _, side := range live.Pending.Sides {
+					answers[side] = match.Answer{Side: side, Source: "captain"}
+				}
+				if _, err := live.Resolve(live.Pending.Seq, answers); err != nil {
+					t.Fatal(err)
+				}
+			}
+			check()
+			if innings == 0 {
+				live.CloseFirst()
+				firstOvers = len(live.First.Innings.Calls)
+				if firstOvers == 0 {
+					t.Fatal("the first innings kept no calls")
+				}
+				if _, err := live.StartSecond(seed, live.Home, live.Away, engine.CallCaptain, engine.CallCaptain); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	if charged == 0 {
+		t.Fatal("the bar never filled in 12 matches")
+	}
+}
+
+// The odds preview is each viewer's own: a grid with no card, then one for
+// each card they can play, and nothing once their call is made.
+func TestPendingDTOOdds(t *testing.T) {
+	for _, homeBats := range []bool{true, false} {
+		live, m, hu, au := overDecision(t, homeBats)
+		seen := map[engine.DecisionKind]bool{}
+		overs := 0
+		for live.Pending != nil && (overs < 3 || len(seen) < 2) {
+			p := live.Pending
+			seen[p.Kind] = true
+			m.State = mustMarshal(t, live)
+			bat, bowl := live.Home, live.Away
+			if live.Inn.BatSide == "away" {
+				bat, bowl = bowl, bat
+			}
+			for side, u := range map[string]store.User{"home": hu, "away": au} {
+				dto := pendingDTO(m, reloaded(t, live), nil, u)
+				if p.Kind != engine.DecisionOver {
+					if _, ok := dto["odds"]; ok {
+						t.Fatalf("odds at a %s decision", p.Kind)
+					}
+					continue
+				}
+				var got []cardOdds
+				if err := json.Unmarshal(mustMarshal(t, dto["odds"]), &got); err != nil {
+					t.Fatal(err)
+				}
+				cards := dto["cards"].([]string)
+				if len(got) != 1+len(cards) || got[0].Card != "" {
+					t.Fatalf("%s sees %d grids for cards %v", side, len(got), cards)
+				}
+				for i, o := range got {
+					if i > 0 && o.Card != cards[i-1] {
+						t.Fatalf("grid %d is for %q, want %q", i, o.Card, cards[i-1])
+					}
+					batCard, bowlCard := o.Card, ""
+					if side == live.Inn.BowlSide {
+						batCard, bowlCard = "", o.Card
+					}
+					want, err := reloaded(t, live).Inn.OverOdds(bat, bowl, batCard, bowlCard)
+					if err != nil || o.Grid != want {
+						t.Fatalf("%s's grid with %q is %v, want %v (%v)", side, o.Card, o.Grid, want, err)
+					}
+				}
+				// Gone once they have called, or their captain has their calls.
+				rows := []store.CallRow{callRowFor(t, m, p.Seq, side, engine.SideCall{})}
+				if _, ok := pendingDTO(m, reloaded(t, live), rows, u)["odds"]; ok {
+					t.Fatalf("%s still sees odds after calling", side)
+				}
+				handed := reloaded(t, live)
+				handed.Hand(side, "missed")
+				if _, ok := pendingDTO(m, handed, nil, u)["odds"]; ok {
+					t.Fatalf("%s still sees odds after handing over", side)
+				}
+			}
+			if p.Kind == engine.DecisionOver {
+				overs++
+			}
+			answers := map[string]match.Answer{}
+			for _, side := range p.Sides {
+				answers[side] = match.Answer{Side: side, Source: "captain"}
+			}
+			if _, err := live.Resolve(p.Seq, answers); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if overs == 0 || len(seen) < 2 {
+			t.Fatalf("home bats %v: checked %d overs, kinds %v", homeBats, overs, seen)
+		}
 	}
 }

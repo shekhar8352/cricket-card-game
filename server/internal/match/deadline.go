@@ -8,13 +8,19 @@ import (
 )
 
 // Matches played on calls (flow 2) wait for each call for the time the
-// balls before it take to play out, plus a grace. A bot match never hurries
-// the player: only when they leave it idle does their captain take over.
+// balls before it take to play out, plus a grace. A bot match hurries the
+// player only over a review: at any other call, only when they leave it
+// idle does their captain take over.
 const (
 	OverCallGrace   = 15 * time.Second
 	NextBatterGrace = 8 * time.Second
+	ReviewGrace     = 8 * time.Second // in every match, bot matches too
 	BotIdle         = 10 * time.Minute
 )
+
+// AppealSeconds is how long the appeal and the umpire's decision take to
+// play out before a review's time starts: as long as a wicket.
+const AppealSeconds = 5.0
 
 // UsesCalls reports whether a match is played on calls, over by over.
 func UsesCalls(m store.MatchRow) bool { return m.FlowVersion >= 2 }
@@ -43,15 +49,18 @@ func CallDeadline(m store.MatchRow, p *Pending, played []engine.BallEvent, now t
 	if p == nil {
 		return nil
 	}
-	if m.IsBot {
+	if m.IsBot && p.Kind != engine.DecisionReview {
 		d := now.Add(BotIdle)
 		return &d
 	}
-	grace := OverCallGrace
-	if p.Kind == engine.DecisionNextBatter {
+	playback, grace := PlaybackSeconds(played), OverCallGrace
+	switch p.Kind {
+	case engine.DecisionNextBatter:
 		grace = NextBatterGrace
+	case engine.DecisionReview: // the ball under review isn't in played yet
+		playback, grace = playback+AppealSeconds, ReviewGrace
 	}
-	d := now.Add(time.Duration(PlaybackSeconds(played)*float64(time.Second)) + grace)
+	d := now.Add(time.Duration(playback*float64(time.Second)) + grace)
 	return &d
 }
 

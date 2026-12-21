@@ -331,7 +331,7 @@ export interface OverRef {
 /** The open decision in a match played on calls. Never carries the other side's call. */
 export interface PendingCall {
   seq: number
-  kind: 'over' | 'next_batter'
+  kind: 'over' | 'next_batter' | 'review'
   innings: number
   over: number
   /** Legal balls bowled in the over so far. */
@@ -352,11 +352,24 @@ export interface PendingCall {
   nextBowlers?: string[]
   /** Batters not yet in, in batting order (next_batter, batting side). */
   batters?: string[]
+  /** The close call waiting (review): both players see it, only its side answers. */
+  review?: PendingReview
   captainCall?: { approach?: Approach; field?: FieldPlan; nextBowler?: string; stroke?: boolean }
   /** Your captain's masterstroke code when you may play it this over. */
   stroke?: string
   /** A bot match: the bot may read a call left to your captain. */
   botMayRead?: boolean
+}
+
+/** A close call the umpire has given, before the side that may review it decides. */
+export interface PendingReview {
+  side: 'home' | 'away'
+  /** The ball as the umpire gave it; it joins the ball log once the review is decided. */
+  ball: BallEvent
+  kind: 'lbw' | 'caught_behind'
+  onFieldOut: boolean
+  /** What the replay seems to show; it isn't always right. */
+  cue: string
 }
 
 /** POST /matches/{id}/calls. */
@@ -368,6 +381,8 @@ export interface CallBody {
   nextBowler?: string
   stroke?: boolean
   batter?: string
+  /** Whether to review the close call; both yes and no are sent. */
+  review?: boolean
 }
 
 export interface InningsResult {
@@ -553,7 +568,7 @@ export interface EngineModel {
   captain: CaptainRules
   masterstrokes: MasterstrokeDef[]
   winChance?: { method: string; settledLow: number; settledHigh: number; shownMin: number; shownMax: number }
-  calls?: { botReadShare: number; overCallGraceSeconds: number; nextBatterGraceSeconds: number; botIdleMinutes: number; missedInARow: number }
+  calls?: { botReadShare: number; overCallGraceSeconds: number; nextBatterGraceSeconds: number; reviewGraceSeconds?: number; botIdleMinutes: number; missedInARow: number }
   breakCalls: BreakCallDef[]
   plans?: { chaseOverrideRRR: number }
   conditions: ConditionsDef[]

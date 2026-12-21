@@ -23,13 +23,15 @@ function useSecondsLeft(deadline?: string | null) {
   return deadline ? Math.max(0, Math.round((new Date(deadline).getTime() - now) / 1000)) : null
 }
 
-/** Time left on a call; red in the last 5 seconds. `who` says whose captain takes over. */
-export function Countdown({ deadline, who = 'you' }: { deadline?: string | null; who?: 'you' | 'them' }) {
+const AT_ZERO = { you: 'your captain decides', them: 'their captain decides', umpire: 'the umpire’s call stands' }
+
+/** Time left on a call; red in the last 5 seconds. `who` says what happens at zero: whose captain takes over, or (a review) that the umpire's call stands. */
+export function Countdown({ deadline, who = 'you' }: { deadline?: string | null; who?: keyof typeof AT_ZERO }) {
   const s = useSecondsLeft(deadline)
   if (s == null) return null
   return (
     <p className={cn('flex items-center gap-2 text-sm font-semibold tabular', s <= 5 ? 'text-wicket' : 'text-cta')}>
-      <Clock size={16} aria-hidden /> {Math.floor(s / 60)}:{String(s % 60).padStart(2, '0')} left, then {who === 'you' ? 'your' : 'their'} captain decides
+      <Clock size={16} aria-hidden /> {Math.floor(s / 60)}:{String(s % 60).padStart(2, '0')} left, then {AT_ZERO[who]}
       {/* The visible clock ticks every second; screen readers hear it only at 10 and 5 seconds. */}
       <span className="sr-only" aria-live="polite">{countdownCue(s)}</span>
     </p>

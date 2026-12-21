@@ -84,7 +84,8 @@ func (s *Server) engineModel(w http.ResponseWriter, r *http.Request) {
 		"calls": map[string]any{
 			"botReadShare": engine.BotReadShare, "missedInARow": match.MissedInARow,
 			"overCallGraceSeconds": int(match.OverCallGrace.Seconds()), "nextBatterGraceSeconds": int(match.NextBatterGrace.Seconds()),
-			"botIdleMinutes": int(match.BotIdle.Minutes()),
+			"reviewGraceSeconds": int(match.ReviewGrace.Seconds()),
+			"botIdleMinutes":     int(match.BotIdle.Minutes()),
 		},
 		"arenas": trophy.Arenas,
 		"trophyRules": map[string]any{
@@ -118,6 +119,7 @@ func (s *Server) engineModel(w http.ResponseWriter, r *http.Request) {
 		"tacticHand": map[string]any{
 			"size": engine.HandSize, "captainPlayBase": engine.CardPlayBase, "captainPlayTacticsDivisor": engine.CardPlayTacticsDivisor,
 		},
+		"oddsPreview": map[string]float64{"runsLow": engine.OddsRunsLow, "runsHigh": engine.OddsRunsHigh},
 		"momentum": struct {
 			engine.MomentumRules
 			PlayBase       float64 `json:"captainPlayBase"`

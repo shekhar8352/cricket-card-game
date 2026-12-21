@@ -1,4 +1,4 @@
-import type { Approach, BallEvent, CallBody, FieldPlan, MatchDTO, OverRef, PendingCall } from '../types/engine'
+import type { Approach, BallEvent, CallBody, FieldPlan, MatchDTO, OverRef, PendingCall, PendingReview } from '../types/engine'
 import { APPROACH, FIELD } from './strategy'
 
 /** Matches played on calls, over by over (flow 2). Older matches replay a pre-played innings. */
@@ -87,19 +87,44 @@ export function opponentTendency(
   return best == null ? null : { value: best, count: counts.get(best)!, overs }
 }
 
-export type PanelMode = 'none' | 'over' | 'batter' | 'waiting'
+export type PanelMode = 'none' | 'over' | 'batter' | 'review' | 'waiting'
 
 /** What the docked call panel shows once the known balls have played. */
 export function panelMode(m: Pick<MatchDTO, 'flowVersion' | 'status' | 'pending'>, playbackDone: boolean): PanelMode {
   const p = m.pending
   if (!usesCalls(m) || m.status !== 'AWAITING_CALL' || !p || !playbackDone) return 'none'
   if (!p.yourTurn) return 'waiting'
-  return p.kind === 'over' ? 'over' : 'batter'
+  if (p.kind === 'next_batter') return 'batter'
+  return p.kind
 }
+
+/** Your open call has a running timer: any call against a person, and a review against the bot too. */
+export function ownCallTimed(m: Pick<MatchDTO, 'isBot' | 'pending'>): boolean {
+  const p = m.pending
+  return !!p?.yourTurn && !p.answered && (!m.isBot || p.kind === 'review')
+}
+
+const CUE: Record<string, string> = {
+  outside_leg: 'it pitched outside leg',
+  inside_edge: 'an inside edge',
+  hitting_stumps: 'it was hitting the stumps',
+  faint_edge: 'a faint edge',
+  no_edge: 'no edge',
+}
+
+/** The close call in words for the side that may review it. */
+export function closeCallView(r: PendingReview, batter: string, bowler: string): { title: string; detail: string } {
+  const lbw = r.kind === 'lbw'
+  const cue = CUE[r.cue] ? ` ${cueLine(r.cue)}` : ''
+  if (r.onFieldOut) return { title: `Given out ${lbw ? 'lbw' : 'caught behind'}`, detail: `${batter}, facing ${bowler}.${cue}` }
+  return { title: 'Given not out', detail: `Your ${lbw ? 'lbw' : 'caught-behind'} appeal against ${batter}.${cue}` }
+}
+
+const cueLine = (cue: string) => (CUE[cue] ? `The replay suggests ${CUE[cue]}.` : '')
 
 export type Selection =
   | { captain: true }
-  | { approach?: Approach; field?: FieldPlan; nextBowler?: string; stroke?: boolean; batter?: string }
+  | { approach?: Approach; field?: FieldPlan; nextBowler?: string; stroke?: boolean; batter?: string; review?: boolean }
 
 /** The request body for a call: only what was chosen. */
 export function callBody(seq: number, sel: Selection): CallBody {
@@ -110,6 +135,7 @@ export function callBody(seq: number, sel: Selection): CallBody {
   if (sel.nextBowler) body.nextBowler = sel.nextBowler
   if (sel.stroke) body.stroke = true
   if (sel.batter) body.batter = sel.batter
+  if (sel.review != null) body.review = sel.review
   return body
 }
 
@@ -182,6 +208,7 @@ export function countdownCue(seconds: number | null): string {
 /** The line shown while the other side makes its call. */
 export function waitingLine(p: PendingCall, opponent: string): string {
   if (p.answered) return `Call locked in. Waiting for ${opponent}.`
+  if (p.kind === 'review') return `${opponent} is deciding whether to review.`
   return p.kind === 'next_batter' ? `${opponent} is picking their next batter.` : `Waiting for ${opponent}’s call.`
 }
 
@@ -190,6 +217,11 @@ export function callCue(mode: PanelMode, p: PendingCall, opponent: string, isBot
   const timer = isBot ? '' : ' Your captain decides if time runs out.'
   if (mode === 'over') return `Your call for over ${p.over + 1}.${timer}`
   if (mode === 'batter') return `Pick your next batter.${outName ? ` ${outName} is out.` : ''}${timer}`
+  if (mode === 'review') {
+    const title = p.review ? closeCallView(p.review, '', '').title : ''
+    const call = title ? [`${title}.`, cueLine(p.review!.cue)].filter(Boolean).join(' ') : 'Review the call?'
+    return `${call} The umpire’s call stands if time runs out.`
+  }
   if (mode === 'waiting') return waitingLine(p, opponent)
   return ''
 }

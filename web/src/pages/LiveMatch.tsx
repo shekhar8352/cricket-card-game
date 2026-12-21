@@ -11,7 +11,7 @@ import { PlayerAvatar } from '../components/card/PlayerAvatar'
 import { PlanBadge } from '../components/match/MatchPlan'
 import { CallPanel } from '../components/match/CallPanel'
 import { RevealCard } from '../components/match/RevealCard'
-import { callCue, opponentTendency, panelMode, plainChance, readSides, revealSummary, shownPercent, usesCalls, winChanceAt } from '../lib/calls'
+import { callCue, opponentTendency, ownCallTimed, panelMode, plainChance, readSides, revealSummary, shownPercent, usesCalls, winChanceAt } from '../lib/calls'
 import { APPROACH, FIELD } from '../lib/strategy'
 import { Panel } from '../components/ui/chrome'
 import { useUI } from '../store/ui'
@@ -59,7 +59,7 @@ export function LiveMatchPage() {
     // Live events say something changed; the open call is per viewer, so fetch it.
     onEvent: () => qc.invalidateQueries({ queryKey: ['match', id] }),
     ready: match.isFetchedAfterMount,
-    ownCallOpen: !!m && !m.isBot && !!m.pending?.yourTurn && !m.pending.answered,
+    ownCallOpen: !!m && ownCallTimed(m),
   })
   const callDone = (next?: MatchDTO) => (next ? qc.setQueryData(['match', id], next) : qc.invalidateQueries({ queryKey: ['match', id] }))
   const { speed, setSpeed } = useUI()

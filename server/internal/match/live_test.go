@@ -291,23 +291,45 @@ func TestLiveBadCallLeavesState(t *testing.T) {
 }
 
 func TestLiveResumesAfterReload(t *testing.T) {
-	home, away := testSides(6)
+	reviews := 0
+	for seed := int64(1); seed <= 8; seed++ {
+		reviews += resumesAfterReload(t, seed)
+	}
+	if reviews == 0 {
+		t.Fatal("no reload happened at a review")
+	}
+}
+
+// resumesAfterReload plays seed with and without a reload before every
+// decision, and returns how many of the reloads were at a review.
+func resumesAfterReload(t *testing.T, seed int64) int {
+	t.Helper()
+	home, away := testSides(seed)
+	reviews := 0
 	mixed := func(l *LiveState, side string) Answer {
+		if l.Pending.Kind == engine.DecisionReview {
+			return reviewAnswer(side, true)
+		}
 		if l.Pending.Kind == engine.DecisionOver && l.Pending.Over%2 == 0 && side == l.Inn.BatSide {
 			return Answer{Side: side, Source: "player", Call: &engine.SideCall{Approach: engine.ApproachAttack}}
 		}
 		return Answer{Side: side, Source: "captain"}
 	}
-	a := playLive(t, 6, home, away, "away", mixed, false, nil)
-	b := playLive(t, 6, home, away, "away", mixed, true, nil)
+	a := playLive(t, seed, home, away, "away", mixed, false, nil)
+	b := playLive(t, seed, home, away, "away", mixed, true, func(l *LiveState) {
+		if l.Pending.Kind == engine.DecisionReview {
+			reviews++
+		}
+	})
 	// Player of the match breaks a points tie by map order (engine
 	// playerOfMatch), so it is left out, as in TestLiveCaptainMatchEqualsSimulate.
 	a.result.POTM, b.result.POTM = "", ""
 	ga, _ := json.Marshal(a.result)
 	gb, _ := json.Marshal(b.result)
 	if string(ga) != string(gb) || len(a.homeWin) != len(b.homeWin) {
-		t.Fatal("reloading between decisions changed the match")
+		t.Fatalf("seed %d: reloading between decisions changed the match", seed)
 	}
+	return reviews
 }
 
 func TestLiveTwoMissedCallsHandOver(t *testing.T) {
@@ -367,6 +389,9 @@ func TestLiveBotReadsOnlyAutoCalls(t *testing.T) {
 			}
 			return Answer{Side: side, Source: "player", Call: &engine.SideCall{Field: engine.FieldBalanced}}
 		}
+		if l.Pending.Kind == engine.DecisionReview {
+			return reviewAnswer(side, false)
+		}
 		return Answer{Side: side, Source: "player"}
 	}
 	if n := reads(explicit, false); n != 0 {
@@ -378,6 +403,9 @@ func TestLiveBotReadsOnlyAutoCalls(t *testing.T) {
 	empty := func(l *LiveState, side string) Answer {
 		if l.Pending.Kind == engine.DecisionOver {
 			return Answer{Side: side, Source: "player", Call: &engine.SideCall{}}
+		}
+		if l.Pending.Kind == engine.DecisionReview {
+			return reviewAnswer(side, false)
 		}
 		return Answer{Side: side, Source: "player"}
 	}

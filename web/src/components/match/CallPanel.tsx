@@ -7,7 +7,7 @@ import { Countdown } from './PausePanels'
 import { cn } from '../../lib/cn'
 import { ROLE_LABEL } from '../../lib/labels'
 import { APPROACH, FIELD } from '../../lib/strategy'
-import { callBody, callErrorKind, handedLine, waitingLine, type PanelMode, type Selection } from '../../lib/calls'
+import { callBody, callErrorKind, closeCallView, handedLine, waitingLine, type PanelMode, type Selection } from '../../lib/calls'
 import type { Approach, EngineModel, FieldPlan, MatchDTO, PlayerCard } from '../../types/engine'
 
 const SEND_FAILED = 'Couldn’t send your call. Check your connection and try again.'
@@ -56,6 +56,7 @@ export function CallPanel(props: CallPanelProps) {
         <div className="mx-auto max-w-3xl glass rounded-t-2xl border-t-2 border-x border-cta border-x-border shadow-[0_-12px_32px_rgba(0,0,0,0.25)] max-h-[70svh] overflow-y-auto p-3 sm:p-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] space-y-3">
           {mode === 'over' && <OverCall {...props} />}
           {mode === 'batter' && <BatterCall {...props} />}
+          {mode === 'review' && <ReviewCall {...props} />}
           {mode === 'waiting' && <Waiting {...props} />}
           {m.canFinish && <FinishMatch m={m} onDone={onDone} />}
         </div>
@@ -84,6 +85,13 @@ function useSend(m: MatchDTO, onDone: (next?: MatchDTO) => void) {
   return { busy, err, send }
 }
 
+/** The open call's timer. Against the bot only a review has one, and at zero the umpire's call stands. */
+function CallTimer({ m, who }: { m: MatchDTO; who: 'you' | 'them' }) {
+  const review = m.pending?.kind === 'review'
+  if (m.isBot && !review) return null
+  return <Countdown deadline={m.pending?.deadline} who={review ? 'umpire' : who} />
+}
+
 function Header({ title, detail, m, who = 'you' }: { title: string; detail?: string; m: MatchDTO; who?: 'you' | 'them' }) {
   return (
     <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
@@ -91,7 +99,7 @@ function Header({ title, detail, m, who = 'you' }: { title: string; detail?: str
         <h2 className="font-display text-2xl sm:text-3xl font-bold leading-none">{title}</h2>
         {detail && <p className="text-sm text-muted mt-1">{detail}</p>}
       </div>
-      {!m.isBot && <Countdown deadline={m.pending?.deadline} who={who} />}
+      <CallTimer m={m} who={who} />
     </div>
   )
 }
@@ -274,6 +282,25 @@ function BatterCall({ m, cards, outBatterId, onDone }: CallPanelProps) {
   )
 }
 
+/** A close call your side may review. The umpire's call, what the replay suggests, and yes or no. */
+function ReviewCall({ m, cards, onDone }: CallPanelProps) {
+  const r = m.pending?.review
+  const { busy, err, send } = useSend(m, onDone)
+  const view = r
+    ? closeCallView(r, cards.get(r.ball.strikerId)?.name ?? 'The batter', cards.get(r.ball.bowlerId)?.name ?? 'the bowler')
+    : { title: 'Review the call?', detail: '' }
+  return (
+    <>
+      <Header title={view.title} detail={view.detail} m={m} />
+      <div className="grid grid-cols-2 gap-2">
+        <Button disabled={busy} onClick={() => send({ review: true })}>Review it</Button>
+        <Button variant="outline" disabled={busy} onClick={() => send({ review: false })}>Accept the call</Button>
+      </div>
+      <Actions busy={busy} err={err} note="You have 1 review this innings. You keep it if the call is overturned." onCaptain={() => send({ captain: true })} />
+    </>
+  )
+}
+
 function Waiting({ m, model, opponent }: CallPanelProps) {
   const p = m.pending!
   const captain = handedLine(m.captainPlays, model?.calls?.missedInARow)
@@ -281,7 +308,7 @@ function Waiting({ m, model, opponent }: CallPanelProps) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-2">
       <p className="font-display text-xl font-bold flex items-center gap-2"><span className="live-dot" aria-hidden /> {line}</p>
-      {!m.isBot && <Countdown deadline={p.deadline} who="them" />}
+      <CallTimer m={m} who="them" />
       {captain && <p className="w-full text-sm text-muted">{captain}</p>}
     </div>
   )

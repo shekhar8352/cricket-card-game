@@ -69,8 +69,9 @@ type OverInput struct {
 
 // SideCall is one side's call for an over. The batting side sets Approach;
 // the bowling side sets Field and names who bowls the over after this one.
-// Either may play its masterstroke (see StrokeOptions). A side that makes a
-// call plays its masterstroke only with Stroke.
+// Either may play its masterstroke (see StrokeOptions) and one tactic card
+// (see CardOptions). A side that makes a call plays its masterstroke only
+// with Stroke, and a card only by naming it.
 type SideCall struct {
 	Approach   Approach  `json:"approach,omitempty"`
 	Field      FieldPlan `json:"field,omitempty"`
@@ -190,8 +191,8 @@ type Decision struct {
 	Review *ReviewPrompt `json:"review,omitempty"`
 }
 
-// OverInProgress is an over stopped part-way for a next-batter pick: its
-// calls, and how far it has got. Its bowler is the last in Bowled.
+// OverInProgress is an over stopped part-way, for a next-batter pick or a
+// review: its calls, and how far it has got. Its bowler is the last in Bowled.
 type OverInProgress struct {
 	Approach   Approach      `json:"approach"`
 	Field      FieldPlan     `json:"field"`
@@ -318,9 +319,10 @@ func (s *InningsState) PlayToEnd(batting, bowling Lineup) ([]BallEvent, error) {
 	return events, nil
 }
 
-// Play plays on to the next decision: the end of the over, or a wicket that
-// leaves the batting side a choice of batter. A new over takes in, the
-// sides' calls for it; an over resumed after a pick takes none.
+// Play plays on to the next decision: the end of the over, a wicket that
+// leaves the batting side a choice of batter, or a close call a side may
+// review. A new over takes in, the sides' calls for it; an over resumed
+// after a pick or a review takes none.
 func (s *InningsState) Play(batting, bowling Lineup, in OverInput) ([]BallEvent, error) {
 	switch {
 	case s.Done():
@@ -459,7 +461,7 @@ func (s *InningsState) checkCall(o overStart, in OverInput) error {
 	if c := in.Bat; c != nil {
 		switch {
 		case c.Field != "" || c.NextBowler != "":
-			return errors.New("the batting side calls only its approach and masterstroke")
+			return errors.New("the batting side calls only its approach, masterstroke and card")
 		case c.Approach != "" && !validApproach(c.Approach):
 			return fmt.Errorf("%q is not an approach", c.Approach)
 		case c.Stroke && s.strokeOption(o, true) == nil:
@@ -472,7 +474,7 @@ func (s *InningsState) checkCall(o overStart, in OverInput) error {
 	if c := in.Bowl; c != nil {
 		switch {
 		case c.Approach != "":
-			return errors.New("the bowling side calls only its field, next bowler and masterstroke")
+			return errors.New("the bowling side calls only its field, next bowler, masterstroke and card")
 		case c.Field != "" && !validField(c.Field):
 			return fmt.Errorf("%q is not a field", c.Field)
 		case c.Stroke && s.strokeOption(o, false) == nil:
@@ -627,8 +629,9 @@ func (s *InningsState) StrokeOptions(batting, bowling Lineup) (bat, bowl string)
 	return bat, bowl
 }
 
-// playOn bowls the over in progress until it ends, the innings ends, or a
-// wicket leaves the batting side a choice of batter.
+// playOn bowls the over in progress until it ends, the innings ends, a
+// wicket leaves the batting side a choice of batter, or a side may review a
+// close call.
 func (s *InningsState) playOn(batting, bowling Lineup) ([]BallEvent, error) {
 	m, over := s.Mid, s.Over
 	bowler := CardByID(bowling.Cards, s.Bowled[len(s.Bowled)-1])

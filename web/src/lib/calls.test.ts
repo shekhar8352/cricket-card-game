@@ -1,7 +1,7 @@
 import {
-  callBody, callCue, callErrorKind, countdownCue, handedLine, isOverStart, readSides, resumeIndex, revealSummary, startIndex, waitingLine, opponentTendency, panelMode, playbackDelay, plainChance, revealFor, shownPercent, usesCalls, winChanceAt,
+  callBody, callCue, callErrorKind, closeCallView, countdownCue, ownCallTimed, handedLine, isOverStart, readSides, resumeIndex, revealSummary, startIndex, waitingLine, opponentTendency, panelMode, playbackDelay, plainChance, revealFor, shownPercent, usesCalls, winChanceAt,
 } from './calls'
-import type { BallEvent, MatchDTO, PendingCall } from '../types/engine'
+import type { BallEvent, MatchDTO, PendingCall, PendingReview } from '../types/engine'
 
 let seq = 0
 function ball(innings: number, over: number, b: number, extra: Partial<BallEvent> = {}): BallEvent {
@@ -212,4 +212,40 @@ console.log('calls ok')
   eq(handedLine(''), '', 'not handed')
   eq(handedLine(undefined), '', 'older server')
   console.log('handover ok')
+}
+
+// A close call waits on the side that may review it: never a batter pick.
+{
+  const review = (o: Partial<PendingReview> = {}): PendingReview => ({ side: 'home', ball: ball(0, 2, 3), kind: 'lbw', onFieldOut: true, cue: 'inside_edge', ...o })
+  const p = (o: Partial<PendingCall> = {}): PendingCall => ({ seq: 5, kind: 'review', innings: 0, over: 2, ball: 3, yourTurn: true, answered: false, opponentAnswered: true, review: review(), ...o })
+  const m = (o: Partial<PendingCall> = {}, isBot = true) => ({ flowVersion: 2, status: 'AWAITING_CALL', isBot, pending: p(o) }) as MatchDTO
+  eq(panelMode(m(), true), 'review', 'your review')
+  eq(panelMode(m({ yourTurn: false }), true), 'waiting', 'their review')
+  eq(panelMode(m(), false), 'none', 'the balls before it are still playing')
+
+  eq(callBody(5, { review: true }), { seq: 5, review: true }, 'review it')
+  eq(callBody(5, { review: false }), { seq: 5, review: false }, 'accepting the call is said, not left out')
+  eq(callBody(5, { captain: true }), { seq: 5, captain: true }, 'captain decides the review')
+
+  eq(waitingLine(p({ yourTurn: false }), 'Sam'), 'Sam is deciding whether to review.', 'waiting for their review')
+
+  // The timer runs in bot matches too, so the page opens at the review.
+  eq(ownCallTimed(m({}, true)), true, 'your review against the bot is timed')
+  eq(ownCallTimed(m({ kind: 'over' }, true)), false, 'an over call against the bot is not')
+  eq(ownCallTimed(m({ kind: 'over' }, false)), true, 'an over call against a person is')
+  eq(ownCallTimed(m({ yourTurn: false }, false)), false, 'their review')
+  eq(ownCallTimed(m({ answered: true }, false)), false, 'already answered')
+  eq(ownCallTimed({ isBot: false, pending: null } as MatchDTO), false, 'nothing open')
+
+  const view = (o: Partial<PendingReview>) => closeCallView(review(o), 'Roy', 'Khan')
+  eq(view({}), { title: 'Given out lbw', detail: 'Roy, facing Khan. The replay suggests an inside edge.' }, 'out lbw')
+  eq(view({ kind: 'caught_behind', cue: 'no_edge' }), { title: 'Given out caught behind', detail: 'Roy, facing Khan. The replay suggests no edge.' }, 'out caught behind')
+  eq(view({ onFieldOut: false, cue: 'hitting_stumps' }), { title: 'Given not out', detail: 'Your lbw appeal against Roy. The replay suggests it was hitting the stumps.' }, 'lbw turned down')
+  eq(view({ onFieldOut: false, kind: 'caught_behind', cue: 'faint_edge' }), { title: 'Given not out', detail: 'Your caught-behind appeal against Roy. The replay suggests a faint edge.' }, 'caught behind turned down')
+  eq(view({ cue: 'outside_leg' }).detail, 'Roy, facing Khan. The replay suggests it pitched outside leg.', 'pitched outside leg')
+  eq(view({ cue: 'new_cue' }).detail, 'Roy, facing Khan.', 'a cue this page doesn’t know')
+
+  eq(callCue('review', p(), 'Sam', true), 'Given out lbw. The replay suggests an inside edge. The umpire’s call stands if time runs out.', 'announced, with the timer against the bot too')
+  eq(callCue('review', p({ review: undefined }), 'Sam', true), 'Review the call? The umpire’s call stands if time runs out.', 'no details sent')
+  console.log('review ok')
 }

@@ -13,7 +13,7 @@ export interface PlaybackOptions {
   onEvent?: (type: string) => void
   /** The match has been fetched since the page opened; playback waits for it to pick its start. */
   ready?: boolean
-  /** Your own call against a person is open: start at it, its timer is running. */
+  /** Your own call is open and timed (see ownCallTimed): start at it, its timer is running. */
   ownCallOpen?: boolean
 }
 

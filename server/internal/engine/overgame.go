@@ -37,8 +37,24 @@ func (s *InningsState) OverGame(batting, bowling Lineup) (OverGameValues, error)
 // a card the over's bowler can't take is refused.
 func (s *InningsState) OverGameWithCards(batting, bowling Lineup, batCard, bowlCard string) (OverGameValues, error) {
 	var v OverGameValues
+	bc, wc, err := s.overCards(batting, bowling, batCard, bowlCard)
+	if err != nil {
+		return v, err
+	}
+	wm := NewWinModel(s, batting, bowling)
+	for i, a := range OverGameApproaches {
+		for j, f := range OverGameFields {
+			v[i][j] = s.overValue(s.overModel(batting, bowling, a, f, bc, wc), wm)
+		}
+	}
+	return v, nil
+}
+
+// overCards looks up the cards to play in the coming over, whose call must
+// be open. A card the over's bowler can't take is refused.
+func (s *InningsState) overCards(batting, bowling Lineup, batCard, bowlCard string) (bat, bowl *TacticCard, err error) {
 	if d := s.Pending(batting, bowling); d == nil || d.Kind != DecisionOver {
-		return v, errors.New("no over call is open")
+		return nil, nil, errors.New("no over call is open")
 	}
 	s.ensure(batting, bowling)
 	bowler := CardByID(bowling.Cards, s.NextBowler)
@@ -55,23 +71,21 @@ func (s *InningsState) OverGameWithCards(batting, bowling Lineup, batCard, bowlC
 		}
 		return &c, nil
 	}
-	bc, err := card(batCard, "bat")
-	if err != nil {
-		return v, err
+	if bat, err = card(batCard, "bat"); err != nil {
+		return nil, nil, err
 	}
-	wc, err := card(bowlCard, "bowl")
-	if err != nil {
-		return v, err
+	if bowl, err = card(bowlCard, "bowl"); err != nil {
+		return nil, nil, err
 	}
-	wm := NewWinModel(s, batting, bowling)
-	for i, a := range OverGameApproaches {
-		for j, f := range OverGameFields {
-			bm := newBallModel(batting, bowling, s)
-			bm.planOver, bm.planApp, bm.planFld, bm.planBatCard, bm.planBowl = s.Over, a, f, bc, wc
-			v[i][j] = s.overValue(bm, wm)
-		}
-	}
-	return v, nil
+	return bat, bowl, nil
+}
+
+// overModel is the ball odds with the coming over played on these calls
+// and cards.
+func (s *InningsState) overModel(batting, bowling Lineup, a Approach, f FieldPlan, bat, bowl *TacticCard) *ballModel {
+	bm := newBallModel(batting, bowling, s)
+	bm.planOver, bm.planApp, bm.planFld, bm.planBatCard, bm.planBowl = s.Over, a, f, bat, bowl
+	return bm
 }
 
 // overValue follows the coming over ball by ball, backwards from its end:

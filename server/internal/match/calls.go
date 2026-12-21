@@ -15,16 +15,17 @@ import (
 )
 
 // StatusAwaitingCall: a match played on calls is waiting for a player's
-// call (an over's calls or the next batter).
+// call (an over's calls, the next batter or a review).
 const StatusAwaitingCall = "AWAITING_CALL"
 
 // ErrNotYourMatch is a call or request about a match the user isn't in.
 var ErrNotYourMatch = errors.New("not your match")
 
 // CallReq is a player's answer to the open decision. Captain leaves it to
-// their captain; otherwise the batting side sends its approach and
-// masterstroke, the bowling side its field, next bowler and masterstroke,
-// and at a wicket the batting side its next batter.
+// their captain; otherwise the batting side sends its approach, the bowling
+// side its field and next bowler, either with its masterstroke and a tactic
+// card; at a wicket the batting side sends its next batter, and at a close
+// call the side that may review it says yes or no.
 type CallReq struct {
 	Seq        int    `json:"seq"`
 	Captain    bool   `json:"captain"`
@@ -32,7 +33,9 @@ type CallReq struct {
 	Field      string `json:"field"`
 	NextBowler string `json:"nextBowler"`
 	Stroke     bool   `json:"stroke"`
+	Card       string `json:"card"`
 	Batter     string `json:"batter"`
+	Review     *bool  `json:"review"` // nil when not said
 }
 
 // answer is the request as side's answer to a decision of kind. Everything
@@ -41,10 +44,11 @@ func (r CallReq) answer(side string, kind engine.DecisionKind) Answer {
 	if r.Captain {
 		return Answer{Side: side, Source: "captain"}
 	}
-	a := Answer{Side: side, Source: "player", Batter: r.Batter}
-	if kind != engine.DecisionNextBatter || r.Approach != "" || r.Field != "" || r.NextBowler != "" || r.Stroke {
-		a.Call = &engine.SideCall{Approach: engine.Approach(r.Approach), Field: engine.FieldPlan(r.Field),
-			NextBowler: r.NextBowler, Stroke: r.Stroke}
+	a := Answer{Side: side, Source: "player", Batter: r.Batter, Review: r.Review}
+	call := engine.SideCall{Approach: engine.Approach(r.Approach), Field: engine.FieldPlan(r.Field),
+		NextBowler: r.NextBowler, Stroke: r.Stroke, Card: r.Card}
+	if kind == engine.DecisionOver || call != (engine.SideCall{}) {
+		a.Call = &call
 	}
 	return a
 }
@@ -53,17 +57,18 @@ func (r CallReq) answer(side string, kind engine.DecisionKind) Answer {
 type callPayload struct {
 	Call    *engine.SideCall `json:"call,omitempty"`
 	Batter  string           `json:"batter,omitempty"`
+	Review  *bool            `json:"review,omitempty"`
 	Source  string           `json:"source"`
 	BotRead bool             `json:"botRead,omitempty"`
 }
 
 func callRow(matchID uuid.UUID, c CallRecord) store.CallRow {
 	return store.CallRow{MatchID: matchID, Seq: c.Seq, Side: c.Side, Kind: string(c.Kind), Auto: c.Auto,
-		Payload: mustJSON(callPayload{Call: c.Call, Batter: c.Batter, Source: c.Source, BotRead: c.BotRead})}
+		Payload: mustJSON(callPayload{Call: c.Call, Batter: c.Batter, Review: c.Review, Source: c.Source, BotRead: c.BotRead})}
 }
 
 func answerRecord(seq int, kind engine.DecisionKind, a Answer) CallRecord {
-	return CallRecord{Seq: seq, Side: a.Side, Kind: kind, Call: a.Call, Batter: a.Batter, Source: a.Source, Auto: autoSources[a.Source]}
+	return CallRecord{Seq: seq, Side: a.Side, Kind: kind, Call: a.Call, Batter: a.Batter, Review: a.Review, Source: a.Source, Auto: autoSources[a.Source]}
 }
 
 func liveOf(m store.MatchRow) (*LiveState, error) {
@@ -230,7 +235,7 @@ func (s *Service) answersFor(ctx context.Context, m store.MatchRow, live *LiveSt
 		if err := json.Unmarshal(r.Payload, &c); err != nil {
 			return nil, false, err
 		}
-		answers[r.Side] = Answer{Side: r.Side, Call: c.Call, Batter: c.Batter, Source: c.Source}
+		answers[r.Side] = Answer{Side: r.Side, Call: c.Call, Batter: c.Batter, Review: c.Review, Source: c.Source}
 	}
 	for _, side := range p.Sides {
 		if _, ok := answers[side]; !ok && !live.handed(side) {
@@ -424,7 +429,8 @@ func (s *Service) userOf(ctx context.Context, m store.MatchRow, side string) (st
 // ResolveDue acts for sides whose call, break call or Super Over pick is
 // past its deadline: a player-vs-player side's call is a missed call (two
 // in a row hand it to its captain), a bot match's idle player is handed to
-// their captain, and an idle break or Super Over goes to the captain.
+// their captain, and an idle break or Super Over goes to the captain. A
+// review nobody answered is only that review missed, in every match.
 func (s *Service) ResolveDue(ctx context.Context, m store.MatchRow) error {
 	if !UsesCalls(m) || m.CallDeadline == nil || time.Now().Before(*m.CallDeadline) {
 		return nil
@@ -439,7 +445,7 @@ func (s *Service) ResolveDue(ctx context.Context, m store.MatchRow) error {
 		if err != nil {
 			return err
 		}
-		if m.IsBot {
+		if m.IsBot && live.Pending.Kind != engine.DecisionReview {
 			if _, ok := answers["home"]; ok || live.handed("home") {
 				return s.tryResolve(ctx, m.ID) // answered already: play it
 			}
