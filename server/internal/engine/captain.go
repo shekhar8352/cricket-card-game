@@ -212,7 +212,7 @@ func temperature(cap Card, extra int) float64 {
 
 // judgement scales how much a captain responds to the match situation.
 func judgement(cap Card, extra int) float64 {
-	return Captain.JudgementBase + float64(effectiveTactics(cap, extra))/100*Captain.JudgementScale
+	return Captain.JudgementBase + mul(float64(effectiveTactics(cap, extra))/100, Captain.JudgementScale)
 }
 
 // situation is what a captain sees at the start of an over.
@@ -228,7 +228,7 @@ func (s situation) requiredRate() float64 {
 		return 0
 	}
 	ballsLeft := (OversPerInnings - s.over) * BallsPerOver
-	return float64(s.target-s.runs) / math.Max(1, float64(ballsLeft)) * 6
+	return mul(float64(s.target-s.runs)/math.Max(1, float64(ballsLeft)), 6)
 }
 
 func (s situation) requiredVsCurrent() float64 {
@@ -237,10 +237,10 @@ func (s situation) requiredVsCurrent() float64 {
 	}
 	ballsLeft := (OversPerInnings - s.over) * BallsPerOver
 	ballsGone := s.over * BallsPerOver
-	rrr := float64(s.target-s.runs) / math.Max(1, float64(ballsLeft)) * 6
+	rrr := mul(float64(s.target-s.runs)/math.Max(1, float64(ballsLeft)), 6)
 	crr := 7.5
 	if ballsGone > 0 {
-		crr = float64(s.runs) / float64(ballsGone) * 6
+		crr = mul(float64(s.runs)/float64(ballsGone), 6)
 	}
 	return rrr - crr
 }
@@ -270,7 +270,7 @@ func chooseApproach(rng *rand.Rand, cap Card, s situation, oppFields []FieldPlan
 		if s.wickets >= 4 {
 			sit -= 0.8
 		}
-		u[i] = (agg + sit*j) * f
+		u[i] = (agg + mul(sit, j)) * f
 	}
 	if pred, ok := mostCommon(oppFields); ok && rng.Float64()*100 < float64(effectiveTactics(cap, extra)) {
 		u[stepOfApproach(BestApproachVs(pred))+1] += Captain.ReadBonus
@@ -303,7 +303,7 @@ func chooseField(rng *rand.Rand, cap Card, s situation, oppApproaches []Approach
 		if s.wickets >= 4 {
 			sit += 0.8 // go for the kill
 		}
-		u[i] = (agg + sit*j) * f
+		u[i] = (agg + mul(sit, j)) * f
 	}
 	if pred, ok := mostCommon(oppApproaches); ok && rng.Float64()*100 < float64(effectiveTactics(cap, extra)) {
 		u[stepOfField(BestFieldVs(pred))+1] += Captain.ReadBonus

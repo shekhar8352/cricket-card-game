@@ -168,7 +168,7 @@ func weakestBowler(l Lineup) string {
 
 func bowlSkill(c Card) float64 {
 	a := Effective(c)
-	return float64(a.Accuracy)*0.4 + float64(a.Variation)*0.3 + float64(a.WicketTaking)*0.3
+	return mul(float64(a.Accuracy), 0.4) + mul(float64(a.Variation), 0.3) + mul(float64(a.WicketTaking), 0.3)
 }
 
 func batSkillVs(c Card, bt BowlType) float64 {
@@ -177,7 +177,7 @@ func batSkillVs(c Card, bt BowlType) float64 {
 	if bt == BowlSpin {
 		vs = a.VsSpin
 	}
-	return float64(a.Technique)*0.5 + float64(a.Power)*0.3 + float64(vs)*0.2
+	return mul(float64(a.Technique), 0.5) + mul(float64(a.Power), 0.3) + mul(float64(vs), 0.2)
 }
 
 // CaptainBreakCall is the plan a captain picks themselves, from personality.

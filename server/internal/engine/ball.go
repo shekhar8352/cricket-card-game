@@ -156,10 +156,10 @@ func ComputeBall(in BallInput) BallCalc {
 	if bowler.BowlType == BowlSpin {
 		vs = sAttr.VsSpin
 	}
-	bSkill := float64(sAttr.Technique)*0.5 + float64(sAttr.Power)*0.3 + float64(vs)*0.2
-	oSkill := float64(bAttr.Accuracy)*0.4 + float64(bAttr.Variation)*0.3 + float64(bAttr.WicketTaking)*0.3
+	bSkill := mul(float64(sAttr.Technique), 0.5) + mul(float64(sAttr.Power), 0.3) + mul(float64(vs), 0.2)
+	oSkill := mul(float64(bAttr.Accuracy), 0.4) + mul(float64(bAttr.Variation), 0.3) + mul(float64(bAttr.WicketTaking), 0.3)
 	if lastOver || tightChase {
-		oSkill += float64(bAttr.DeathBowling-DeathBowlingFrom) * DeathBowlingWeight
+		oSkill += mul(float64(bAttr.DeathBowling-DeathBowlingFrom), DeathBowlingWeight)
 	}
 	bSkill += float64(pitch.BatterBonus)
 	if bowler.BowlType == BowlPace {

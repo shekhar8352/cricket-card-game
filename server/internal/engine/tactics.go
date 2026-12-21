@@ -301,7 +301,7 @@ func (s *InningsState) behindTheRate(o overStart) bool {
 		return o.sit.requiredVsCurrent() > 1
 	}
 	par := float64(PitchByCode(s.Pitch).Par) / float64(OversPerInnings)
-	return float64(o.sit.runs) < par*float64(o.sit.over)-3
+	return float64(o.sit.runs) < mul(par, float64(o.sit.over))-3
 }
 
 // cardMoment is a captain's sense of when a card is worth playing.

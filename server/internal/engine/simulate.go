@@ -139,7 +139,7 @@ func resolveBall(rng *rand.Rand, innings, over, ball, seq int, striker, non, bow
 		ev.Outcome = OutcomeBye
 		ev.Runs = br
 		ev.Extras = Extras{Type: ExtraBye, Runs: br}
-		ev.Shot = Shot{Zone: ZoneFineLeg, Angle: 10, Distance: 0.25 + float64(br)*0.1}
+		ev.Shot = Shot{Zone: ZoneFineLeg, Angle: 10, Distance: 0.25 + mul(float64(br), 0.1)}
 		ev.Commentary = commentByes(striker, bowler, wk, br)
 		return ev
 	}
@@ -186,7 +186,7 @@ func resolveBall(rng *rand.Rand, innings, over, ball, seq int, striker, non, bow
 			ev.Shot = Shot{Zone: zone, Angle: zoneAngle(zone), Distance: 0.22, Aerial: false}
 		}
 	} else {
-		ev.Shot = Shot{Zone: zone, Angle: zoneAngle(zone) + rng.Float64()*12 - 6, Aerial: aerial, Distance: dist}
+		ev.Shot = Shot{Zone: zone, Angle: zoneAngle(zone) + mul(rng.Float64(), 12) - 6, Aerial: aerial, Distance: dist}
 	}
 
 	// ground fielding save
