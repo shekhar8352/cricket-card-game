@@ -252,8 +252,9 @@ func TestExplicitCallKeepsOtherDecisions(t *testing.T) {
 			if call.Masterstroke != "" {
 				strokes++
 			}
-			gotBat := playOver(t, byBat, bat, bowl, OverInput{Bat: &SideCall{Approach: call.Approach, Stroke: call.MasterstrokeBy == "bat"}})
-			gotField := playOver(t, byField, bat, bowl, OverInput{Bowl: &SideCall{Field: call.Field, Stroke: call.MasterstrokeBy == "bowl"}})
+			// A side that makes its call plays a card only if it names one.
+			gotBat := playOver(t, byBat, bat, bowl, OverInput{Bat: &SideCall{Approach: call.Approach, Stroke: call.MasterstrokeBy == "bat", Card: call.BatCard}})
+			gotField := playOver(t, byField, bat, bowl, OverInput{Bowl: &SideCall{Field: call.Field, Stroke: call.MasterstrokeBy == "bowl", Card: call.BowlCard}})
 			if !reflect.DeepEqual(want, gotBat) {
 				t.Fatalf("seed %d over %d: calling the captain's own approach changed the over", seed, call.Over+1)
 			}

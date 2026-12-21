@@ -299,6 +299,13 @@ func botReads(share float64) func(st *InningsState, bat, bowl Lineup, homeBats b
 // next-batter pick goes to the default. A tie stays a tie. It returns the
 // over calls made and the picks raised for home and away.
 func playCalls(seed int64, home, away Lineup, call func(st *InningsState, bat, bowl Lineup, homeBats bool) OverInput) (MatchResult, int, [2]int, error) {
+	return playCallsWith(seed, home, away, call, nil, nil)
+}
+
+// playCallsWith is playCalls with two hooks: review, when set, answers each
+// close call (play stops for it); onBall, when set, sees every ball.
+func playCallsWith(seed int64, home, away Lineup, call func(st *InningsState, bat, bowl Lineup, homeBats bool) OverInput,
+	review func(st *InningsState, bat, bowl Lineup, p *ReviewPrompt) bool, onBall func(ev BallEvent)) (MatchResult, int, [2]int, error) {
 	var picks [2]int
 	rng := rand.New(rand.NewSource(seed))
 	pitch := PitchForSeed(seed)
@@ -322,7 +329,7 @@ func playCalls(seed int64, home, away Lineup, call func(st *InningsState, bat, b
 		bat, bowl := sideLineup(home, away, side), sideLineup(home, away, map[string]string{"home": "away", "away": "home"}[side])
 		setup := InningsSetup{Seed: seed, Innings: i, BatSide: side, BowlSide: map[string]string{"home": "away", "away": "home"}[side],
 			Target: -1, Pitch: pitch, Cond: CondClear, BatCall: bat.BatPlan, BowlCall: bowl.BowlPlan,
-			Overs: OversPerInnings, MaxWickets: MaxWickets, Mem: mem}
+			Overs: OversPerInnings, MaxWickets: MaxWickets, Mem: mem, ReviewDecisions: review != nil}
 		if i == 1 {
 			setup.Target, setup.Cond, setup.BatCall, setup.BowlCall = inns[0].Runs+1, ConditionsForSeed(seed), CallCaptain, CallCaptain
 		}
@@ -343,6 +350,11 @@ func playCalls(seed int64, home, away Lineup, call func(st *InningsState, bat, b
 					return MatchResult{}, 0, picks, err
 				}
 				continue
+			case d != nil && d.Kind == DecisionReview:
+				if err := st.SetReview(bat, bowl, review(st, bat, bowl, d.Review)); err != nil {
+					return MatchResult{}, 0, picks, err
+				}
+				continue
 			case d != nil:
 				overCalls++
 			}
@@ -350,8 +362,14 @@ func playCalls(seed int64, home, away Lineup, call func(st *InningsState, bat, b
 			if d != nil && call != nil {
 				in = call(st, bat, bowl, side == "home")
 			}
-			if _, err := st.Play(bat, bowl, in); err != nil {
+			evs, err := st.Play(bat, bowl, in)
+			if err != nil {
 				return MatchResult{}, 0, picks, err
+			}
+			for _, ev := range evs {
+				if onBall != nil {
+					onBall(ev)
+				}
 			}
 		}
 		inns[i] = st.Result(bat, bowl)

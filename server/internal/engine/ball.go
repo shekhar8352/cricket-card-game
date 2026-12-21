@@ -22,7 +22,8 @@ type BallInput struct {
 	CaptainCalm             int // batting captain's calm (0 means not set: treated as 50)
 	Armband                 bool
 	BatStroke, BowlStroke   *Masterstroke
-	Rival                   bool // the bowler "has his number"
+	BatCard, BowlCard       *TacticCard // tactic cards played this over
+	Rival                   bool        // the bowler "has his number"
 }
 
 // Published effects of the match quirks.
@@ -44,16 +45,17 @@ type Factor struct {
 
 // BallCalc is the result: final weights plus the reasons behind them.
 type BallCalc struct {
-	w            weights
-	sAttr, bAttr Attributes
-	Triggered    []string
-	TightChase   bool
-	Pressure     int
-	Matchup      string
-	Counter      string
-	SkillGap     float64
-	SkillShift   int
-	Factors      []Factor
+	w             weights
+	sAttr, bAttr  Attributes
+	Triggered     []string
+	TightChase    bool
+	Pressure      int
+	Matchup       string
+	Counter       string
+	CardCountered string // the card counter in force this over, "" if none
+	SkillGap      float64
+	SkillShift    int
+	Factors       []Factor
 }
 
 // Odds converts the final weights into probabilities per outcome.
@@ -307,7 +309,7 @@ func ComputeBall(in BallInput) BallCalc {
 		calc.Pressure = p
 	}
 
-	// 8. Chemistry, rivalry and masterstrokes.
+	// 8. Chemistry, rivalry, masterstrokes and tactic cards.
 	if in.Link > 0 {
 		d := WeightDelta{One: in.Link * Chemistry.SinglesPerLink, Dot: -in.Link * Chemistry.DotsPerLink}
 		w.add(d)
@@ -322,6 +324,19 @@ func ComputeBall(in BallInput) BallCalc {
 			w.add(m.Effect)
 			note("Masterstroke: "+m.Name, m.Effect)
 		}
+	}
+	beaten, counter := cardCounter(in.BatCard, in.BowlCard)
+	calc.CardCountered = counter
+	for _, c := range []*TacticCard{in.BatCard, in.BowlCard} {
+		if c == nil {
+			continue
+		}
+		d, name := c.Effect, "Card: "+c.Name
+		if c == beaten {
+			d, name = halfDelta(d), name+" (halved: "+counter+")"
+		}
+		w.add(d)
+		note(name, d)
 	}
 	if in.FreeHit {
 		w.add(FreeHitEffect)

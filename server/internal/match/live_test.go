@@ -300,6 +300,9 @@ func TestLiveResumesAfterReload(t *testing.T) {
 	}
 	a := playLive(t, 6, home, away, "away", mixed, false, nil)
 	b := playLive(t, 6, home, away, "away", mixed, true, nil)
+	// Player of the match breaks a points tie by map order (engine
+	// playerOfMatch), so it is left out, as in TestLiveCaptainMatchEqualsSimulate.
+	a.result.POTM, b.result.POTM = "", ""
 	ga, _ := json.Marshal(a.result)
 	gb, _ := json.Marshal(b.result)
 	if string(ga) != string(gb) || len(a.homeWin) != len(b.homeWin) {

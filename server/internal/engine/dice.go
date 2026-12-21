@@ -15,7 +15,14 @@ const (
 	slotFieldCall
 	slotBatStroke
 	slotBowlStroke
+	slotBatHand  // over 0 only: dealing the batting side's hand
+	slotBowlHand // over 0 only: dealing the bowling side's hand
+	slotBatCard
+	slotBowlCard
 )
+
+// slotReview + the over's delivery index: a close call's review dice.
+const slotReview = 2000
 
 // splitMix is a SplitMix64 generator. Its whole state is one word, so it can
 // be reset to any position cheaply.

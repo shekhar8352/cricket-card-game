@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/json"
 	"math"
+	"math/rand"
 	"os"
 	"strconv"
 	"testing"
@@ -23,9 +24,9 @@ func TestPhase3Targets(t *testing.T) {
 		n = v
 	}
 	check := func(name string, got, lo, hi float64) {
-		t.Logf("%-58s %6.1f (want %.0f to %.0f)", name, got, lo, hi)
+		t.Logf("%-58s %6.2f (want %g to %g)", name, got, lo, hi)
 		if got < lo || got > hi {
-			t.Errorf("%s: %.1f, want %.0f to %.0f", name, got, lo, hi)
+			t.Errorf("%s: %.2f, want %g to %g", name, got, lo, hi)
 		}
 	}
 
@@ -60,6 +61,124 @@ func TestPhase3Targets(t *testing.T) {
 		return r, err
 	})
 	check("every call left to the captain, bot reads BotReadShare: %", shareRead*100, 40, 45)
+
+	// Phase 3b: tactic cards, momentum, reviews.
+	cardWins := 0.0
+	for i := 0; i < n; i++ {
+		cardSide := map[bool]string{true: "home", false: "away"}[i%2 == 0]
+		r, _, _, err := playCalls(int64(700000+i), makeXI("h", 0), makeXI("a", 0), withoutCards(cardSide))
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch r.Winner {
+		case cardSide:
+			cardWins++
+		case "tie":
+			cardWins += 0.5
+		}
+	}
+	check("equal sides, both on auto: the side playing cards wins %", cardWins/float64(n)*100, 54, 58)
+
+	charged := 0
+	for i := 0; i < n; i++ {
+		seed := int64(800000 + i)
+		rng := rand.New(rand.NewSource(seed * 31))
+		home, away := withMasterstroke(makeXI("h", 0), catalogueMove(rng)), withMasterstroke(makeXI("a", 0), catalogueMove(rng))
+		r, _, _, err := playCalls(seed, home, away, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hit := false
+		for _, inn := range r.Innings {
+			for _, c := range inn.Calls {
+				hit = hit || c.Charged != ""
+			}
+		}
+		if hit {
+			charged++
+		}
+	}
+	check("catalogue captains on auto: momentum charges a move, % of matches", float64(charged)/float64(n)*100, 40, 60)
+
+	offers := map[bool]int{} // on-field out (the batting side's offer) or not
+	reviewed, overturned := 0, 0
+	var with, without [2]int // wickets, legal balls
+	for i := 0; i < n; i++ {
+		seed := int64(900000 + i)
+		r, _, _, err := playCallsWith(seed, makeXI("h", 0), makeXI("a", 0), nil,
+			func(st *InningsState, bat, bowl Lineup, p *ReviewPrompt) bool {
+				offers[p.OnFieldOut]++
+				return st.AutoReview(bat, bowl)
+			},
+			func(ev BallEvent) {
+				if ev.Review != nil && ev.Review.Reviewed {
+					reviewed++
+					if ev.Review.Overturned {
+						overturned++
+					}
+				}
+			})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r0, _, _, err := playCallsWith(seed, makeXI("h", 0), makeXI("a", 0), nil,
+			func(*InningsState, Lineup, Lineup, *ReviewPrompt) bool { return false }, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for k := range r.Innings {
+			with[0], with[1] = with[0]+r.Innings[k].Wickets, with[1]+r.Innings[k].Balls
+			without[0], without[1] = without[0]+r0.Innings[k].Wickets, without[1]+r0.Innings[k].Balls
+		}
+	}
+	innings := float64(2 * n)
+	t.Logf("review offers per innings: batting side %.2f, bowling side %.2f; %d reviews, %d overturned",
+		float64(offers[true])/innings, float64(offers[false])/innings, reviewed, overturned)
+	// 0.6, not the plan's 0.7: more dot-ball appeals would push the
+	// powerplay's wickets up against the death's (TestBallRates) and pull the
+	// chase's last over away from the over game (user's call, 2026-12-20).
+	check("review offers per side per innings", float64(offers[true]+offers[false])/(2*innings), 0.6, 1.3)
+	check("captain reviews that succeed %", float64(overturned)/float64(max(1, reviewed))*100, 35, 45)
+	rate := func(w [2]int) float64 { return float64(w[0]) / float64(w[1]) }
+	check("wickets per ball, captains reviewing vs no review taken, % change", (rate(with)/rate(without)-1)*100, -5, 5)
+}
+
+// catalogueMoves counts the player catalogue's masterstrokes (172 players,
+// seedcatalog, 2026-12-21). The charge rate depends on the captains' moves,
+// and makeXI's captains both have Steady hands.
+var catalogueMoves = []struct {
+	code string
+	n    int
+}{{"all_out_attack", 54}, {"steady_hands", 52}, {"wildcard", 27}, {"trap_set", 21}, {"spin_web", 7}, {"pace_barrage", 4},
+	{"all_guns", 3}, {"chase_master", 1}, {"ice_veins", 1}, {"patient_trap", 1}, {"pull_party", 1}}
+
+func catalogueMove(rng *rand.Rand) string {
+	total := 0
+	for _, m := range catalogueMoves {
+		total += m.n
+	}
+	k := rng.Intn(total)
+	for _, m := range catalogueMoves {
+		if k -= m.n; k < 0 {
+			return m.code
+		}
+	}
+	return ""
+}
+
+// withoutCards leaves both sides' calls to their captains, but the side
+// that isn't cardSide never plays a tactic card.
+func withoutCards(cardSide string) func(st *InningsState, bat, bowl Lineup, homeBats bool) OverInput {
+	return func(st *InningsState, bat, bowl Lineup, homeBats bool) OverInput {
+		if (cardSide == "home") == homeBats {
+			c := st.AutoCall(bat, bowl, "bowl")
+			c.Card = ""
+			return OverInput{Bowl: &c}
+		}
+		c := st.AutoCall(bat, bowl, "bat")
+		c.Card = ""
+		return OverInput{Bat: &c}
+	}
 }
 
 // TestBallRates: balanced plans between reference sides give the shape of
@@ -117,6 +236,15 @@ func TestBallRates(t *testing.T) {
 	}
 }
 
+// reasonStates are 24 over calls across both innings: {innings, over,
+// wickets down, vs par} for reasonState.
+var reasonStates = [][4]int{
+	{0, 0, 0, 0}, {0, 1, 1, 1}, {0, 1, 2, -1}, {0, 2, 1, 0}, {0, 2, 3, -1}, {0, 3, 2, 1},
+	{0, 3, 4, 0}, {0, 4, 1, 1}, {0, 4, 3, 0}, {0, 4, 5, -1}, {0, 2, 0, 1}, {0, 3, 1, -1},
+	{1, 0, 0, 0}, {1, 1, 1, -1}, {1, 1, 0, 1}, {1, 2, 2, 0}, {1, 2, 4, -1}, {1, 3, 1, 1},
+	{1, 3, 3, 0}, {1, 3, 5, -1}, {1, 4, 2, 0}, {1, 4, 4, 1}, {1, 4, 1, -1}, {1, 2, 1, 1},
+}
+
 // reasonState is an over call in a fixed match state: innings 0 or 1, the
 // over (0-4), wickets down, and the batting side ahead (+1), level (0) or
 // behind (-1) of the par rate.
@@ -143,12 +271,7 @@ func TestBalancedHasAReason(t *testing.T) {
 	if testing.Short() {
 		t.Skip()
 	}
-	states := [][4]int{
-		{0, 0, 0, 0}, {0, 1, 1, 1}, {0, 1, 2, -1}, {0, 2, 1, 0}, {0, 2, 3, -1}, {0, 3, 2, 1},
-		{0, 3, 4, 0}, {0, 4, 1, 1}, {0, 4, 3, 0}, {0, 4, 5, -1}, {0, 2, 0, 1}, {0, 3, 1, -1},
-		{1, 0, 0, 0}, {1, 1, 1, -1}, {1, 1, 0, 1}, {1, 2, 2, 0}, {1, 2, 4, -1}, {1, 3, 1, 1},
-		{1, 3, 3, 0}, {1, 3, 5, -1}, {1, 4, 2, 0}, {1, 4, 4, 1}, {1, 4, 1, -1}, {1, 2, 1, 1},
-	}
+	states := reasonStates
 	balancedUsed, notEven := 0, 0
 	nearThird := func(p [3]float64) bool {
 		for _, x := range p {

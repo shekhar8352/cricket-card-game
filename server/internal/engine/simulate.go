@@ -72,6 +72,7 @@ type ballTactics struct {
 	calm                  int // batting captain's calm
 	armband               bool
 	batStroke, bowlStroke *Masterstroke
+	batCard, bowlCard     *TacticCard
 	rival                 bool
 	powerplay             bool
 }
@@ -93,10 +94,12 @@ func resolveBall(rng *rand.Rand, innings, over, ball, seq int, striker, non, bow
 		Faced: faced, Drops: drops, Approach: tc.approach, Field: tc.field, Pressure: tc.pressure, Pitch: tc.pitch,
 		Conditions: tc.cond, FreeHit: tc.freeHit, Link: tc.link, CaptainCalm: tc.calm, Armband: tc.armband,
 		BatStroke: tc.batStroke, BowlStroke: tc.bowlStroke, Rival: tc.rival, Powerplay: tc.powerplay,
+		BatCard: tc.batCard, BowlCard: tc.bowlCard,
 	})
 	w, sAttr, bAttr, triggered, tightChase := bc.w, bc.sAttr, bc.bAttr, bc.Triggered, bc.TightChase
 	ev.Approach, ev.Field, ev.Pressure, ev.Matchup, ev.Counter = string(tc.approach), string(tc.field), bc.Pressure, bc.Matchup, bc.Counter
 	ev.Powerplay, ev.FreeHit, ev.Chemistry, ev.Rivalry = tc.powerplay, tc.freeHit, tc.link, tc.rival
+	ev.CardCountered = bc.CardCountered
 
 	out := pickOutcome(rng, w)
 	ev.Outcome = out

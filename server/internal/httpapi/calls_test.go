@@ -211,6 +211,35 @@ func TestEngineModelHasCallRules(t *testing.T) {
 	}
 }
 
+// Every number behind cards, momentum and reviews is published, so the web
+// never hard-codes one.
+func TestEngineModelHasPhase3bRules(t *testing.T) {
+	rec := httptest.NewRecorder()
+	(&Server{}).engineModel(rec, httptest.NewRequest("GET", "/engine/model", nil))
+	var body struct {
+		TacticHand map[string]float64 `json:"tacticHand"`
+		Momentum   map[string]float64 `json:"momentum"`
+		Reviews    map[string]float64 `json:"reviews"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name      string
+		got, want map[string]float64
+	}{
+		{"tacticHand", body.TacticHand, map[string]float64{"size": 3, "captainPlayBase": 0.65, "captainPlayTacticsDivisor": 200}},
+		{"momentum", body.Momentum, map[string]float64{"max": 3, "runsAbovePar": 3, "runsBelowPar": 3, "wickets": 2,
+			"captainPlayBase": 0.6, "captainPlayTacticsDivisor": 250}},
+		{"reviews", body.Reviews, map[string]float64{"closeDotShare": 0.10, "umpireWrongOut": 0.22, "umpireWrongNotOut": 0.22, "cueRight": 0.70,
+			"appealLbwSpin": 0.6, "appealLbwPace": 0.4, "captainReviewBase": 0.5, "captainReviewTacticsDivisor": 200}},
+	} {
+		if !reflect.DeepEqual(c.got, c.want) {
+			t.Errorf("%s = %v, want %v", c.name, c.got, c.want)
+		}
+	}
+}
+
 // Each over call names the batter on strike for that over: the one who
 // faces its first ball.
 func TestPendingDTONamesStriker(t *testing.T) {

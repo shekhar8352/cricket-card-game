@@ -19,17 +19,24 @@ type OverCall struct {
 	Masterstroke   string    `json:"masterstroke,omitempty"`
 	MasterstrokeBy string    `json:"masterstrokeBy,omitempty"`
 	BowlStroke     string    `json:"bowlStroke,omitempty"` // the bowling side's masterstroke when both sides play one
+	BatCard        string    `json:"batCard,omitempty"`    // tactic card the batting side played
+	BowlCard       string    `json:"bowlCard,omitempty"`   // tactic card the bowling side played
+	Momentum       int       `json:"momentum"`             // the bar after the over, home-positive
+	WonBy          string    `json:"wonBy,omitempty"`      // the side that won the over
+	Charged        string    `json:"charged,omitempty"`    // the side whose masterstroke the over charged
 }
 
 // CaptainMemory is what captains have seen so far, carried across the break.
 type CaptainMemory struct {
 	BatCalls   map[string][]Approach  `json:"batCalls"`   // side -> approaches seen when that side batted
 	FieldCalls map[string][]FieldPlan `json:"fieldCalls"` // side -> fields seen when that side bowled
-	Used       map[string]bool        `json:"used"`       // side -> masterstroke already played
+	Used       map[string]bool        `json:"used"`       // side -> its own use of the masterstroke is spent
+	Bar        int                    `json:"bar"`        // momentum, home-positive (see MomentumRules)
+	Charged    map[string]bool        `json:"charged"`    // side -> holds an extra use from a full bar
 }
 
 func newMemory() *CaptainMemory {
-	return &CaptainMemory{BatCalls: map[string][]Approach{}, FieldCalls: map[string][]FieldPlan{}, Used: map[string]bool{}}
+	return &CaptainMemory{BatCalls: map[string][]Approach{}, FieldCalls: map[string][]FieldPlan{}, Used: map[string]bool{}, Charged: map[string]bool{}}
 }
 
 func (m *CaptainMemory) clone() *CaptainMemory {
@@ -43,6 +50,10 @@ func (m *CaptainMemory) clone() *CaptainMemory {
 	for k, v := range m.Used {
 		c.Used[k] = v
 	}
+	for k, v := range m.Charged {
+		c.Charged[k] = v
+	}
+	c.Bar = m.Bar
 	return c
 }
 

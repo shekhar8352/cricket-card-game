@@ -7,20 +7,23 @@ import (
 
 // InningsSetup is everything an innings needs before the first ball.
 type InningsSetup struct {
-	Seed        int64          `json:"seed,string"`
-	Innings     int            `json:"innings"` // 0 and 1; a Super Over is 2 and 3
-	BatSide     string         `json:"batSide"`
-	BowlSide    string         `json:"bowlSide"`
-	Target      int            `json:"target"` // -1 when batting first
-	Pitch       Pitch          `json:"pitch"`
-	Cond        Conditions     `json:"cond,omitempty"` // applies from the second innings on
-	BatCall     BreakCall      `json:"batCall,omitempty"`
-	BowlCall    BreakCall      `json:"bowlCall,omitempty"`
-	Overs       int            `json:"overs"`
-	MaxWickets  int            `json:"maxWickets"`
-	SuperOver   bool           `json:"superOver,omitempty"`
-	NoPowerplay bool           `json:"noPowerplay,omitempty"` // measurement only
-	Mem         *CaptainMemory `json:"memory"`                // nil starts a fresh memory
+	Seed        int64      `json:"seed,string"`
+	Innings     int        `json:"innings"` // 0 and 1; a Super Over is 2 and 3
+	BatSide     string     `json:"batSide"`
+	BowlSide    string     `json:"bowlSide"`
+	Target      int        `json:"target"` // -1 when batting first
+	Pitch       Pitch      `json:"pitch"`
+	Cond        Conditions `json:"cond,omitempty"` // applies from the second innings on
+	BatCall     BreakCall  `json:"batCall,omitempty"`
+	BowlCall    BreakCall  `json:"bowlCall,omitempty"`
+	Overs       int        `json:"overs"`
+	MaxWickets  int        `json:"maxWickets"`
+	SuperOver   bool       `json:"superOver,omitempty"`
+	NoPowerplay bool       `json:"noPowerplay,omitempty"` // measurement only
+	// ReviewDecisions: a close call stops play for the side that may review
+	// it (DecisionReview); off, its captain decides at once.
+	ReviewDecisions bool           `json:"reviewDecisions,omitempty"`
+	Mem             *CaptainMemory `json:"memory"` // nil starts a fresh memory
 }
 
 // InningsState is an innings in progress. It is saved between decisions (as
@@ -46,9 +49,12 @@ type InningsState struct {
 	Bowl         map[string]*BowlerScore  `json:"bowl"`
 	Field        map[string]*FielderScore `json:"field"`
 	Calls        []OverCall               `json:"calls"`
-	Bowled       []string                 `json:"bowled"`     // bowler of each over started
-	NextBowler   string                   `json:"nextBowler"` // who bowls the next over not yet started
+	Bowled       []string                 `json:"bowled"`          // bowler of each over started
+	NextBowler   string                   `json:"nextBowler"`      // who bowls the next over not yet started
+	Hands        map[string][]string      `json:"hands,omitempty"` // side -> tactic cards still in hand
+	Dealt        bool                     `json:"dealt,omitempty"` // hands were dealt (states saved before tactic cards hold none)
 	Mid          *OverInProgress          `json:"mid,omitempty"`
+	ReviewLost   map[string]bool          `json:"reviewLost,omitempty"` // side -> lost its review this innings
 
 	dice *dice
 }
@@ -70,6 +76,7 @@ type SideCall struct {
 	Field      FieldPlan `json:"field,omitempty"`
 	NextBowler string    `json:"nextBowler,omitempty"`
 	Stroke     bool      `json:"stroke,omitempty"` // play the side's masterstroke this over
+	Card       string    `json:"card,omitempty"`   // tactic card to play this over, from the side's hand
 }
 
 // NewInnings starts an innings with the first two batters in the order.
@@ -86,6 +93,7 @@ func NewInnings(setup InningsSetup, batting, bowling Lineup) (*InningsState, err
 		s.NextBowler = bowling.BowlingPlan[0]
 	}
 	s.ensure(batting, bowling)
+	s.dealHands(batting, bowling)
 	return s, nil
 }
 
@@ -132,6 +140,15 @@ func (s *InningsState) ensure(batting, bowling Lineup) {
 	if s.Mem.Used == nil {
 		s.Mem.Used = map[string]bool{}
 	}
+	if s.Mem.Charged == nil {
+		s.Mem.Charged = map[string]bool{}
+	}
+	if s.ReviewLost == nil {
+		s.ReviewLost = map[string]bool{}
+	}
+	if s.Hands == nil {
+		s.Hands = map[string][]string{}
+	}
 	if s.dice == nil {
 		s.dice = newDice()
 	}
@@ -156,6 +173,7 @@ type DecisionKind string
 const (
 	DecisionOver       DecisionKind = "over"        // both sides' calls for the next over
 	DecisionNextBatter DecisionKind = "next_batter" // the batting side sends in a batter
+	DecisionReview     DecisionKind = "review"      // a side may review a close call
 )
 
 // Decision is what an innings is waiting for before it can play on.
@@ -168,6 +186,8 @@ type Decision struct {
 	// over after (none in the last over).
 	Bowler      string   `json:"bowler,omitempty"`
 	NextBowlers []string `json:"nextBowlers,omitempty"`
+	// review: the close call, the umpire's ball and the cue.
+	Review *ReviewPrompt `json:"review,omitempty"`
 }
 
 // OverInProgress is an over stopped part-way for a next-batter pick: its
@@ -177,8 +197,17 @@ type OverInProgress struct {
 	Field      FieldPlan     `json:"field"`
 	BatStroke  *Masterstroke `json:"batStroke,omitempty"`
 	BowlStroke *Masterstroke `json:"bowlStroke,omitempty"`
+	BatCard    *TacticCard   `json:"batCard,omitempty"`
+	BowlCard   *TacticCard   `json:"bowlCard,omitempty"`
 	Legal      int           `json:"legal"`    // legal balls bowled
 	Delivery   int           `json:"delivery"` // deliveries bowled, wides and no-balls included
+	// The over's start, for momentum (absent in overs saved before it).
+	Momentum     bool    `json:"momentum,omitempty"`
+	StartRuns    int     `json:"startRuns,omitempty"`
+	StartWickets int     `json:"startWickets,omitempty"`
+	ParRate      float64 `json:"parRate,omitempty"`
+	// A close call waiting for a review decision, the ball not yet recorded.
+	Pending *ReviewPrompt `json:"pending,omitempty"`
 }
 
 // Pending is the decision the innings is waiting for. It is nil when there
@@ -187,6 +216,9 @@ func (s *InningsState) Pending(batting, bowling Lineup) *Decision {
 	switch {
 	case s.Done():
 		return nil
+	case s.pendingReview() != nil:
+		p := s.pendingReview()
+		return &Decision{Kind: DecisionReview, Over: s.Over, Side: p.Side, Review: p}
 	case s.StrikerID == "" || s.NonStrikerID == "":
 		return &Decision{Kind: DecisionNextBatter, Over: s.Over, Side: s.BatSide, Options: s.yetToBat(batting)}
 	case s.Mid != nil:
@@ -272,6 +304,11 @@ func (s *InningsState) PlayToEnd(batting, bowling Lineup) ([]BallEvent, error) {
 			}
 			continue
 		}
+		if d := s.Pending(batting, bowling); d != nil && d.Kind == DecisionReview {
+			if err := s.SetReview(batting, bowling, s.AutoReview(batting, bowling)); err != nil {
+				return events, err
+			}
+		}
 		evs, err := s.Play(batting, bowling, OverInput{})
 		events = append(events, evs...)
 		if err != nil {
@@ -288,6 +325,8 @@ func (s *InningsState) Play(batting, bowling Lineup, in OverInput) ([]BallEvent,
 	switch {
 	case s.Done():
 		return nil, errors.New("the innings is over")
+	case s.pendingReview() != nil:
+		return nil, errors.New("waiting for a review decision")
 	case s.StrikerID == "" || s.NonStrikerID == "":
 		return nil, errors.New("waiting for the next batter")
 	case s.Mid != nil && (in.Bat != nil || in.Bowl != nil):
@@ -374,24 +413,33 @@ func (s *InningsState) strokeSide(o overStart, bat bool) (captain *Card, side, k
 // any. Captains time it themselves and may play it off its condition.
 func (s *InningsState) captainStroke(o overStart, bat bool) *Masterstroke {
 	captain, side, kind, slot := s.strokeSide(o, bat)
-	if s.SuperOver || captain == nil || s.Mem.Used[side] {
+	if s.SuperOver || captain == nil || (s.Mem.Used[side] && !s.Mem.Charged[side]) {
 		return nil
 	}
-	if m, ok := maybeMasterstroke(s.dice.at(s.Seed, s.Innings, o.over, slot), *captain, kind, o.sit, o.bowler); ok {
+	rng := s.dice.at(s.Seed, s.Innings, o.over, slot)
+	if m, ok := MasterstrokeByCode(CaptaincyOf(*captain).Masterstroke); ok && m.Side == kind && s.Mem.Charged[side] {
+		// A charged move: played soon, and never left unplayed.
+		if o.over == s.Overs-1 || rng.Float64() < ChargedPlayBase+float64(effectiveTactics(*captain, 0))/ChargedPlayTacticsDivisor {
+			return &m
+		}
+		return nil
+	}
+	if m, ok := maybeMasterstroke(rng, *captain, kind, o.sit, o.bowler); ok {
 		return &m
 	}
 	return nil
 }
 
 // strokeOption is the masterstroke a side may call this over: its captain's
-// move, unused, for this side's role in the innings, its condition met.
+// move, for this side's role in the innings, either unused with its condition
+// met or charged by a full momentum bar.
 func (s *InningsState) strokeOption(o overStart, bat bool) *Masterstroke {
 	captain, side, kind, _ := s.strokeSide(o, bat)
-	if s.SuperOver || captain == nil || s.Mem.Used[side] {
+	if s.SuperOver || captain == nil || (s.Mem.Used[side] && !s.Mem.Charged[side]) {
 		return nil
 	}
 	m, ok := MasterstrokeByCode(CaptaincyOf(*captain).Masterstroke)
-	if !ok || m.Side != kind || !m.triggered(o.sit, o.bowler) {
+	if !ok || m.Side != kind || (!m.triggered(o.sit, o.bowler) && !s.Mem.Charged[side]) {
 		return nil
 	}
 	return &m
@@ -417,6 +465,9 @@ func (s *InningsState) checkCall(o overStart, in OverInput) error {
 		case c.Stroke && s.strokeOption(o, true) == nil:
 			return errors.New("the batting side's masterstroke can't be played this over")
 		}
+		if err := s.checkCard(c.Card, s.BatSide, "bat", o.bowler); err != nil {
+			return err
+		}
 	}
 	if c := in.Bowl; c != nil {
 		switch {
@@ -426,6 +477,9 @@ func (s *InningsState) checkCall(o overStart, in OverInput) error {
 			return fmt.Errorf("%q is not a field", c.Field)
 		case c.Stroke && s.strokeOption(o, false) == nil:
 			return errors.New("the bowling side's masterstroke can't be played this over")
+		}
+		if err := s.checkCard(c.Card, s.BowlSide, "bowl", o.bowler); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -454,11 +508,13 @@ func (s *InningsState) startOver(batting, bowling Lineup, in OverInput) error {
 	if in.Bowl != nil && in.Bowl.Field != "" {
 		fld = in.Bowl.Field
 	}
-	m := &OverInProgress{Approach: app, Field: fld}
+	m := &OverInProgress{Approach: app, Field: fld,
+		Momentum: !s.SuperOver, StartRuns: s.Runs, StartWickets: s.Wickets, ParRate: s.parRate()}
 
-	// At most one masterstroke per side per match. A side that made its
-	// call plays its move only if it said so; a captain left to it times
-	// its own, and the bowling captain holds back when the batters play one.
+	// Each side has one use of its masterstroke a match, and one more for
+	// each momentum charge. A side that made its call plays its move only if
+	// it said so; a captain left to it times its own, and the bowling captain
+	// holds back when the batters play one.
 	if in.Bat == nil {
 		m.BatStroke = s.captainStroke(o, true)
 	} else if in.Bat.Stroke {
@@ -472,19 +528,38 @@ func (s *InningsState) startOver(batting, bowling Lineup, in OverInput) error {
 		m.BowlStroke = s.strokeOption(o, false)
 	}
 
+	// A side that made its call plays a card only if it named one; a
+	// captain left to it picks its own.
+	batCard, bowlCard := s.captainCard(o, true), s.captainCard(o, false)
+	if in.Bat != nil {
+		batCard = in.Bat.Card
+	}
+	if in.Bowl != nil {
+		bowlCard = in.Bowl.Card
+	}
+	m.BatCard, m.BowlCard = s.playCard(batCard, s.BatSide), s.playCard(bowlCard, s.BowlSide)
+
 	call := OverCall{Over: o.over, Approach: app, Field: fld, BatRead: app == BestApproachVs(fld), FieldRead: fld == BestFieldVs(app)}
 	call.Masterstroke, call.MasterstrokeBy, call.BowlStroke = m.strokeNames()
-	if m.BatStroke != nil {
-		s.Mem.Used[s.BatSide] = true
-	}
-	if m.BowlStroke != nil {
-		s.Mem.Used[s.BowlSide] = true
-	}
+	call.BatCard, call.BowlCard = m.cardCodes()
+	s.useStroke(s.BatSide, m.BatStroke, o)
+	s.useStroke(s.BowlSide, m.BowlStroke, o)
 	s.Calls = append(s.Calls, call)
 	s.Mem.BatCalls[s.BatSide] = append(s.Mem.BatCalls[s.BatSide], app)
 	s.Mem.FieldCalls[s.BowlSide] = append(s.Mem.FieldCalls[s.BowlSide], fld)
 	s.Bowled, s.NextBowler, s.Mid = o.bowled, nextBowler, m
 	return nil
+}
+
+// cardCodes are the codes of the over's tactic cards ("" for none).
+func (m *OverInProgress) cardCodes() (bat, bowl string) {
+	if m.BatCard != nil {
+		bat = m.BatCard.Code
+	}
+	if m.BowlCard != nil {
+		bowl = m.BowlCard.Code
+	}
+	return bat, bowl
 }
 
 // strokeNames is how an over's masterstrokes are recorded: the batting
@@ -512,10 +587,11 @@ func (s *InningsState) AutoCall(batting, bowling Lineup, side string) SideCall {
 	}
 	s.ensure(batting, bowling)
 	if m := s.Mid; m != nil {
+		bat, bowl := m.cardCodes()
 		if side == "bat" {
-			return SideCall{Approach: m.Approach, Stroke: m.BatStroke != nil}
+			return SideCall{Approach: m.Approach, Stroke: m.BatStroke != nil, Card: bat}
 		}
-		return SideCall{Field: m.Field, NextBowler: s.NextBowler, Stroke: m.BowlStroke != nil}
+		return SideCall{Field: m.Field, NextBowler: s.NextBowler, Stroke: m.BowlStroke != nil, Card: bowl}
 	}
 	o, err := s.overStartFor(batting, bowling)
 	if err != nil {
@@ -523,16 +599,16 @@ func (s *InningsState) AutoCall(batting, bowling Lineup, side string) SideCall {
 	}
 	batStroke := s.captainStroke(o, true)
 	if side == "bat" {
-		return SideCall{Approach: s.captainApproach(batting, bowling, o), Stroke: batStroke != nil}
+		return SideCall{Approach: s.captainApproach(batting, bowling, o), Stroke: batStroke != nil, Card: s.captainCard(o, true)}
 	}
 	next, _ := s.nextBowler(bowling, o.bowled, nil)
 	return SideCall{Field: s.captainField(bowling, o), NextBowler: next,
-		Stroke: batStroke == nil && s.captainStroke(o, false) != nil}
+		Stroke: batStroke == nil && s.captainStroke(o, false) != nil, Card: s.captainCard(o, false)}
 }
 
 // StrokeOptions are the masterstroke codes each side may call for the next
-// over; "" when it has none (used, the other side's kind, or its condition
-// not met).
+// over; "" when it has none (the other side's kind, or with no charge: used
+// or its condition not met).
 func (s *InningsState) StrokeOptions(batting, bowling Lineup) (bat, bowl string) {
 	if s.Done() || s.Mid != nil {
 		return "", ""
@@ -569,24 +645,54 @@ func (s *InningsState) playOn(batting, bowling Lineup) ([]BallEvent, error) {
 	if s.Innings >= 1 {
 		cond = s.Cond
 	}
+	keeper := Keeper(bowling.Cards)
 
 	var events []BallEvent
 	for m.Legal < BallsPerOver && s.Wickets < s.MaxWickets {
 		if s.Target > 0 && s.Runs >= s.Target {
 			break
 		}
-		tc := ballTactics{
-			approach: m.Approach, field: m.Field, pressure: s.DotStreak, pitch: s.Pitch, cond: cond,
-			freeHit: s.FreeHit, link: Link(striker, non), calm: calm,
-			armband:   batCaptain != nil && striker.ID == batCaptain.ID,
-			batStroke: m.BatStroke, bowlStroke: m.BowlStroke,
-			rival:     bowling.Rivals[bowler.PlayerID+"|"+striker.PlayerID] >= RivalDismissals,
-			powerplay: !s.SuperOver && !s.NoPowerplay && PhaseOf(over) == PhasePowerplay,
+		var ev BallEvent
+		if p := m.Pending; p != nil {
+			// A close call answered: record it now.
+			ev = p.Ball
+			s.applyReview(&ev, p, s.reviewDice(p, bowler), *p.Answer, striker, bowler, keeper)
+			m.Pending = nil
+		} else {
+			tc := ballTactics{
+				approach: m.Approach, field: m.Field, pressure: s.DotStreak, pitch: s.Pitch, cond: cond,
+				freeHit: s.FreeHit, link: Link(striker, non), calm: calm,
+				armband:   batCaptain != nil && striker.ID == batCaptain.ID,
+				batStroke: m.BatStroke, bowlStroke: m.BowlStroke,
+				batCard: m.BatCard, bowlCard: m.BowlCard,
+				rival:     bowling.Rivals[bowler.PlayerID+"|"+striker.PlayerID] >= RivalDismissals,
+				powerplay: !s.SuperOver && !s.NoPowerplay && PhaseOf(over) == PhasePowerplay,
+			}
+			delivery := m.Delivery
+			ev = resolveBall(s.dice.at(s.Seed, s.Innings, over, delivery), s.Innings, over, m.Legal, s.Seq,
+				striker, non, bowler, batting, bowling, s.Wickets, s.Runs, s.Target, s.Faced[striker.ID], s.Reprieve[striker.ID], tc)
+			m.Delivery++
+			ev.Masterstroke, ev.MasterstrokeBy, ev.BowlStroke = m.strokeNames()
+			ev.BatCard, ev.BowlCard = m.cardCodes()
+			if p, d, ok := s.closeCall(ev, striker, bowler, delivery); ok {
+				ev = p.Ball
+				switch {
+				case s.ReviewLost[p.Side]: // no review left: the umpire's call stands
+					s.applyReview(&ev, p, d, false, striker, bowler, keeper)
+				case s.ReviewDecisions:
+					// Stop for the side's decision; the ball is recorded on the answer.
+					m.Pending = p
+					s.StrikerID, s.NonStrikerID = cardID(striker), cardID(non)
+					return events, nil
+				default:
+					captain := CaptainOf(bowling)
+					if p.Side == s.BatSide {
+						captain = batCaptain
+					}
+					s.applyReview(&ev, p, d, captainReviews(p, d, captain), striker, bowler, keeper)
+				}
+			}
 		}
-		ev := resolveBall(s.dice.at(s.Seed, s.Innings, over, m.Delivery), s.Innings, over, m.Legal, s.Seq,
-			striker, non, bowler, batting, bowling, s.Wickets, s.Runs, s.Target, s.Faced[striker.ID], s.Reprieve[striker.ID], tc)
-		m.Delivery++
-		ev.Masterstroke, ev.MasterstrokeBy, ev.BowlStroke = m.strokeNames()
 		// A no-ball earns a free hit; it carries over wides until a legal ball is bowled.
 		if ev.Outcome == OutcomeNoBall {
 			s.FreeHit = true
@@ -615,6 +721,7 @@ func (s *InningsState) playOn(batting, bowling Lineup) ([]BallEvent, error) {
 			return events, nil
 		}
 	}
+	s.scoreOver(m)
 	// Ends change at the end of the over. An empty crease end (a wicket on
 	// the last ball, the pick still to come) changes ends too.
 	if !s.Done() || (striker != nil && non != nil) {

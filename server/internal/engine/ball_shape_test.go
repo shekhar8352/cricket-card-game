@@ -78,6 +78,12 @@ func TestDeathStackBounded(t *testing.T) {
 	in.Innings, in.Target, in.Runs = 1, 30, 10 // 20 off the last over
 	in.Pressure = 5
 	in.Approach, in.Field = ApproachAttack, FieldAttack
+	// Both masterstrokes and both cards on top (Phase 3b Review Focus 5).
+	allGuns, _ := MasterstrokeByCode("all_guns")
+	barrage, _ := MasterstrokeByCode("pace_barrage")
+	ph, _ := TacticCardByCode("pinch_hitter")
+	bb, _ := TacticCardByCode("bouncer_barrage")
+	in.BatStroke, in.BowlStroke, in.BatCard, in.BowlCard = &allGuns, &barrage, &ph, &bb
 	w := ComputeBall(in).Weights()
 	runs := w[OutcomeOne] + w[OutcomeTwo] + w[OutcomeThree] + w[OutcomeFour] + w[OutcomeSix]
 	if w[OutcomeWicket] > WicketMax {

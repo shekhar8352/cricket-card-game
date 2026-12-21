@@ -10,7 +10,7 @@ import (
 // goldenSimulate is the hash of goldenHash's matches as the engine plays
 // them with every call left to the captains. Change it only for a change
 // that is meant to alter auto play.
-const goldenSimulate = "3ddb76cb476702011eee264fb17a2e31f6cc0da1c610a282d0ac68d1af950443"
+const goldenSimulate = "ef204aafd3094bb22ec43e5ca79d9285d03bd58b91aa075131ad457873dd776c"
 
 // goldenHash plays 150 matches with every call left to the captains and
 // hashes the results. Player of the match is blanked: ties are broken in
@@ -50,7 +50,7 @@ func TestSimulateGolden(t *testing.T) {
 // break calls, a new order at the break and Super Overs, the way bot and
 // tournament matches use them. Change it only for a change that is meant
 // to alter those.
-const goldenPlans = "8030a2667d35cdc2fa9d2e65b35e64321c53a329e207461b8d4998e2830892fe"
+const goldenPlans = "fcd38114007c800c2345f88984bf85ea65595ecbd69f142e030712c0e5860c8e"
 
 // goldenPlansHash plays 240 matches through the plans flow. Home works
 // through every pre-match plan pair and break call in turn; away's captain

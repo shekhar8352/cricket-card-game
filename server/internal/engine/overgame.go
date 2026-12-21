@@ -1,6 +1,9 @@
 package engine
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 // The over game: before each over both sides call at once, so the over is a
 // small zero-sum game. OverGame scores every approach against every field
@@ -26,16 +29,45 @@ const overGameRunsCap = 6*BallsPerOver + 12
 
 // OverGame scores the coming over. It needs an over call to be open.
 func (s *InningsState) OverGame(batting, bowling Lineup) (OverGameValues, error) {
+	return s.OverGameWithCards(batting, bowling, "", "")
+}
+
+// OverGameWithCards scores the coming over with these tactic cards played
+// in it ("" for none). Hands aren't checked, so any card can be previewed;
+// a card the over's bowler can't take is refused.
+func (s *InningsState) OverGameWithCards(batting, bowling Lineup, batCard, bowlCard string) (OverGameValues, error) {
 	var v OverGameValues
 	if d := s.Pending(batting, bowling); d == nil || d.Kind != DecisionOver {
 		return v, errors.New("no over call is open")
 	}
 	s.ensure(batting, bowling)
+	bowler := CardByID(bowling.Cards, s.NextBowler)
+	card := func(code, side string) (*TacticCard, error) {
+		if code == "" {
+			return nil, nil
+		}
+		c, ok := TacticCardByCode(code)
+		switch {
+		case !ok || c.Side != side:
+			return nil, fmt.Errorf("%q is not a %s card", code, side)
+		case !c.playableWith(bowler):
+			return nil, fmt.Errorf("%s can't be played with this over's bowler", c.Name)
+		}
+		return &c, nil
+	}
+	bc, err := card(batCard, "bat")
+	if err != nil {
+		return v, err
+	}
+	wc, err := card(bowlCard, "bowl")
+	if err != nil {
+		return v, err
+	}
 	wm := NewWinModel(s, batting, bowling)
 	for i, a := range OverGameApproaches {
 		for j, f := range OverGameFields {
 			bm := newBallModel(batting, bowling, s)
-			bm.planOver, bm.planApp, bm.planFld = s.Over, a, f
+			bm.planOver, bm.planApp, bm.planFld, bm.planBatCard, bm.planBowl = s.Over, a, f, bc, wc
 			v[i][j] = s.overValue(bm, wm)
 		}
 	}

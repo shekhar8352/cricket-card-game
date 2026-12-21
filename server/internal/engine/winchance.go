@@ -267,9 +267,10 @@ type ballModel struct {
 	cache                  map[int]*ballDist
 	// planOver is an over played on planApp and planFld instead of balanced
 	// plans (the over game); -1 for none.
-	planOver int
-	planApp  Approach
-	planFld  FieldPlan
+	planOver              int
+	planApp               Approach
+	planFld               FieldPlan
+	planBatCard, planBowl *TacticCard // tactic cards in the planned over (the over game's card preview)
 }
 
 func newBallModel(batting, bowling Lineup, st *InningsState) *ballModel {
@@ -359,14 +360,16 @@ func (m *ballModel) dist(ballsLeft, k, runsNeeded int) ballDist {
 			b = m.order[k+1]
 		}
 		app, fld := ApproachBalanced, FieldBalanced
+		var batCard, bowlCard *TacticCard
 		if over == m.planOver {
-			app, fld = m.planApp, m.planFld
+			app, fld, batCard, bowlCard = m.planApp, m.planFld, m.planBatCard, m.planBowl
 		}
 		in := BallInput{
 			Bowler: m.bowlers[over], Keeper: m.keeper, Innings: m.innings, Over: over, Ball: ball,
 			Wickets: m.wicketsDown + k, Target: target, Approach: app, Field: fld,
 			Pitch: m.pitch, Conditions: m.cond, Link: Link(a, b), CaptainCalm: m.calm,
 			Powerplay: !m.superOver && !m.noPowerplay && PhaseOf(over) == PhasePowerplay,
+			BatCard:   batCard, BowlCard: bowlCard,
 		}
 		if b == nil {
 			d = m.batter(in, a, k)

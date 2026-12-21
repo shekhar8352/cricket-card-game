@@ -27,7 +27,7 @@ func (s *InningsState) botCall(batting, bowling Lineup, botRole string, otherAut
 	}
 	batStroke, bowlStroke := s.StrokeOptions(batting, bowling)
 	if botRole == "bat" {
-		mine := s.AutoCall(batting, bowling, "bat")
+		mine := s.AutoCall(batting, bowling, "bat") // keeps its captain's card
 		mine.Approach = BestApproachVs(s.AutoCall(batting, bowling, "bowl").Field)
 		mine.Stroke = mine.Stroke && batStroke != ""
 		return &mine, true

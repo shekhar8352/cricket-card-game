@@ -29,7 +29,8 @@ func TestSafeMixDominated(t *testing.T) {
 
 // overGameState plays seeds with captain calls until one reaches the start
 // of over `over` with exactly `down` wickets, then (in a chase) leaves it
-// `need` runs to win.
+// `need` runs to win. The overs before it are played without tactic cards,
+// so the states these tests use don't move when a card's effect does.
 func overGameState(t *testing.T, innings, over, down, need int) (*InningsState, Lineup, Lineup) {
 	t.Helper()
 	for seed := int64(1); seed <= 4000; seed++ {
@@ -41,7 +42,9 @@ func overGameState(t *testing.T, innings, over, down, need int) (*InningsState, 
 		}
 		st := mustInnings(t, setup, bat, bowl)
 		for !st.Done() && st.Over < over {
-			playOver(t, st, bat, bowl, OverInput{})
+			b, w := st.AutoCall(bat, bowl, "bat"), st.AutoCall(bat, bowl, "bowl")
+			b.Card, w.Card = "", ""
+			playOver(t, st, bat, bowl, OverInput{Bat: &b, Bowl: &w})
 		}
 		if st.Done() || st.Over != over || st.Wickets != down {
 			continue

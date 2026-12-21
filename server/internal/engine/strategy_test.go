@@ -105,7 +105,7 @@ func TestCounterPlanHelpsUnderdog(t *testing.T) {
 		strong.Tactics = steady
 		weak := makeXI("w", 0)
 		weak.Tactics = weakPlan
-		wins, n := 0, 2500
+		wins, n := 0, 10000 // the counter plan sits near 48%: fewer matches can cross 50% by luck
 		for i := 0; i < n; i++ {
 			r, err := Simulate(int64(50000+i), weak, strong, TossResult{})
 			if err != nil {
