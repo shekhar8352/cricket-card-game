@@ -14,6 +14,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/httpapi"
+	"github.com/sudhanshushekhar/cricket-card-game/internal/match"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/matchmaking"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/seedcatalog"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/store"
@@ -70,6 +71,7 @@ func main() {
 	} else if n > 0 {
 		log.Printf("normalize ranks: updated %d players", n)
 	}
+	dueDone := every(ctx, 2*time.Second, func(ctx context.Context) { resolveDue(ctx, st, api.Match) })
 	srv := &http.Server{Addr: addr, Handler: api.Router()}
 	go func() {
 		log.Printf("api listening on %s", addr)
@@ -81,6 +83,53 @@ func main() {
 	shctx, c2 := context.WithTimeout(context.Background(), 5*time.Second)
 	defer c2()
 	_ = srv.Shutdown(shctx)
+	// Let a pass of the overdue job that is still playing finish before the
+	// database closes under it.
+	select {
+	case <-dueDone:
+	case <-time.After(10 * time.Second):
+		log.Printf("overdue job still running at shutdown")
+	}
+}
+
+// every runs fn every d until ctx ends. The returned channel closes once
+// the pass that was running when ctx ended has returned.
+func every(ctx context.Context, d time.Duration, fn func(context.Context)) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		t := time.NewTicker(d)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				fn(ctx)
+			}
+		}
+	}()
+	return done
+}
+
+// resolveDue acts once for matches played on calls whose call, break or
+// Super Over pick is past its deadline.
+func resolveDue(ctx context.Context, st *store.Store, svc *match.Service) {
+	ms, err := st.MatchesDue(ctx, time.Now(), 50)
+	if err != nil {
+		if ctx.Err() == nil {
+			log.Printf("matches due: %v", err)
+		}
+		return
+	}
+	for _, m := range ms {
+		if ctx.Err() != nil {
+			return
+		}
+		if err := svc.ResolveDue(ctx, m); err != nil {
+			log.Printf("match %s: overdue: %v", m.ID, err)
+		}
+	}
 }
 
 func waitStore(ctx context.Context, url string) (*store.Store, error) {

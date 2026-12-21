@@ -207,9 +207,11 @@ func TestBalance(t *testing.T) {
 			sw++
 		}
 	}
+	// +10 attribute points wins at least 75% (user decision, Phase 3); with
+	// the flatter skill curve (17) it is about 80% here.
 	edge := float64(sw) / 2000
-	if edge < 0.80 || edge > 0.96 {
-		t.Fatalf("10-rating edge win rate %.2f outside 80-96", edge)
+	if edge < 0.75 || edge > 0.96 {
+		t.Fatalf("10-rating edge win rate %.3f outside 75-96", edge)
 	}
 
 	if allWickets > 0 {

@@ -16,7 +16,7 @@ type weights struct {
 }
 
 func baseWeights() weights {
-	return weights{dot: 32, one: 30, two: 8, three: 1, four: 12, six: 7, wicket: 6, wide: 3, noball: 1}
+	return weights{dot: 30, one: 42, two: 6, three: 1, four: 7, six: 4, wicket: BaseWicketByPhase[PhaseMiddle], wide: 3, noball: 1}
 }
 
 func decide(firstSide, secondSide string, a, b InningsResult) (string, string) {
@@ -38,277 +38,18 @@ func plural(n int) string {
 	return "s"
 }
 
-// inningsCtx is everything one innings needs.
-type inningsCtx struct {
-	innings           int
-	batting, bowling  Lineup
-	batSide, bowlSide string
-	target            int // -1 when batting first
-	pitch             Pitch
-	cond              Conditions // applies to the second innings and Super Over
-	batCall, bowlCall BreakCall
-	mem               *CaptainMemory
-	overs, maxWickets int
-	superOver         bool
-	noPowerplay       bool // measurement only
-}
-
-func playInnings(rng *rand.Rand, ctx *inningsCtx) (InningsResult, []BallEvent) {
-	innings, batting, bowling, batSide, bowlSide, target, pitch := ctx.innings, ctx.batting, ctx.bowling, ctx.batSide, ctx.bowlSide, ctx.target, ctx.pitch
-	batCaptain, bowlCaptain := CaptainOf(batting), CaptainOf(bowling)
-	var calls []OverCall
-	order := make([]*Card, 0, 7)
-	for _, id := range batting.BattingOrder {
-		order = append(order, CardByID(batting.Cards, id))
+// playInnings plays a whole innings with every call left to fixed plans,
+// game plans and captains.
+func playInnings(setup InningsSetup, batting, bowling Lineup) (InningsResult, []BallEvent, error) {
+	s, err := NewInnings(setup, batting, bowling)
+	if err != nil {
+		return InningsResult{}, nil, err
 	}
-	striker, non := order[0], order[1]
-	nextBat := 2
-	wkts := 0
-	runs := 0
-	legalBalls := 0
-	byes, wides, nbs := 0, 0, 0
-	seq := 0
-
-	batStats := map[string]*BatterScore{}
-	bowlStats := map[string]*BowlerScore{}
-	fieldStats := map[string]*FielderScore{}
-	for _, c := range batting.Cards {
-		cc := c
-		batStats[c.ID] = &BatterScore{CardID: c.ID, NotOut: true}
-		_ = cc
+	events, err := s.PlayToEnd(batting, bowling)
+	if err != nil {
+		return InningsResult{}, nil, err
 	}
-	for _, c := range bowling.Cards {
-		bowlStats[c.ID] = &BowlerScore{CardID: c.ID}
-		fieldStats[c.ID] = &FielderScore{CardID: c.ID, IsKeeper: c.Role == RoleWK}
-	}
-
-	var events []BallEvent
-	ballsFaced := map[string]int{}
-	reprieve := map[string]int{}
-	dotStreak := 0 // consecutive dot balls, for pressure
-	freeHit := false
-	cond := CondClear
-	if innings >= 1 {
-		cond = ctx.cond
-	}
-	calm := 50
-	if batCaptain != nil {
-		calm = CaptaincyOf(*batCaptain).Calm
-	}
-
-	for over := 0; over < ctx.overs && wkts < ctx.maxWickets; over++ {
-		if target > 0 && runs >= target {
-			break
-		}
-		bowler := CardByID(bowling.Cards, bowling.BowlingPlan[over])
-		sit := situation{over: over, wickets: wkts, runs: runs, target: target}
-		if ctx.superOver {
-			sit.over = OversPerInnings - 1 // treat as a last over
-		}
-
-		// Captains' calls for this over: a fixed plan if one was given, otherwise the captain decides.
-		// Order: a fixed Tactics plan (tests, odds tool), then the side's game
-		// plan, then the captain's own call.
-		app, fld := batting.Tactics.ApproachFor(over), bowling.Tactics.FieldFor(over)
-		if len(batting.Tactics.BatApproach) == 0 {
-			if st, ok := planStep(ctx.batCall, sit, bowler, striker, bowling, true); ok && !ctx.superOver {
-				app = approachOf(st)
-			} else if batCaptain != nil {
-				app = chooseApproach(rng, *batCaptain, sit, ctx.mem.FieldCalls[bowlSide], ctx.batCall)
-			}
-		}
-		if len(bowling.Tactics.FieldPlan) == 0 {
-			if st, ok := planStep(ctx.bowlCall, sit, bowler, striker, bowling, false); ok && !ctx.superOver {
-				fld = fieldOf(st)
-			} else if bowlCaptain != nil {
-				fld = chooseField(rng, *bowlCaptain, sit, ctx.mem.BatCalls[batSide], ctx.bowlCall)
-			}
-		}
-		call := OverCall{Over: over, Approach: app, Field: fld, BatRead: app == BestApproachVs(fld), FieldRead: fld == BestFieldVs(app)}
-
-		// At most one masterstroke per side per match.
-		var batStroke, bowlStroke *Masterstroke
-		if !ctx.superOver {
-			if batCaptain != nil && !ctx.mem.Used[batSide] {
-				if m, ok := maybeMasterstroke(rng, *batCaptain, "bat", sit, bowler); ok {
-					batStroke, ctx.mem.Used[batSide] = &m, true
-					call.Masterstroke, call.MasterstrokeBy = m.Name, "bat"
-				}
-			}
-			if bowlCaptain != nil && !ctx.mem.Used[bowlSide] && batStroke == nil {
-				if m, ok := maybeMasterstroke(rng, *bowlCaptain, "bowl", sit, bowler); ok {
-					bowlStroke, ctx.mem.Used[bowlSide] = &m, true
-					call.Masterstroke, call.MasterstrokeBy = m.Name, "bowl"
-				}
-			}
-		}
-		calls = append(calls, call)
-		ctx.mem.BatCalls[batSide] = append(ctx.mem.BatCalls[batSide], app)
-		ctx.mem.FieldCalls[bowlSide] = append(ctx.mem.FieldCalls[bowlSide], fld)
-
-		legalInOver := 0
-		for legalInOver < BallsPerOver && wkts < ctx.maxWickets {
-			if target > 0 && runs >= target {
-				break
-			}
-			tc := ballTactics{
-				approach: app, field: fld, pressure: dotStreak, pitch: pitch, cond: cond,
-				freeHit: freeHit, link: Link(striker, non), calm: calm,
-				armband:   batCaptain != nil && striker.ID == batCaptain.ID,
-				batStroke: batStroke, bowlStroke: bowlStroke,
-				rival:     bowling.Rivals[bowler.PlayerID+"|"+striker.PlayerID] >= RivalDismissals,
-				powerplay: !ctx.superOver && !ctx.noPowerplay && PhaseOf(over) == PhasePowerplay,
-			}
-			ev := resolveBall(rng, innings, over, legalInOver, seq, striker, non, bowler, batting, bowling, wkts, runs, target, ballsFaced[striker.ID], reprieve[striker.ID], tc)
-			if batStroke != nil {
-				ev.Masterstroke, ev.MasterstrokeBy = batStroke.Name, "bat"
-			} else if bowlStroke != nil {
-				ev.Masterstroke, ev.MasterstrokeBy = bowlStroke.Name, "bowl"
-			}
-			// A no-ball earns a free hit; it carries over wides until a legal ball is bowled.
-			if ev.Outcome == OutcomeNoBall {
-				freeHit = true
-			} else if ev.Legal {
-				freeHit = false
-			}
-			if ev.Legal && ev.Runs == 0 && ev.Dismissal == nil {
-				dotStreak++
-			} else {
-				dotStreak = 0
-			}
-			ev.Score = runs + ev.Runs
-			if ev.Dismissal != nil {
-				ev.Wickets = wkts + 1
-			} else {
-				ev.Wickets = wkts
-			}
-			events = append(events, ev)
-			seq++
-
-			bs := batStats[striker.ID]
-			bo := bowlStats[bowler.ID]
-			if ev.Legal {
-				legalInOver++
-				legalBalls++
-				bs.Balls++
-				ballsFaced[striker.ID]++
-				bo.Balls++
-			}
-			runs += ev.Runs
-			bo.Runs += ev.Runs
-			switch ev.Extras.Type {
-			case ExtraWide:
-				wides += ev.Extras.Runs
-			case ExtraNoBall:
-				nbs += ev.Extras.Runs
-			case ExtraBye:
-				byes += ev.Extras.Runs
-			}
-			if ev.Outcome == OutcomeFour {
-				bs.Fours++
-				bs.Runs += ev.Runs
-			} else if ev.Outcome == OutcomeSix {
-				bs.Sixes++
-				bs.Runs += ev.Runs
-			} else if ev.Legal && ev.Dismissal == nil && ev.Extras.Type != ExtraBye {
-				bs.Runs += ev.Runs
-			} else if ev.Legal && ev.Dismissal == nil && ev.Extras.Type == ExtraBye {
-				// byes don't add to batter
-			} else if ev.Dismissal == nil && ev.Legal {
-				bs.Runs += ev.Runs
-			}
-
-			if ev.FieldingSave {
-				if ev.Shot.Zone != ZonePitch && ev.Shot.Zone != ZoneWicketKeep {
-					if f := ZoneFielder(bowling.Cards, bowler.ID, ev.Shot.Zone); f != nil {
-						fieldStats[f.ID].RunsSaved++
-					}
-				}
-			}
-			if ev.Chance != nil {
-				fs := fieldStats[ev.Chance.FielderID]
-				if fs != nil {
-					if ev.Chance.Converted {
-						switch ev.Chance.Type {
-						case ChanceCaught, ChanceCaughtBehind, ChanceCaughtBowled:
-							fs.Catches++
-						case ChanceStumped:
-							fs.Stumpings++
-						}
-					} else {
-						fs.Drops++
-						reprieve[striker.ID]++
-					}
-				}
-			}
-			if ev.Dismissal != nil {
-				if ev.Dismissal.Type == DismissRunOut && ev.Dismissal.FielderID != "" {
-					if fs := fieldStats[ev.Dismissal.FielderID]; fs != nil {
-						fs.RunOuts++
-					}
-				}
-				if ev.Dismissal.Type != DismissRunOut {
-					bo.Wickets++
-				}
-				bs.Dismissal = ev.Dismissal
-				bs.NotOut = false
-				wkts++
-				if nextBat < len(order) && wkts < ctx.maxWickets {
-					striker = order[nextBat]
-					nextBat++
-				} else {
-					striker = nil
-				}
-			} else {
-				rotate := ev.Runs%2 == 1
-				if rotate && striker != nil {
-					striker, non = non, striker
-				}
-			}
-		}
-		if striker != nil && non != nil {
-			striker, non = non, striker
-		}
-	}
-
-	inn := InningsResult{
-		BattingSide: batSide,
-		BowlingSide: bowlSide,
-		Runs:        runs,
-		Wickets:     wkts,
-		Balls:       legalBalls,
-		Byes:        byes,
-		Wides:       wides,
-		NoBalls:     nbs,
-		Declared:    wkts >= ctx.maxWickets,
-		Calls:       calls,
-	}
-	for _, id := range batting.BattingOrder {
-		if s := batStats[id]; s != nil {
-			inn.Batters = append(inn.Batters, *s)
-		}
-	}
-	for _, id := range bowling.BowlingPlan {
-		if s := bowlStats[id]; s != nil && !containsBowler(inn.Bowlers, id) {
-			s.Overs = float64(s.Balls/6) + float64(s.Balls%6)/10
-			inn.Bowlers = append(inn.Bowlers, *s)
-		}
-	}
-	// WK first in fielding table
-	if wk := Keeper(bowling.Cards); wk != nil {
-		if s := fieldStats[wk.ID]; s != nil {
-			inn.Fielders = append(inn.Fielders, *s)
-		}
-	}
-	for _, c := range bowling.Cards {
-		if c.Role == RoleWK {
-			continue
-		}
-		if s := fieldStats[c.ID]; s != nil {
-			inn.Fielders = append(inn.Fielders, *s)
-		}
-	}
-	return inn, events
+	return s.Result(batting, bowling), events, nil
 }
 
 func containsBowler(bs []BowlerScore, id string) bool {
@@ -331,6 +72,7 @@ type ballTactics struct {
 	calm                  int // batting captain's calm
 	armband               bool
 	batStroke, bowlStroke *Masterstroke
+	batCard, bowlCard     *TacticCard
 	rival                 bool
 	powerplay             bool
 }
@@ -352,10 +94,12 @@ func resolveBall(rng *rand.Rand, innings, over, ball, seq int, striker, non, bow
 		Faced: faced, Drops: drops, Approach: tc.approach, Field: tc.field, Pressure: tc.pressure, Pitch: tc.pitch,
 		Conditions: tc.cond, FreeHit: tc.freeHit, Link: tc.link, CaptainCalm: tc.calm, Armband: tc.armband,
 		BatStroke: tc.batStroke, BowlStroke: tc.bowlStroke, Rival: tc.rival, Powerplay: tc.powerplay,
+		BatCard: tc.batCard, BowlCard: tc.bowlCard,
 	})
 	w, sAttr, bAttr, triggered, tightChase := bc.w, bc.sAttr, bc.bAttr, bc.Triggered, bc.TightChase
 	ev.Approach, ev.Field, ev.Pressure, ev.Matchup, ev.Counter = string(tc.approach), string(tc.field), bc.Pressure, bc.Matchup, bc.Counter
 	ev.Powerplay, ev.FreeHit, ev.Chemistry, ev.Rivalry = tc.powerplay, tc.freeHit, tc.link, tc.rival
+	ev.CardCountered = bc.CardCountered
 
 	out := pickOutcome(rng, w)
 	ev.Outcome = out
@@ -578,10 +322,30 @@ func resolveWicketChance(rng *rand.Rand, ev BallEvent, striker, bowler *Card, ba
 }
 
 func pickDismissalKind(rng *rand.Rand, bt BowlType, movement int, aggressive bool, seamEdges int) DismissalType {
-	type pair struct {
-		k DismissalType
-		w int
+	ps := dismissalWeights(bt, movement, aggressive, seamEdges)
+	total := 0
+	for _, p := range ps {
+		total += p.w
 	}
+	r := rng.Intn(total)
+	acc := 0
+	for _, p := range ps {
+		acc += p.w
+		if r < acc {
+			return p.k
+		}
+	}
+	return DismissCaught
+}
+
+type dismissalWeight struct {
+	k DismissalType
+	w int
+}
+
+// dismissalWeights is how a wicket ball's dismissals are shared out.
+func dismissalWeights(bt BowlType, movement int, aggressive bool, seamEdges int) []dismissalWeight {
+	type pair = dismissalWeight
 	var ps []pair
 	if bt == BowlPace {
 		ps = []pair{{DismissBowled, 18}, {DismissLBW, 14}, {DismissCaughtWK, 30}, {DismissCaught, 32}, {DismissCaughtBowl, 6}}
@@ -609,19 +373,7 @@ func pickDismissalKind(rng *rand.Rand, bt BowlType, movement int, aggressive boo
 			}
 		}
 	}
-	total := 0
-	for _, p := range ps {
-		total += p.w
-	}
-	r := rng.Intn(total)
-	acc := 0
-	for _, p := range ps {
-		acc += p.w
-		if r < acc {
-			return p.k
-		}
-	}
-	return DismissCaught
+	return ps
 }
 
 func tryRunOut(rng *rand.Rand, striker, non, bowler *Card, bowling Lineup, zone Zone, runs int, tight bool, wk *Card, link int) *Dismissal {

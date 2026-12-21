@@ -17,7 +17,7 @@ import { compareForm } from '../lib/ratings'
 import { bestTeam, emptyPlan, placeInSlots, planErrors, planFromDefault, samePlan, toRequest, withTeam, type MatchPlan } from '../lib/plan'
 
 /** Past the lineup stage: the match is being played, paused for a call, or finished. */
-const isUnderway = (status: string) => ['SIMULATING', 'INNINGS_BREAK', 'SUPER_OVER', 'COMPLETE'].includes(status)
+const isUnderway = (status: string) => ['SIMULATING', 'AWAITING_CALL', 'INNINGS_BREAK', 'SUPER_OVER', 'COMPLETE'].includes(status)
 
 function useCountdown(deadline?: string | null) {
   const [now, setNow] = useState(() => Date.now())

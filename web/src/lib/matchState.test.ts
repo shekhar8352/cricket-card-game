@@ -1,4 +1,4 @@
-import { computeLive, situation } from './matchState'
+import { computeLive, pressureOn, situation } from './matchState'
 import type { BallEvent } from '../types/engine'
 
 let seq = 0
@@ -46,6 +46,11 @@ function eq(actual: unknown, expected: unknown, what: string) {
   const st = computeLive(balls)
   eq([st.needed, st.battingWinProb], [0, 1], 'chase complete')
   eq(situation(st, balls, (id) => id, 'Chasers', 'Setters').headline, 'Chasers have done it!', 'win headline')
+}
+
+// The pressure meter lights when the engine's pressure starts: 3 dots in a row since Phase 3.
+{
+  eq([pressureOn(0), pressureOn(2), pressureOn(3), pressureOn(5)], [false, false, true, true], 'pressure from 3 dots')
 }
 
 console.log('matchState ok')

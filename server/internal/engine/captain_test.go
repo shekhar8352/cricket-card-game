@@ -165,30 +165,32 @@ func TestQuirksAcrossMatches(t *testing.T) {
 	if testing.Short() {
 		t.Skip()
 	}
-	strokes := 0
+	strokes, second := 0, 0
 	for seed := int64(1); seed <= 1500; seed++ {
 		r, err := Simulate(seed, makeXI("h", 0), makeXI("a", 0), TossResult{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		bySide := map[string]map[string]bool{}
+		uses := map[string]int{"home": 1, "away": 1} // and one more for each charge
+		played := map[string]int{}
 		for i, inn := range r.Innings {
 			for _, c := range inn.Calls {
-				if c.Masterstroke == "" {
-					continue
+				if c.Masterstroke != "" {
+					side := inn.BattingSide
+					if c.MasterstrokeBy == "bowl" {
+						side = inn.BowlingSide
+					}
+					if uses[side]--; uses[side] < 0 {
+						t.Fatalf("seed %d innings %d: %s played a masterstroke with none left", seed, i, side)
+					}
+					strokes++
+					if played[side]++; played[side] == 2 {
+						second++
+					}
 				}
-				side := inn.BattingSide
-				if c.MasterstrokeBy == "bowl" {
-					side = inn.BowlingSide
+				if c.Charged != "" {
+					uses[c.Charged]++
 				}
-				if bySide[side] == nil {
-					bySide[side] = map[string]bool{}
-				}
-				if len(bySide[side]) > 0 {
-					t.Fatalf("seed %d innings %d: %s played a second masterstroke", seed, i, side)
-				}
-				bySide[side][c.Masterstroke] = true
-				strokes++
 			}
 			if PhaseOf(0) == PhasePowerplay {
 				for _, b := range r.Balls {
@@ -206,6 +208,9 @@ func TestQuirksAcrossMatches(t *testing.T) {
 	}
 	if strokes == 0 {
 		t.Error("masterstrokes should be played")
+	}
+	if second == 0 {
+		t.Error("captains should play a charged masterstroke again")
 	}
 }
 
@@ -269,8 +274,7 @@ func TestChemistryHelpsRunning(t *testing.T) {
 	stats := func(linked bool) (twosPerBall, runOutsPerAttempt float64) {
 		twos, ros, balls, attempts := 0, 0, 0, 0
 		for i := 0; i < 3000; i++ {
-			rng := rand.New(rand.NewSource(int64(i + 1)))
-			_, evs := measureInnings(rng, build("b", linked), build("o", false), PitchBalanced, false)
+			_, evs := measureInnings(int64(i+1), build("b", linked), build("o", false), PitchBalanced, false)
 			for _, e := range evs {
 				if !e.Legal {
 					continue
@@ -312,7 +316,7 @@ func TestRivalEdge(t *testing.T) {
 				bowl.Rivals[c.PlayerID+"|"+b.PlayerID] = n
 			}
 		}
-		_, evs := measureInnings(rand.New(rand.NewSource(3)), bat, bowl, PitchBalanced, false)
+		_, evs := measureInnings(3, bat, bowl, PitchBalanced, false)
 		for _, e := range evs {
 			if e.Rivalry {
 				return true

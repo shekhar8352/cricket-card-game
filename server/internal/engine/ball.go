@@ -22,7 +22,8 @@ type BallInput struct {
 	CaptainCalm             int // batting captain's calm (0 means not set: treated as 50)
 	Armband                 bool
 	BatStroke, BowlStroke   *Masterstroke
-	Rival                   bool // the bowler "has his number"
+	BatCard, BowlCard       *TacticCard // tactic cards played this over
+	Rival                   bool        // the bowler "has his number"
 }
 
 // Published effects of the match quirks.
@@ -44,16 +45,17 @@ type Factor struct {
 
 // BallCalc is the result: final weights plus the reasons behind them.
 type BallCalc struct {
-	w            weights
-	sAttr, bAttr Attributes
-	Triggered    []string
-	TightChase   bool
-	Pressure     int
-	Matchup      string
-	Counter      string
-	SkillGap     float64
-	SkillShift   int
-	Factors      []Factor
+	w             weights
+	sAttr, bAttr  Attributes
+	Triggered     []string
+	TightChase    bool
+	Pressure      int
+	Matchup       string
+	Counter       string
+	CardCountered string // the card counter in force this over, "" if none
+	SkillGap      float64
+	SkillShift    int
+	Factors       []Factor
 }
 
 // Odds converts the final weights into probabilities per outcome.
@@ -157,7 +159,7 @@ func ComputeBall(in BallInput) BallCalc {
 	bSkill := float64(sAttr.Technique)*0.5 + float64(sAttr.Power)*0.3 + float64(vs)*0.2
 	oSkill := float64(bAttr.Accuracy)*0.4 + float64(bAttr.Variation)*0.3 + float64(bAttr.WicketTaking)*0.3
 	if lastOver || tightChase {
-		oSkill += float64(bAttr.DeathBowling) * 0.15
+		oSkill += float64(bAttr.DeathBowling-DeathBowlingFrom) * DeathBowlingWeight
 	}
 	bSkill += float64(pitch.BatterBonus)
 	if bowler.BowlType == BowlPace {
@@ -181,6 +183,7 @@ func ComputeBall(in BallInput) BallCalc {
 
 	// 3. Base weights, bowler accuracy, then the skill gap.
 	w := baseWeights()
+	w.wicket = BaseWicketByPhase[PhaseOf(in.Over)]
 	accShift := (bAttr.Accuracy - 70) / 8
 	w.wide = clamp(w.wide-accShift, 1, 8)
 	w.noball = clamp(w.noball-accShift/2, 0, 4)
@@ -190,7 +193,7 @@ func ComputeBall(in BallInput) BallCalc {
 	calc.SkillGap, calc.SkillShift = delta, shift
 	w.four = clamp(w.four+shift, 4, 22)
 	w.six = clamp(w.six+shift/2, 2, 16)
-	w.one = clamp(w.one+shift/4, 18, 38)
+	w.one = clamp(w.one+shift/4, 18, 46)
 	w.dot = clamp(w.dot-shift, 14, 42)
 	w.wicket = clamp(w.wicket-shift/2, 3, 14)
 
@@ -203,18 +206,15 @@ func ComputeBall(in BallInput) BallCalc {
 		w.one += (sAttr.Timing - 70) / 6
 		w.dot = clamp(w.dot-(sAttr.Timing-70)/8, 12, 40)
 	}
-	if in.Faced >= 4 {
-		w.wicket = clamp(w.wicket-2, 2, 14)
-		w.one += 2
+	if in.Faced >= SetBatterAt {
+		w.add(SetBatterEffect)
 	}
 	if in.Drops > 0 {
 		w.wicket = clamp(w.wicket-1, 2, 14)
 	}
 	if tightChase || lastOver {
-		w.four += 3
-		w.six += 3
-		w.wicket += 2
-		w.dot = clamp(w.dot-4, 10, 40)
+		w.add(DeathEffect)
+		w.dot = clamp(w.dot, 10, 40)
 	}
 	if chasing && rrr > 10 {
 		agg := int(math.Min(8, (rrr-10)*1.2))
@@ -298,6 +298,9 @@ func ComputeBall(in BallInput) BallCalc {
 			p = PressureMax
 		}
 		extra := p - startsAt + 1 - (sAttr.Temperament-60)/15 - (calm-50)/Captain.CalmDivisor
+		if lastOver || tightChase {
+			extra += PressureDeathExtra
+		}
 		if extra > 0 {
 			d := WeightDelta{Wicket: extra, One: 1}
 			w.add(d)
@@ -306,7 +309,7 @@ func ComputeBall(in BallInput) BallCalc {
 		calc.Pressure = p
 	}
 
-	// 8. Chemistry, rivalry and masterstrokes.
+	// 8. Chemistry, rivalry, masterstrokes and tactic cards.
 	if in.Link > 0 {
 		d := WeightDelta{One: in.Link * Chemistry.SinglesPerLink, Dot: -in.Link * Chemistry.DotsPerLink}
 		w.add(d)
@@ -321,6 +324,19 @@ func ComputeBall(in BallInput) BallCalc {
 			w.add(m.Effect)
 			note("Masterstroke: "+m.Name, m.Effect)
 		}
+	}
+	beaten, counter := cardCounter(in.BatCard, in.BowlCard)
+	calc.CardCountered = counter
+	for _, c := range []*TacticCard{in.BatCard, in.BowlCard} {
+		if c == nil {
+			continue
+		}
+		d, name := c.Effect, "Card: "+c.Name
+		if c == beaten {
+			d, name = halfDelta(d), name+" (halved: "+counter+")"
+		}
+		w.add(d)
+		note(name, d)
 	}
 	if in.FreeHit {
 		w.add(FreeHitEffect)
@@ -346,9 +362,10 @@ func ComputeBall(in BallInput) BallCalc {
 	if w.six < 1 {
 		w.six = 1
 	}
-	if w.wicket < 1 {
-		w.wicket = 1
+	if w.wicket > WicketKnee {
+		w.wicket = WicketKnee + (w.wicket-WicketKnee)/2
 	}
+	w.wicket = clamp(w.wicket, 1, WicketMax)
 	if in.FreeHit {
 		w.wicket = 0 // only a run-out can end a free hit
 	}

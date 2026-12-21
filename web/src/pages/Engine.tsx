@@ -3,7 +3,7 @@ import { PlanOvers } from '../components/match/GamePlanPicker'
 import { ArenaBadge } from '../components/trophy/ArenaBadge'
 import { useQuery } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
-import { Calculator, Clock, Crown, Dice5, Eye, Gauge, Layers, Link2, ListChecks, Lock, Scale, Shield, ShieldAlert, Sparkles, Star, Swords, Trophy, Wind, Zap } from 'lucide-react'
+import { Calculator, Clock, Crown, Dice5, Eye, Gauge, Hand, Percent, Layers, Link2, ListChecks, Lock, Scale, Shield, ShieldAlert, Sparkles, Star, Swords, Trophy, Wind, Zap } from 'lucide-react'
 import { CAPTAINCY_ATTRS } from '../lib/captaincy'
 import { api } from '../api/client'
 import { Panel } from '../components/ui/chrome'
@@ -11,6 +11,9 @@ import { PitchCard, PlanSegment } from '../components/match/MatchPlan'
 import { cn } from '../lib/cn'
 import { RatingBadge } from '../components/card/RatingBadge'
 import { APPROACH, FIELD } from '../lib/strategy'
+import { DELTA_KEYS, DELTA_LABEL, deltaWords } from '../components/engine/deltas'
+import { DeltaChips, Section, Table } from '../components/engine/parts'
+import { MomentumRules, Reviews, TacticCards } from '../components/engine/Tactics'
 import type { Approach, BowlType, EngineModel, FieldPlan, Outcome, Pitch, WeightDelta } from '../types/engine'
 
 const OUTCOMES: { key: Outcome; label: string; color: string }[] = [
@@ -28,8 +31,13 @@ const OUTCOMES: { key: Outcome; label: string; color: string }[] = [
 const TOC = [
   ['overview', 'The short version'],
   ['flow', 'How a match runs'],
+  ['calls', 'Calls every over'],
+  ['winchance', 'Win chance'],
   ['ball', 'One ball, step by step'],
   ['strategy', 'Strategy: approach & field'],
+  ['cards', 'Tactic cards'],
+  ['momentum', 'Momentum'],
+  ['reviews', 'Reviews'],
   ['conditions', 'Pitch, matchups, pressure'],
   ['traits', 'Player traits'],
   ['calculator', 'Odds calculator'],
@@ -73,8 +81,13 @@ export function EnginePage() {
           <>
             <Overview m={m} />
             <Flow m={m} />
+            <Calls m={m} />
+            <WinChance m={m} />
             <OneBall m={m} />
             <Strategy m={m} />
+            <TacticCards m={m} />
+            <MomentumRules m={m} />
+            <Reviews m={m} />
             <Conditions m={m} />
             <Traits m={m} />
             <OddsCalculator m={m} />
@@ -93,19 +106,6 @@ export function EnginePage() {
 
 /* ---------------------------------------------------------------- helpers */
 
-function Section({ id, icon, title, lede, children }: { id: string; icon: ReactNode; title: string; lede?: string; children: ReactNode }) {
-  return (
-    <section id={id} aria-labelledby={`${id}-h`} className="scroll-mt-24">
-      <h2 id={`${id}-h`} className="flex items-center gap-2.5 font-display text-3xl sm:text-4xl font-bold uppercase">
-        <span className="grid place-items-center w-10 h-10 rounded-xl bg-accent/15 text-accent">{icon}</span>
-        {title}
-      </h2>
-      {lede && <p className="text-muted text-lg mt-2 max-w-3xl">{lede}</p>}
-      <div className="mt-5 space-y-4">{children}</div>
-    </section>
-  )
-}
-
 function Formula({ children }: { children: ReactNode }) {
   return <code className="block rounded-xl bg-black/5 dark:bg-white/5 border border-border px-4 py-3 font-mono text-sm leading-relaxed overflow-x-auto whitespace-pre">{children}</code>
 }
@@ -122,9 +122,6 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
   )
 }
 
-const DELTA_KEYS: (keyof WeightDelta)[] = ['dot', 'one', 'two', 'four', 'six', 'wicket']
-const DELTA_LABEL: Record<keyof WeightDelta, string> = { dot: 'Dot', one: '1', two: '2', four: '4', six: '6', wicket: 'Wkt' }
-
 function DeltaCells({ d }: { d?: WeightDelta }) {
   return (
     <>
@@ -140,24 +137,6 @@ function DeltaCells({ d }: { d?: WeightDelta }) {
   )
 }
 
-/** Labeled, non-zero weight changes, e.g. "Wicket +4". Good for/bad for the batter is colour coded. */
-function DeltaChips({ d }: { d: WeightDelta }) {
-  const items = DELTA_KEYS.filter((k) => d[k])
-  return (
-    <div className="flex flex-wrap gap-1.5 mt-2">
-      {items.map((k) => {
-        const v = d[k]
-        const goodForBatter = k === 'wicket' || k === 'dot' ? v < 0 : v > 0
-        return (
-          <span key={k} className={cn('rounded-md px-2 py-0.5 text-xs font-bold tabular', goodForBatter ? 'bg-success/15 text-success' : 'bg-wicket/15 text-wicket')}>
-            {k === 'wicket' ? 'Wicket' : k === 'dot' ? 'Dot' : `${DELTA_LABEL[k]}s`} {v > 0 ? `+${v}` : v}
-          </span>
-        )
-      })}
-    </div>
-  )
-}
-
 function DeltaHead({ first }: { first: string }) {
   return (
     <thead>
@@ -166,17 +145,6 @@ function DeltaHead({ first }: { first: string }) {
         {DELTA_KEYS.map((k) => <th key={k} scope="col" className="px-2 py-2 text-center">{DELTA_LABEL[k]}</th>)}
       </tr>
     </thead>
-  )
-}
-
-function Table({ children, caption }: { children: ReactNode; caption: string }) {
-  return (
-    <div className="overflow-x-auto rounded-2xl border border-border glass">
-      <table className="w-full text-sm">
-        <caption className="sr-only">{caption}</caption>
-        {children}
-      </table>
-    </div>
   )
 }
 
@@ -238,7 +206,7 @@ function Flow({ m }: { m: EngineModel }) {
           ['Pitch revealed', 'Both captains see the pitch report before choosing a lineup, so you can pick players who suit it.'],
           ['Lineups locked', 'Each side locks 7 players (3 batters, 1 keeper, 1 all-rounder, 2 bowlers), a captain, a batting order and who bowls each over.'],
           ['Toss', 'A 50/50 coin flip from the seed. The winning captain decides to bat or chase, reading the pitch if they are sharp enough.'],
-          ['First innings', `${f.overs} overs of ${f.ballsPerOver} legal balls. It ends after ${f.maxWickets} wickets or ${f.overs} overs. Overs 1–2 are the powerplay. Captains make a call every over.`],
+          ['First innings', `${f.overs} overs of ${f.ballsPerOver} legal balls. It ends after ${f.maxWickets} wickets or ${f.overs} overs. Overs 1–2 are the powerplay. Both sides make a call every over.`],
           ['Innings break', 'The match pauses. The second-innings conditions are revealed and each side makes a captain’s call, and may change its batting order (chasing) or bowling order (defending).'],
           ['Chase', 'The second innings ends the moment the target is passed. A tie goes to a Super Over.'],
           ['Result', 'Most runs wins. Equal scores is a tie. Then trophies, rewards and player of the match are worked out.'],
@@ -249,6 +217,49 @@ function Flow({ m }: { m: EngineModel }) {
           </li>
         ))}
       </ol>
+    </Section>
+  )
+}
+
+function Calls({ m }: { m: EngineModel }) {
+  const c = m.calls
+  const w = m.winChance
+  const o = m.oddsPreview
+  const pct = (x?: number) => (x == null ? '' : `${Math.round(x * 100)}%`)
+  const items: [string, string][] = [
+    ['Batting side', 'How to bat this over: Play safe, Balanced or Go big. You can add a tactic card, and your captain’s masterstroke when its condition is met or you have an extra use.'],
+    ['Bowling side', 'Your field (Protect the rope, Balanced or Attack) and who bowls the next over. Bowlers are named an over ahead, so both sides know who is bowling when they call. You can add a tactic card and your masterstroke, as the batting side can.'],
+    ...(o ? [['The odds', `Tap a call to see what the over may bring against each call the other side can make. At least ${pct(o.runsHigh - o.runsLow)} of overs with those calls land in the range of runs shown. The wicket chance is for at least 1 wicket, to the nearest 1 in 10. The odds leave out the other side’s tactic card and any masterstroke, and only you see yours.`] as [string, string]] : []),
+    ['Next batter', 'After a wicket, the batting side picks who goes in. The default is the next batter in the order.'],
+    ['Let my captain decide', 'One tap. Your captain follows your pre-match game plan if you set one, otherwise makes their own call.'],
+    ['The bot’s read', `A captain’s call is predictable. Against a bot, the bot reads ${c ? pct(c.botReadShare) : 'some'} of the calls you leave to your captain and answers them. The reveal marks every over it read. It doesn’t read calls you make yourself, or any call after you finish the match.`],
+    ['Timers', c
+      ? `Against people, you have ${c.overCallGraceSeconds} seconds for an over call and ${c.nextBatterGraceSeconds} seconds to pick a batter, counted from when the balls finish playing. When time runs out, your captain decides. Miss ${c.missedInARow} calls in a row and your captain makes the rest. Against a bot there’s no timer, but if you leave a match for ${c.botIdleMinutes} minutes, your captain finishes it and the result counts.${c.reviewGraceSeconds ? ` A review has its own timer of ${c.reviewGraceSeconds} seconds, against bots too: see Reviews.` : ''}`
+      : 'Against people, each call has a timer. When it runs out, your captain decides.'],
+    ['Skip', 'Skip jumps to your next call or review. It never makes a call for you.'],
+    ['Finish the match', `Once the result is settled (your win chance below ${pct(w?.settledLow)} or above ${pct(w?.settledHigh)}), you can hand the rest of your calls to your captain. No penalty, and the bot gets no read. Against a person, they keep making their own calls.`],
+  ]
+  return (
+    <Section id="calls" icon={<Hand size={20} />} title="Calls every over" lede="Every over, both sides make a call at the same time. Neither sees the other’s call until the reveal, just before the over’s first ball.">
+      <dl className="grid sm:grid-cols-2 gap-3">
+        {items.map(([t, b]) => (
+          <div key={t} className="glass border border-border rounded-2xl p-4">
+            <dt className="font-bold">{t}</dt>
+            <dd className="text-muted text-sm mt-0.5">{b}</dd>
+          </div>
+        ))}
+      </dl>
+    </Section>
+  )
+}
+
+function WinChance({ m }: { m: EngineModel }) {
+  const w = m.winChance
+  if (!w) return null
+  return (
+    <Section id="winchance" icon={<Percent size={20} />} title="Win chance" lede="Matches played on calls show your chance of winning after every ball, as a percent and in plain words, like “about 6 in 10”.">
+      <p className="max-w-3xl">{w.method}</p>
+      <p className="max-w-3xl text-muted">The number stays between {w.shownMin}% and {w.shownMax}% until the result is certain, and the same match situation always gives the same number.</p>
     </Section>
   )
 }
@@ -279,11 +290,17 @@ function SkillCurve({ scale, width }: { scale: number; width: number }) {
 function OneBall({ m }: { m: EngineModel }) {
   const total = Object.values(m.baseWeights).reduce((a, b) => a + b, 0)
   const baseOdds = Object.fromEntries(Object.entries(m.baseWeights).map(([k, v]) => [k, v / total])) as Record<Outcome, number>
+  const bs = m.ballShape
   return (
     <Section id="ball" icon={<Dice5 size={20} />} title="One ball, step by step" lede="The engine builds a set of weights for the nine possible outcomes, adjusts them in this exact order, then picks one at random in proportion to its weight.">
       <Step n={1} title="Start from the base weights">
         <p>Before anything else, an average ball looks like this (weights sum to {total}):</p>
         <OddsBar odds={baseOdds} />
+        {bs && (
+          <p className="text-sm text-muted mt-2">
+            That is a ball in the middle overs. The wicket weight is {bs.baseWicketByPhase[0]} in the powerplay, {bs.baseWicketByPhase[1]} in the middle overs and {bs.baseWicketByPhase[2]} in the last over.
+          </p>
+        )}
       </Step>
       <Step n={2} title="Traits adjust attributes">
         <p>Traits that apply to this ball (see <a className="underline" href="#traits">Player traits</a>) change the batter’s or bowler’s attributes for this delivery only. Card levels have already added <b>+{m.progression.levelBonus}</b> per level above 1 to the attributes of that card’s role.</p>
@@ -291,7 +308,7 @@ function OneBall({ m }: { m: EngineModel }) {
       <Step n={3} title="Rate the batter and the bowler">
         <Formula>{`Batter skill = 0.5 × Technique + 0.3 × Power + 0.2 × (vs Pace or vs Spin)  + pitch batter bonus
 Bowler skill = 0.4 × Accuracy + 0.3 × Variation + 0.3 × Wicket-taking  + pitch pace/spin bonus
-              + 0.15 × Death bowling   (last over, or a chase needing more than 12 an over)
+              + ${bs ? `${bs.deathBowlingWeight} × (Death bowling − ${bs.deathBowlingFrom})` : '0.15 × Death bowling'}   (last over, or a chase needing more than 12 an over)
 Skill gap    = Batter skill − Bowler skill`}</Formula>
       </Step>
       <Step n={4} title="Bowler accuracy">
@@ -299,7 +316,7 @@ Skill gap    = Batter skill − Bowler skill`}</Formula>
       </Step>
       <Step n={5} title="Turn the skill gap into weight shifts">
         <Formula>{`shift = round(${m.skillCurve.scale} × tanh(gap ÷ ${m.skillCurve.width}))
-fours +shift (4–22)   sixes +shift÷2 (2–16)   singles +shift÷4 (18–38)
+fours +shift (4–22)   sixes +shift÷2 (2–16)   singles +shift÷4 (18–46)
 dots −shift (14–42)   wickets −shift÷2 (3–14)`}</Formula>
         <SkillCurve scale={m.skillCurve.scale} width={m.skillCurve.width} />
       </Step>
@@ -307,8 +324,8 @@ dots −shift (14–42)   wickets −shift÷2 (3–14)`}</Formula>
         <ul className="list-disc pl-5 space-y-1 text-muted">
           <li><b className="text-fg">Power above 75:</b> sixes +(Power−75)÷8, fours +(Power−75)÷12.</li>
           <li><b className="text-fg">Timing above 70:</b> singles +(Timing−70)÷6, dots −(Timing−70)÷8.</li>
-          <li><b className="text-fg">Set batter</b> (4+ balls faced): wickets −2, singles +2. <b className="text-fg">Already dropped:</b> wickets −1.</li>
-          <li><b className="text-fg">Last over, or chasing at more than 12 an over:</b> fours +3, sixes +3, wickets +2, dots −4.</li>
+          <li><b className="text-fg">Set batter</b> ({bs?.setBatterAt ?? 4}+ balls faced): {bs ? deltaWords(bs.setBatterEffect) : 'wickets −2, singles +2'}. <b className="text-fg">Already dropped:</b> wickets −1.</li>
+          <li><b className="text-fg">Last over, or chasing at more than 12 an over:</b> {bs ? deltaWords(bs.deathEffect) : 'fours +3, sixes +3, wickets +2, dots −4'}.</li>
           <li><b className="text-fg">Chasing above 10 an over:</b> fours, sixes and wickets rise further with the required rate (up to +8).</li>
           <li><b className="text-fg">4+ wickets down:</b> wickets −1 (the tail digs in).</li>
           <li><b className="text-fg">Temperament under pressure</b> (last over, tight chase or 3+ down): wickets −(Temperament−70)÷8, singles by the same amount.</li>
@@ -318,11 +335,11 @@ dots −shift (14–42)   wickets −shift÷2 (3–14)`}</Formula>
       <Step n={7} title="Apply both captains’ plans">
         <p>The batting side’s approach for this phase and the fielding side’s field for this over add their effects, plus a counter bonus if the two meet. Full tables in <a className="underline" href="#strategy">Strategy</a>.</p>
       </Step>
-      <Step n={8} title="Matchup and pressure">
-        <p>A batter weak against this bowling type (below {m.matchup.weakBelow}) or strong against it ({m.matchup.strongAtLeast}+) gets a matchup effect, and consecutive dot balls add pressure. See <a className="underline" href="#conditions">Pitch, matchups, pressure</a>.</p>
+      <Step n={8} title="Matchup, pressure, then masterstrokes and cards">
+        <p>A batter weak against this bowling type (below {m.matchup.weakBelow}) or strong against it ({m.matchup.strongAtLeast}+) gets a matchup effect, and consecutive dot balls add pressure. See <a className="underline" href="#conditions">Pitch, matchups, pressure</a>. Then chemistry, rivalry, masterstrokes, <a className="underline" href="#cards">tactic cards</a> and a free hit add theirs, in that order.</p>
       </Step>
       <Step n={9} title="Trait multipliers, then roll">
-        <p>Boundary and wicket multipliers from traits apply last (for example Yorker King ×0.85 on sixes). Dot, single, four, six and wicket weights never drop below 1. Then one outcome is drawn: an outcome with weight 12 out of a total of 100 has a 12% chance.</p>
+        <p>Boundary and wicket multipliers from traits apply last (for example Yorker King ×0.85 on sixes). Dot, single, four, six and wicket weights never drop below 1{bs && <>. Above {bs.wicketKnee}, each extra point of wicket weight counts half, and it never goes above {bs.wicketMax}</>}. Then one outcome is drawn: an outcome with weight 12 out of a total of 100 has a 12% chance.</p>
       </Step>
       <Step n={10} title="Resolve what happened">
         <div className="grid sm:grid-cols-2 gap-3">
@@ -340,7 +357,7 @@ dots −shift (14–42)   wickets −shift÷2 (3–14)`}</Formula>
           </Panel>
           <Panel className="!p-4 text-sm">
             <h4 className="font-bold">Wickets and catches</h4>
-            <p className="text-muted mt-1">The kind of dismissal is drawn by bowling type. Pace: bowled 18, lbw 14, caught behind 30, caught 32, caught &amp; bowled 6. Spin: bowled 16, lbw 10, stumped 20, caught behind 12, caught 36, caught &amp; bowled 6. Caught behind gets +8 for Movement above 75 and more on a green pitch; caught gets +8 when the batter is attacking or chasing hard. Bowled and lbw always stand. Catches and stumpings stick with probability 16 + 0.8 × fielder rating %. A drop means the batter survives (45% of the time they still take a single).</p>
+            <p className="text-muted mt-1">The kind of dismissal is drawn by bowling type. Pace: bowled 18, lbw 14, caught behind 30, caught 32, caught &amp; bowled 6. Spin: bowled 16, lbw 10, stumped 20, caught behind 12, caught 36, caught &amp; bowled 6. Caught behind gets +8 for Movement above 75 and more on a green pitch; caught gets +8 when the batter is attacking or chasing hard. Bowled and lbw are always given out. Catches and stumpings stick with probability 16 + 0.8 × fielder rating %. A drop means the batter survives (45% of the time they still take a single). In matches where you call each over, an lbw or a catch behind can still be <a className="underline" href="#reviews">reviewed</a>.</p>
           </Panel>
         </div>
       </Step>
@@ -386,7 +403,7 @@ function Strategy({ m }: { m: EngineModel }) {
       <div className="grid sm:grid-cols-2 gap-3">
         {m.counters.map((c) => (
           <Panel key={c.name} className="!p-4">
-            <p className="text-xs font-bold uppercase tracking-wider text-muted">{APPROACH[c.approach].label} batting vs {FIELD[c.field].label.toLowerCase()} field</p>
+            <p className="text-xs font-bold uppercase tracking-wider text-muted">{APPROACH[c.approach].label} against {FIELD[c.field].label}</p>
             <p className="font-display text-2xl font-bold text-cta">{c.name}</p>
             <p className="text-sm text-muted">{c.why}</p>
             <DeltaChips d={c.effect} />
@@ -422,10 +439,10 @@ function Strategy({ m }: { m: EngineModel }) {
         </tbody>
       </Table>
       <Panel className="!p-4 text-sm">
-        <b>Reading the table.</b> Against a defensive field, defensive batting scores most. Against an attacking field, attacking batting does. The fielding side wants the opposite, so each side guesses at the other. Balanced batting has the best worst case, which makes it the safe default.
+        <b>Reading the table.</b> Against Protect the rope, Play safe scores most. Against Attack, Go big does. The fielding side wants the opposite, so each side guesses at the other. Balanced batting has the best worst case, which makes it the safe default.
       </Panel>
 
-      <p className="text-sm text-muted">You never set these by hand: captains choose an approach and a field every over. See <a className="underline" href="#captains">Captains</a>.</p>
+      <p className="text-sm text-muted">In matches played on calls you pick the approach or field every over (see <a className="underline" href="#calls">Calls every over</a>). Any call you leave to your captain, and every call in older matches, is made by the captain. See <a className="underline" href="#captains">Captains</a>.</p>
     </Section>
   )
 }
@@ -456,9 +473,9 @@ function Conditions({ m }: { m: EngineModel }) {
         <Panel>
           <h3 className="font-bold flex items-center gap-2"><Gauge size={18} aria-hidden /> Pressure</h3>
           <p className="text-sm text-muted mt-1">
-            Consecutive dot balls build pressure. From {m.pressure.startsAt} dots in a row (counting up to {m.pressure.max}), the next ball gets wickets +(dots − {m.pressure.startsAt - 1}) and singles +1. Calm batters resist: subtract (Temperament − 60) ÷ 15. Any run, extra or wicket resets the count.
+            Consecutive dot balls build pressure. From {m.pressure.startsAt} dots in a row (counting up to {m.pressure.max}), the next ball gets wickets +(dots − {m.pressure.startsAt - 1}) and singles +1.{m.ballShape && <> In the last over or a tight chase it bites harder: wickets +{m.ballShape.pressureDeathExtra} more.</>} Calm batters resist: subtract (Temperament − 60) ÷ 15. Any run, extra or wicket resets the count.
           </p>
-          <Formula>{`extra wicket weight = min(dots, ${m.pressure.max}) − ${m.pressure.startsAt - 1} − (Temperament − 60) ÷ 15`}</Formula>
+          <Formula>{`extra wicket weight = min(dots, ${m.pressure.max}) − ${m.pressure.startsAt - 1} − (Temperament − 60) ÷ 15${m.ballShape ? `\n                    + ${m.ballShape.pressureDeathExtra} in the last over or a tight chase` : ''}`}</Formula>
         </Panel>
       </div>
     </Section>
@@ -567,7 +584,7 @@ function OddsCalculator({ m }: { m: EngineModel }) {
 function Captains({ m }: { m: EngineModel }) {
   const c = m.captain
   return (
-    <Section id="captains" icon={<Crown size={20} />} title="Captains" lede="You pick a captain; the captain makes every tactical call. Each player has captaincy ratings, and every call involves some chance, so a captain’s style tells you their tendencies but not their next move.">
+    <Section id="captains" icon={<Crown size={20} />} title="Captains" lede="You pick a captain; the captain makes every call you leave to them. Each player has captaincy ratings, and every call involves some chance, so a captain’s style tells you their tendencies but not their next move.">
       <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
         {CAPTAINCY_ATTRS.map((a) => (
           <Panel key={a.key} className="!p-4">
@@ -593,10 +610,10 @@ pick at random, weighted by exp(score ÷ temperature)
         <li><b className="text-fg">Calm:</b> each point above 50 reduces the dot-ball pressure on that team’s batters ({c.calmDivisor} calm = 1 weight).</li>
         <li><b className="text-fg">Armband:</b> the captain gets +{c.armbandTemperament} temperament when batting.</li>
         <li><b className="text-fg">Reputation:</b> captains earn reputation every match; each {c.repPerTactics} points adds +1 Tactics, up to +{c.repMaxBonus}.</li>
-        <li><b className="text-fg">Reading pays most against predictable captains.</b> In testing, a sharp captain wins about 68% against a predictable one between equal teams, but only about 55% against a hard-to-read one.</li>
+        <li><b className="text-fg">Reading pays most against predictable captains.</b> In testing, a sharp captain wins about 65% against a predictable one between equal teams, but only about 53% against a hard-to-read one.</li>
       </ul>
       <h3 className="font-bold pt-2">Masterstrokes</h3>
-      <p className="text-sm text-muted">Each captain has one signature move per match, lasting one over. When its trigger condition is met, the captain plays it with a chance based on Tactics (always by the last over). High-flair captains may play it early.</p>
+      <p className="text-sm text-muted">Each captain has one signature move per match, lasting one over. When its trigger condition is met, the captain plays it with a chance based on Tactics (always by the last over). High-flair captains may play it early. A full <a className="underline" href="#momentum">momentum</a> bar gives one extra use.</p>
       <div className="grid sm:grid-cols-2 gap-3">
         {m.masterstrokes.map((ms) => (
           <Panel key={ms.code} className="!p-4">
@@ -620,7 +637,7 @@ function Quirks({ m }: { m: EngineModel }) {
       <div className="grid md:grid-cols-2 gap-4">
         <Panel>
           <h3 className="font-bold">Powerplay (overs 1–{m.powerplay.overs})</h3>
-          <p className="text-sm text-muted mt-1">Only 2 fielders are allowed outside the ring. Defensive fields work at half strength (so does the Holing out counter), fielders can’t save grounded boundaries, and every ball gets:</p>
+          <p className="text-sm text-muted mt-1">Only 2 fielders are allowed outside the ring. Protect the rope and the counters against it work at half strength, fielders can’t save grounded boundaries, and every ball gets:</p>
           <DeltaChips d={m.powerplay.effect} />
         </Panel>
         <Panel>
@@ -822,10 +839,10 @@ function Fairness() {
   return (
     <Section id="fairness" icon={<Lock size={20} />} title="Fairness & bots">
       <ul className="space-y-3">
-        <li><b>Deterministic.</b> The seed is fixed when the match is created, before lineups are picked. The same seed, the same two lineups and the same break calls and Super Over picks always produce exactly the same match, which is why replays are identical. Captains’ choices are random only in the sense of being drawn from that seed.</li>
+        <li><b>Deterministic.</b> The seed is fixed when the match is created, before lineups are picked. The same seed, the same two lineups and the same over calls, tactic cards, reviews, next-batter picks, break calls and Super Over picks always produce exactly the same match, which is why replays are identical. Captains’ choices are random only in the sense of being drawn from that seed.</li>
         <li><b>Blind to players.</b> The engine only sees cards, captains, orders, the calls made and the pitch. It does not know which side is a person or a bot, how many trophies anyone has, or who is ahead. Nothing changes the odds to keep a match close.</li>
-        <li><b>Bots play by the same rules.</b> A bot’s cards are drawn from the rarities allowed in your arena, at levels typical for it, with up to ±5% random strength. Its trophy count is within 30 of yours. Its captain is one of its three best captains, chosen at random, and uses the same captain AI as yours.</li>
-        <li><b>Estimates on screen.</b> The live win predictor and “heading for” projection are rough guides worked out on your device from the score and the pitch’s par. They are not part of the engine and never affect the result.</li>
+        <li><b>Bots play by the same rules.</b> A bot’s cards are drawn from the rarities allowed in your arena, at levels typical for it, with up to ±5% random strength. Its trophy count is within 30 of yours. Its captain is one of its three best captains, chosen at random, and uses the same captain AI as yours. When you leave a call to your captain, it may also read that call, as described under Calls every over.</li>
+        <li><b>Estimates on screen.</b> In matches played on calls, the win chance comes from the engine (see Win chance). In older matches the win predictor, and in every match the “heading for” projection, are rough guides worked out on your device from the score and the pitch’s par. None of them affect the result.</li>
       </ul>
     </Section>
   )

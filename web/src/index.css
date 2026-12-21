@@ -32,6 +32,11 @@ body {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+
+  /* Ends invisible, so at 0.01ms it would never be seen: show it still instead. */
+  .moment-text {
+    animation: none !important;
+  }
 }
 
 .felt-tray {

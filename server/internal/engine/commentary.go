@@ -185,3 +185,45 @@ func prettyZone(z Zone) string {
 	}
 	return "the field"
 }
+
+// commentAppeal is a close dot: an appeal for lbw or a catch behind, turned
+// down on the field.
+func commentAppeal(striker, bowler *Card, kind DismissalType, key int) string {
+	s, b := surname(striker), surname(bowler)
+	if kind == DismissLBW {
+		return pick(key,
+			fmt.Sprintf("Huge shout for lbw as %s hits %s on the pad. Not out, says the umpire.", b, s),
+			fmt.Sprintf("%s is struck on the pad and %s goes up. The umpire says no.", s, b),
+		)
+	}
+	return pick(key,
+		fmt.Sprintf("%s and the keeper go up for a catch behind off %s. Not out.", b, s),
+		fmt.Sprintf("Was there a nick? %s thinks so. The umpire doesn't.", b),
+	)
+}
+
+// commentReview is how a review ended.
+func commentReview(striker *Card, r *ReviewRecord, key int) string {
+	s := surname(striker)
+	evidence := map[bool]map[DismissalType]string{
+		true:  {DismissLBW: "Ball-tracking has it hitting the stumps.", DismissCaughtWK: "The replay picks up a faint edge."},
+		false: {DismissLBW: "Ball-tracking has it missing.", DismissCaughtWK: "There's no edge on the replay."},
+	}
+	truthOut := r.OnFieldOut != r.Overturned
+	e := evidence[truthOut][r.Kind]
+	switch {
+	case r.OnFieldOut && r.Overturned:
+		return fmt.Sprintf("%s reviews. %s Overturned: not out!", s, e)
+	case r.OnFieldOut:
+		return pick(key,
+			fmt.Sprintf("%s reviews. %s The decision stands, and the review is gone.", s, e),
+			fmt.Sprintf("%s sends it upstairs. %s Out, and the review is lost.", s, e),
+		)
+	case r.Overturned:
+		return fmt.Sprintf("The fielding side reviews. %s WICKET on review: %s has to go.", e, s)
+	}
+	return pick(key,
+		fmt.Sprintf("The fielding side reviews. %s Not out stands, and the review is lost.", e),
+		fmt.Sprintf("They send it upstairs. %s The umpire was right, and the review is gone.", e),
+	)
+}

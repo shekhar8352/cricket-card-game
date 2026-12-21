@@ -66,11 +66,27 @@ func (s *Server) engineModel(w http.ResponseWriter, r *http.Request) {
 		"pressure": map[string]int{
 			"startsAt": engine.PressureStartsAt, "max": engine.PressureMax,
 		},
+		"ballShape": map[string]any{
+			"baseWicketByPhase": engine.BaseWicketByPhase, "setBatterAt": engine.SetBatterAt,
+			"setBatterEffect": engine.SetBatterEffect, "deathEffect": engine.DeathEffect,
+			"pressureDeathExtra": engine.PressureDeathExtra, "wicketKnee": engine.WicketKnee, "wicketMax": engine.WicketMax,
+			"deathBowlingFrom": engine.DeathBowlingFrom, "deathBowlingWeight": engine.DeathBowlingWeight,
+		},
 		"matchup": map[string]any{
 			"weakBelow": engine.MatchupWeakBelow, "strongAtLeast": engine.MatchupStrongAtLeast,
 			"weakEffect": engine.MatchupWeakEffect, "strongEffect": engine.MatchupStrongEffect,
 		},
 		"traits": engine.TraitCatalog,
+		"winChance": map[string]any{
+			"method": engine.WinChanceMethod, "settledLow": engine.WinChanceSettledLow, "settledHigh": engine.WinChanceSettledHigh,
+			"shownMin": engine.WinChanceShownMin, "shownMax": engine.WinChanceShownMax,
+		},
+		"calls": map[string]any{
+			"botReadShare": engine.BotReadShare, "missedInARow": match.MissedInARow,
+			"overCallGraceSeconds": int(match.OverCallGrace.Seconds()), "nextBatterGraceSeconds": int(match.NextBatterGrace.Seconds()),
+			"reviewGraceSeconds": int(match.ReviewGrace.Seconds()), "reviewAppealSeconds": int(match.AppealSeconds),
+			"botIdleMinutes": int(match.BotIdle.Minutes()),
+		},
 		"arenas": trophy.Arenas,
 		"trophyRules": map[string]any{
 			"buffer": trophy.Buffer, "divisions": trophy.Divisions, "road": trophy.Road(),
@@ -98,10 +114,28 @@ func (s *Server) engineModel(w http.ResponseWriter, r *http.Request) {
 		"ratings":       engine.Ratings,
 		"captain":       engine.Captain,
 		"masterstrokes": engine.Masterstrokes,
-		"breakCalls":    engine.BreakCalls,
-		"plans":         map[string]any{"chaseOverrideRRR": engine.ChaseOverrideRRR},
-		"conditions":    engine.ConditionsList,
-		"chemistry":     engine.Chemistry,
+		"tacticCards":   engine.TacticCards,
+		"cardCounters":  engine.CardCounters,
+		"tacticHand": map[string]any{
+			"size": engine.HandSize, "captainPlayBase": engine.CardPlayBase, "captainPlayTacticsDivisor": engine.CardPlayTacticsDivisor,
+		},
+		"oddsPreview": map[string]float64{"runsLow": engine.OddsRunsLow, "runsHigh": engine.OddsRunsHigh},
+		"momentum": struct {
+			engine.MomentumRules
+			PlayBase       float64 `json:"captainPlayBase"`
+			TacticsDivisor float64 `json:"captainPlayTacticsDivisor"`
+		}{engine.MomentumRule, engine.ChargedPlayBase, engine.ChargedPlayTacticsDivisor},
+		"reviews": struct {
+			engine.ReviewRules
+			AppealLBWSpin  float64 `json:"appealLbwSpin"`
+			AppealLBWPace  float64 `json:"appealLbwPace"`
+			ReviewBase     float64 `json:"captainReviewBase"`
+			TacticsDivisor float64 `json:"captainReviewTacticsDivisor"`
+		}{engine.ReviewRule, engine.AppealLBWSpin, engine.AppealLBWPace, engine.ReviewBase, engine.ReviewTacticsDivisor},
+		"breakCalls": engine.BreakCalls,
+		"plans":      map[string]any{"chaseOverrideRRR": engine.ChaseOverrideRRR},
+		"conditions": engine.ConditionsList,
+		"chemistry":  engine.Chemistry,
 		"powerplay": map[string]any{
 			"overs": 2, "effect": engine.PowerplayEffect, "defendFieldScale": 0.5, "boundarySaves": false,
 		},

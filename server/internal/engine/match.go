@@ -5,13 +5,9 @@ import (
 	"math/rand"
 )
 
-// Seeds for the parts of a match that are simulated separately, so each is
-// deterministic given the match seed and the decisions made before it.
-const (
-	secondInningsSalt = 0x2545F4914F6CDD1D
-	superOverSalt     = 0x61C8864680B583EB
-	autoCallSalt      = 0x1B873593
-)
+// Salt for the captains' automatic plan choices. Innings draw their
+// randomness from the match seed by position (see dice.go).
+const autoCallSalt = 0x1B873593
 
 // OverCall records both captains' choices for one over.
 type OverCall struct {
@@ -22,17 +18,25 @@ type OverCall struct {
 	FieldRead      bool      `json:"fieldRead"` // field was the best reply to the approach actually played
 	Masterstroke   string    `json:"masterstroke,omitempty"`
 	MasterstrokeBy string    `json:"masterstrokeBy,omitempty"`
+	BowlStroke     string    `json:"bowlStroke,omitempty"` // the bowling side's masterstroke when both sides play one
+	BatCard        string    `json:"batCard,omitempty"`    // tactic card the batting side played
+	BowlCard       string    `json:"bowlCard,omitempty"`   // tactic card the bowling side played
+	Momentum       int       `json:"momentum"`             // the bar after the over, home-positive
+	WonBy          string    `json:"wonBy,omitempty"`      // the side that won the over
+	Charged        string    `json:"charged,omitempty"`    // the side whose masterstroke the over charged
 }
 
 // CaptainMemory is what captains have seen so far, carried across the break.
 type CaptainMemory struct {
 	BatCalls   map[string][]Approach  `json:"batCalls"`   // side -> approaches seen when that side batted
 	FieldCalls map[string][]FieldPlan `json:"fieldCalls"` // side -> fields seen when that side bowled
-	Used       map[string]bool        `json:"used"`       // side -> masterstroke already played
+	Used       map[string]bool        `json:"used"`       // side -> its own use of the masterstroke is spent
+	Bar        int                    `json:"bar"`        // momentum, home-positive (see MomentumRules)
+	Charged    map[string]bool        `json:"charged"`    // side -> holds an extra use from a full bar
 }
 
 func newMemory() *CaptainMemory {
-	return &CaptainMemory{BatCalls: map[string][]Approach{}, FieldCalls: map[string][]FieldPlan{}, Used: map[string]bool{}}
+	return &CaptainMemory{BatCalls: map[string][]Approach{}, FieldCalls: map[string][]FieldPlan{}, Used: map[string]bool{}, Charged: map[string]bool{}}
 }
 
 func (m *CaptainMemory) clone() *CaptainMemory {
@@ -46,6 +50,10 @@ func (m *CaptainMemory) clone() *CaptainMemory {
 	for k, v := range m.Used {
 		c.Used[k] = v
 	}
+	for k, v := range m.Charged {
+		c.Charged[k] = v
+	}
+	c.Bar = m.Bar
 	return c
 }
 
@@ -79,13 +87,14 @@ func sideLineup(home, away Lineup, side string) Lineup {
 	return away
 }
 
-// SimulateFirstInnings plays the toss and the first innings.
-func SimulateFirstInnings(seed int64, home, away Lineup, toss TossResult) (FirstInnings, error) {
+// StartFirstInnings settles the toss and opens the first innings, ready for
+// its first decision. fi has everything but the innings itself (see Close).
+func StartFirstInnings(seed int64, home, away Lineup, toss TossResult) (FirstInnings, *InningsState, error) {
 	if err := ValidateLineup(home); err != nil {
-		return FirstInnings{}, fmt.Errorf("home lineup: %w", err)
+		return FirstInnings{}, nil, fmt.Errorf("home lineup: %w", err)
 	}
 	if err := ValidateLineup(away); err != nil {
-		return FirstInnings{}, fmt.Errorf("away lineup: %w", err)
+		return FirstInnings{}, nil, fmt.Errorf("away lineup: %w", err)
 	}
 	rng := rand.New(rand.NewSource(seed))
 	pitch := PitchForSeed(seed)
@@ -110,27 +119,50 @@ func SimulateFirstInnings(seed int64, home, away Lineup, toss TossResult) (First
 	secondSide := map[string]string{"home": "away", "away": "home"}[firstSide]
 
 	mem := newMemory()
-	inn, balls := playInnings(rng, &inningsCtx{
-		innings: 0, batting: sideLineup(home, away, firstSide), bowling: sideLineup(home, away, secondSide),
-		batSide: firstSide, bowlSide: secondSide, target: -1, pitch: pitch, cond: CondClear,
-		batCall: sideLineup(home, away, firstSide).BatPlan, bowlCall: sideLineup(home, away, secondSide).BowlPlan,
-		mem: mem, overs: OversPerInnings, maxWickets: MaxWickets,
-	})
+	batting, bowling := sideLineup(home, away, firstSide), sideLineup(home, away, secondSide)
+	st, err := NewInnings(InningsSetup{
+		Seed: seed, Innings: 0, BatSide: firstSide, BowlSide: secondSide, Target: -1, Pitch: pitch, Cond: CondClear,
+		BatCall: batting.BatPlan, BowlCall: bowling.BowlPlan, Overs: OversPerInnings, MaxWickets: MaxWickets, Mem: mem,
+	}, batting, bowling)
+	if err != nil {
+		return FirstInnings{}, nil, err
+	}
 	return FirstInnings{
 		Toss: toss, Pitch: pitch, Conditions: ConditionsForSeed(seed),
-		FirstSide: firstSide, SecondSide: secondSide, Innings: inn, Balls: balls, Memory: mem,
-	}, nil
+		FirstSide: firstSide, SecondSide: secondSide, Memory: mem,
+	}, st, nil
 }
 
-// SimulateSecondInnings plays the chase. home and away may carry a new
-// batting order (chasing side) or bowling plan (defending side) chosen at the break.
-func SimulateSecondInnings(seed int64, home, away Lineup, fi FirstInnings, homeCall, awayCall BreakCall) (MatchResult, error) {
+// Close records the finished first innings, played from st, in f.
+func (f *FirstInnings) Close(st *InningsState, batting, bowling Lineup, balls []BallEvent) {
+	f.Innings, f.Balls, f.Memory = st.Result(batting, bowling), balls, st.Mem
+}
+
+// SimulateFirstInnings plays the toss and the first innings.
+func SimulateFirstInnings(seed int64, home, away Lineup, toss TossResult) (FirstInnings, error) {
+	fi, st, err := StartFirstInnings(seed, home, away, toss)
+	if err != nil {
+		return FirstInnings{}, err
+	}
+	batting, bowling := sideLineup(home, away, fi.FirstSide), sideLineup(home, away, fi.SecondSide)
+	balls, err := st.PlayToEnd(batting, bowling)
+	if err != nil {
+		return FirstInnings{}, err
+	}
+	fi.Close(st, batting, bowling, balls)
+	return fi, nil
+}
+
+// StartSecondInnings opens the chase, ready for its first decision. home
+// and away may carry a new batting order (chasing side) or bowling plan
+// (defending side) chosen at the break.
+func StartSecondInnings(seed int64, home, away Lineup, fi FirstInnings, homeCall, awayCall BreakCall) (*InningsState, error) {
 	chasing, defending := sideLineup(home, away, fi.SecondSide), sideLineup(home, away, fi.FirstSide)
 	if err := ValidateLineup(chasing); err != nil {
-		return MatchResult{}, fmt.Errorf("%s lineup: %w", fi.SecondSide, err)
+		return nil, fmt.Errorf("%s lineup: %w", fi.SecondSide, err)
 	}
 	if err := ValidateLineup(defending); err != nil {
-		return MatchResult{}, fmt.Errorf("%s lineup: %w", fi.FirstSide, err)
+		return nil, fmt.Errorf("%s lineup: %w", fi.FirstSide, err)
 	}
 	calls := map[string]BreakCall{"home": homeCall, "away": awayCall}
 	mem := fi.Memory
@@ -139,20 +171,37 @@ func SimulateSecondInnings(seed int64, home, away Lineup, fi FirstInnings, homeC
 	} else {
 		mem = mem.clone()
 	}
-	rng := rand.New(rand.NewSource(seed ^ secondInningsSalt))
-	inn2, balls2 := playInnings(rng, &inningsCtx{
-		innings: 1, batting: chasing, bowling: defending,
-		batSide: fi.SecondSide, bowlSide: fi.FirstSide, target: fi.Target(), pitch: fi.Pitch, cond: fi.Conditions,
-		batCall: calls[fi.SecondSide], bowlCall: calls[fi.FirstSide],
-		mem: mem, overs: OversPerInnings, maxWickets: MaxWickets,
-	})
+	return NewInnings(InningsSetup{
+		Seed: seed, Innings: 1, BatSide: fi.SecondSide, BowlSide: fi.FirstSide, Target: fi.Target(), Pitch: fi.Pitch, Cond: fi.Conditions,
+		BatCall: calls[fi.SecondSide], BowlCall: calls[fi.FirstSide], Overs: OversPerInnings, MaxWickets: MaxWickets, Mem: mem,
+	}, chasing, defending)
+}
+
+// CloseMatch is the result of a match whose chase, played from st, is over.
+func CloseMatch(home, away Lineup, fi FirstInnings, st *InningsState, balls []BallEvent, homeCall, awayCall BreakCall) MatchResult {
+	chasing, defending := sideLineup(home, away, fi.SecondSide), sideLineup(home, away, fi.FirstSide)
+	inn2 := st.Result(chasing, defending)
 	res := MatchResult{Toss: fi.Toss, Pitch: fi.Pitch, Conditions: fi.Conditions}
 	res.Innings[0], res.Innings[1] = fi.Innings, inn2
-	res.Balls = append(append([]BallEvent(nil), fi.Balls...), balls2...)
+	res.Balls = append(append([]BallEvent(nil), fi.Balls...), balls...)
 	res.BreakCalls = map[string]string{"home": string(orCaptain(homeCall)), "away": string(orCaptain(awayCall))}
 	res.Winner, res.Margin = decide(fi.FirstSide, fi.SecondSide, fi.Innings, inn2)
 	res.POTM = playerOfMatch(res, home, away)
-	return res, nil
+	return res
+}
+
+// SimulateSecondInnings plays the chase. home and away may carry a new
+// batting order (chasing side) or bowling plan (defending side) chosen at the break.
+func SimulateSecondInnings(seed int64, home, away Lineup, fi FirstInnings, homeCall, awayCall BreakCall) (MatchResult, error) {
+	st, err := StartSecondInnings(seed, home, away, fi, homeCall, awayCall)
+	if err != nil {
+		return MatchResult{}, err
+	}
+	balls, err := st.PlayToEnd(sideLineup(home, away, fi.SecondSide), sideLineup(home, away, fi.FirstSide))
+	if err != nil {
+		return MatchResult{}, err
+	}
+	return CloseMatch(home, away, fi, st, balls, homeCall, awayCall), nil
 }
 
 func orCaptain(c BreakCall) BreakCall {
@@ -278,12 +327,19 @@ func SimulateSuperOver(seed int64, home, away Lineup, res MatchResult, homePicks
 		}
 		return l
 	}
-	rng := rand.New(rand.NewSource(seed ^ superOverSalt))
 	mem := newMemory()
-	a, ballsA := playInnings(rng, &inningsCtx{innings: 2, batting: so(first, true), bowling: so(second, false), batSide: first, bowlSide: second,
-		target: -1, pitch: res.Pitch, cond: res.Conditions, mem: mem, overs: 1, maxWickets: SuperOverWickets, superOver: true})
-	b, ballsB := playInnings(rng, &inningsCtx{innings: 3, batting: so(second, true), bowling: so(first, false), batSide: second, bowlSide: first,
-		target: a.Runs + 1, pitch: res.Pitch, cond: res.Conditions, mem: mem, overs: 1, maxWickets: SuperOverWickets, superOver: true})
+	superOver := func(innings int, bat, bowl string, target int) InningsSetup {
+		return InningsSetup{Seed: seed, Innings: innings, BatSide: bat, BowlSide: bowl, Target: target, Pitch: res.Pitch,
+			Cond: res.Conditions, Overs: 1, MaxWickets: SuperOverWickets, SuperOver: true, Mem: mem}
+	}
+	a, ballsA, err := playInnings(superOver(2, first, second, -1), so(first, true), so(second, false))
+	if err != nil {
+		return res, err
+	}
+	b, ballsB, err := playInnings(superOver(3, second, first, a.Runs+1), so(second, true), so(first, false))
+	if err != nil {
+		return res, err
+	}
 
 	out := &SuperOverResult{Innings: [2]InningsResult{a, b}, Picks: picks}
 	bound := func(inns ...InningsResult) int {

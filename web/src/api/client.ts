@@ -1,5 +1,5 @@
 import type { SavedDefault } from '../lib/plan'
-import type { AccountStats, PublicProfile, EngineModel, LeaderRow, MatchDTO, OddsRequest, OddsResult, PlayerCard, Streak, SuperOverPicks, Tournament, TournamentSummary, TrainResult, TrophyProgress, User } from '../types/engine'
+import type { AccountStats, CallBody, PublicProfile, EngineModel, LeaderRow, MatchDTO, OddsRequest, OddsResult, PlayerCard, Streak, SuperOverPicks, Tournament, TournamentSummary, TrainResult, TrophyProgress, User } from '../types/engine'
 
 /** Before a match the player picks the seven, the captain, the orders and a game plan for each discipline. */
 export interface LineupBody {
@@ -76,6 +76,11 @@ export const api = {
   createMatch: (mode: 'bot' | 'pvp') =>
     req<MatchDTO>('/matches', { method: 'POST', body: JSON.stringify({ mode }) }),
   match: (id: string) => req<MatchDTO>(`/matches/${id}`),
+  /** Your answer to the open decision of a match played on calls. */
+  submitCall: (id: string, body: CallBody) =>
+    req<MatchDTO>(`/matches/${id}/calls`, { method: 'POST', body: JSON.stringify(body) }),
+  /** Hands the rest of your calls to your captain once the result is settled. */
+  finishMatch: (id: string) => req<MatchDTO>(`/matches/${id}/finish`, { method: 'POST' }),
   createRoom: () => req<MatchDTO>('/rooms', { method: 'POST' }),
   joinRoom: (code: string) => req<MatchDTO>('/rooms/join', { method: 'POST', body: JSON.stringify({ code }) }),
   cancelRoom: (id: string) => req<void>(`/rooms/${id}/cancel`, { method: 'POST' }),

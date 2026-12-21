@@ -188,36 +188,41 @@ type Dismissal struct {
 }
 
 type BallEvent struct {
-	Innings         int        `json:"innings"`
-	Over            int        `json:"over"`
-	Ball            int        `json:"ball"`
-	Seq             int        `json:"seq"`
-	BowlerID        string     `json:"bowlerId"`
-	StrikerID       string     `json:"strikerId"`
-	NonStrikerID    string     `json:"nonStrikerId"`
-	Outcome         Outcome    `json:"outcome"`
-	Runs            int        `json:"runs"`
-	Legal           bool       `json:"legal"`
-	Extras          Extras     `json:"extras"`
-	Shot            Shot       `json:"shot"`
-	Chance          *Chance    `json:"chance,omitempty"`
-	Dismissal       *Dismissal `json:"dismissal,omitempty"`
-	FieldingSave    bool       `json:"fieldingSave,omitempty"`
-	TraitsTriggered []string   `json:"traitsTriggered,omitempty"`
-	Commentary      string     `json:"commentary"`
-	Approach        string     `json:"approach,omitempty"` // batting approach in force
-	Field           string     `json:"field,omitempty"`    // field plan in force
-	Pressure        int        `json:"pressure,omitempty"` // dot balls in a row before this ball
-	Matchup         string     `json:"matchup,omitempty"`  // e.g. "weak vs spin"
-	Counter         string     `json:"counter,omitempty"`  // strategy counter in force, e.g. "Holing out"
-	Powerplay       bool       `json:"powerplay,omitempty"`
-	FreeHit         bool       `json:"freeHit,omitempty"`
-	Masterstroke    string     `json:"masterstroke,omitempty"`   // name of a masterstroke active this over
-	MasterstrokeBy  string     `json:"masterstrokeBy,omitempty"` // "bat" or "bowl"
-	Chemistry       int        `json:"chemistry,omitempty"`      // link level 0-3 between the two batters
-	Rivalry         bool       `json:"rivalry,omitempty"`        // the bowler "has his number"
-	Score           int        `json:"score"`
-	Wickets         int        `json:"wickets"`
+	Innings         int           `json:"innings"`
+	Over            int           `json:"over"`
+	Ball            int           `json:"ball"`
+	Seq             int           `json:"seq"`
+	BowlerID        string        `json:"bowlerId"`
+	StrikerID       string        `json:"strikerId"`
+	NonStrikerID    string        `json:"nonStrikerId"`
+	Outcome         Outcome       `json:"outcome"`
+	Runs            int           `json:"runs"`
+	Legal           bool          `json:"legal"`
+	Extras          Extras        `json:"extras"`
+	Shot            Shot          `json:"shot"`
+	Chance          *Chance       `json:"chance,omitempty"`
+	Dismissal       *Dismissal    `json:"dismissal,omitempty"`
+	FieldingSave    bool          `json:"fieldingSave,omitempty"`
+	TraitsTriggered []string      `json:"traitsTriggered,omitempty"`
+	Commentary      string        `json:"commentary"`
+	Approach        string        `json:"approach,omitempty"` // batting approach in force
+	Field           string        `json:"field,omitempty"`    // field plan in force
+	Pressure        int           `json:"pressure,omitempty"` // dot balls in a row before this ball
+	Matchup         string        `json:"matchup,omitempty"`  // e.g. "weak vs spin"
+	Counter         string        `json:"counter,omitempty"`  // strategy counter in force, e.g. "Holing out"
+	Powerplay       bool          `json:"powerplay,omitempty"`
+	FreeHit         bool          `json:"freeHit,omitempty"`
+	Masterstroke    string        `json:"masterstroke,omitempty"`   // name of a masterstroke active this over
+	MasterstrokeBy  string        `json:"masterstrokeBy,omitempty"` // "bat" or "bowl"
+	BowlStroke      string        `json:"bowlStroke,omitempty"`     // the bowling side's masterstroke when both sides play one
+	BatCard         string        `json:"batCard,omitempty"`        // tactic card the batting side played this over
+	BowlCard        string        `json:"bowlCard,omitempty"`       // tactic card the bowling side played this over
+	CardCountered   string        `json:"cardCountered,omitempty"`  // card counter in force, e.g. "Yorked"
+	Chemistry       int           `json:"chemistry,omitempty"`      // link level 0-3 between the two batters
+	Rivalry         bool          `json:"rivalry,omitempty"`        // the bowler "has his number"
+	Review          *ReviewRecord `json:"review,omitempty"`         // a close lbw or caught-behind call, and any review of it
+	Score           int           `json:"score"`
+	Wickets         int           `json:"wickets"`
 }
 
 type BatterScore struct {

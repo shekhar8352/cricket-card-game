@@ -384,16 +384,21 @@ type MatchRow struct {
 	RoomCode        *string
 	TournamentID    *uuid.UUID
 	Stage           *string // tournament stage: "league", "qualifier1", "eliminator", "qualifier2", "final"
+	FlowVersion     int        // 1: the first innings plays at once; 2: played on calls, over by over
+	State           []byte     // flow 2: match.LiveState while the match is played
+	CallDeadline    *time.Time // flow 2: when the open call, break or Super Over pick is due
 }
 
 const matchCols = `id, home_user_id, away_user_id, is_bot, bot_profile, status, seed, toss, result, ball_log,
 	winner_user_id, trophy_delta_home, trophy_delta_away, created_at, completed_at,
-	break_state, break_started_at, super_state, super_started_at, mode, room_code, tournament_id, stage`
+	break_state, break_started_at, super_state, super_started_at, mode, room_code, tournament_id, stage,
+	flow_version, state, call_deadline`
 
 func matchDest(m *MatchRow) []any {
 	return []any{&m.ID, &m.HomeUserID, &m.AwayUserID, &m.IsBot, &m.BotProfile, &m.Status, &m.Seed, &m.Toss, &m.Result, &m.BallLog,
 		&m.WinnerUserID, &m.TrophyDeltaHome, &m.TrophyDeltaAway, &m.CreatedAt, &m.CompletedAt,
-		&m.BreakState, &m.BreakStartedAt, &m.SuperState, &m.SuperStartedAt, &m.Mode, &m.RoomCode, &m.TournamentID, &m.Stage}
+		&m.BreakState, &m.BreakStartedAt, &m.SuperState, &m.SuperStartedAt, &m.Mode, &m.RoomCode, &m.TournamentID, &m.Stage,
+		&m.FlowVersion, &m.State, &m.CallDeadline}
 }
 
 func (s *Store) InsertMatch(ctx context.Context, m MatchRow) (MatchRow, error) {
@@ -446,10 +451,10 @@ func (s *Store) UpdateMatch(ctx context.Context, m MatchRow) error {
 	_, err := s.Pool.Exec(ctx, `
 		UPDATE matches SET status=$2, toss=$3, result=$4, ball_log=$5, winner_user_id=$6,
 			trophy_delta_home=$7, trophy_delta_away=$8, completed_at=$9, away_user_id=$10, is_bot=$11, bot_profile=$12,
-			break_state=$13, break_started_at=$14, super_state=$15, super_started_at=$16
+			break_state=$13, break_started_at=$14, super_state=$15, super_started_at=$16, state=$17, call_deadline=$18
 		WHERE id=$1
 	`, m.ID, m.Status, m.Toss, m.Result, m.BallLog, m.WinnerUserID, m.TrophyDeltaHome, m.TrophyDeltaAway, m.CompletedAt, m.AwayUserID, m.IsBot, m.BotProfile,
-		m.BreakState, m.BreakStartedAt, m.SuperState, m.SuperStartedAt)
+		m.BreakState, m.BreakStartedAt, m.SuperState, m.SuperStartedAt, m.State, m.CallDeadline)
 	return err
 }
 

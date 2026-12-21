@@ -1,7 +1,5 @@
 package engine
 
-import "math/rand"
-
 // BaseWeights are the outcome weights before any adjustment (they sum to 100).
 func BaseWeights() map[Outcome]int {
 	w := baseWeights()
@@ -31,8 +29,7 @@ func StrategyMatrix(n int) []MatrixCell {
 			bowl.Tactics = Tactics{FieldPlan: []FieldPlan{f, f, f, f, f}}
 			runs, wk := 0, 0
 			for i := 0; i < n; i++ {
-				rng := rand.New(rand.NewSource(int64(i + 1)))
-				inn, _ := measureInnings(rng, bat, bowl, PitchBalanced, false)
+				inn, _ := measureInnings(int64(i+1), bat, bowl, PitchBalanced, false)
 				runs += inn.Runs
 				wk += inn.Wickets
 			}
@@ -46,8 +43,7 @@ func StrategyMatrix(n int) []MatrixCell {
 func PitchPar(p Pitch, n int) float64 {
 	runs := 0
 	for i := 0; i < n; i++ {
-		rng := rand.New(rand.NewSource(int64(i + 1)))
-		inn, _ := measureInnings(rng, ReferenceSeven("a"), ReferenceSeven("b"), p, true)
+		inn, _ := measureInnings(int64(i+1), ReferenceSeven("a"), ReferenceSeven("b"), p, true)
 		runs += inn.Runs
 	}
 	return float64(runs) / float64(n)
@@ -165,9 +161,14 @@ func Odds(r OddsRequest) OddsResult {
 // measureInnings plays one first innings for measurement. With powerplay
 // false the overs are played without fielding restrictions, which isolates the
 // approach/field cycle; captains still decide whenever no fixed plan is given.
-func measureInnings(rng *rand.Rand, bat, bowl Lineup, p Pitch, powerplay bool) (InningsResult, []BallEvent) {
-	return playInnings(rng, &inningsCtx{
-		innings: 0, batting: bat, bowling: bowl, batSide: "home", bowlSide: "away", target: -1, pitch: p,
-		mem: newMemory(), overs: OversPerInnings, maxWickets: MaxWickets, noPowerplay: !powerplay,
-	})
+// The sides are fixed reference or test lineups, so an error is a bug.
+func measureInnings(seed int64, bat, bowl Lineup, p Pitch, powerplay bool) (InningsResult, []BallEvent) {
+	inn, balls, err := playInnings(InningsSetup{
+		Seed: seed, Innings: 0, BatSide: "home", BowlSide: "away", Target: -1, Pitch: p,
+		Overs: OversPerInnings, MaxWickets: MaxWickets, NoPowerplay: !powerplay,
+	}, bat, bowl)
+	if err != nil {
+		panic(err)
+	}
+	return inn, balls
 }

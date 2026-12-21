@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"os"
 	"strconv"
@@ -88,6 +89,8 @@ func (s *Server) Router() http.Handler {
 		r.Post("/matches/{id}/lineup", s.lockLineup)
 		r.Post("/matches/{id}/break", s.submitBreak)
 		r.Post("/matches/{id}/superover", s.submitSuperOver)
+		r.Post("/matches/{id}/calls", s.submitCall)
+		r.Post("/matches/{id}/finish", s.finishMatch)
 		r.Get("/matches/{id}/scorecard", s.scorecard)
 		r.Post("/rooms", s.createRoom)
 		r.Post("/rooms/join", s.joinRoom)
@@ -313,12 +316,12 @@ func (s *Server) createMatch(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	u := userFrom(r)
 	if body.Mode == "pvp" {
-		m, paired, err := s.Match.CreatePvPMatch(r.Context(), u)
+		m, _, err := s.Match.CreatePvPMatch(r.Context(), u)
 		if err != nil {
 			http.Error(w, err.Error(), 500)
 			return
 		}
-		writeJSON(w, 201, s.matchDTO(r.Context(), m, u, paired))
+		writeJSON(w, 201, s.matchDTO(r.Context(), m, u, true))
 		return
 	}
 	m, err := s.Match.CreateBotMatch(r.Context(), u)
@@ -338,7 +341,7 @@ func (s *Server) myMatches(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r)
 	var out []any
 	for _, m := range ms {
-		out = append(out, s.matchDTO(r.Context(), m, u, true))
+		out = append(out, s.matchDTO(r.Context(), m, u, false))
 	}
 	writeJSON(w, 200, out)
 }
@@ -369,7 +372,14 @@ func (s *Server) getMatch(w http.ResponseWriter, r *http.Request) {
 		}
 		m, _ = s.Store.MatchByID(r.Context(), id)
 	}
-	if m.Status == match.StatusBreak || m.Status == match.StatusSuperOver {
+	if match.UsesCalls(m) && m.CallDeadline != nil && !time.Now().Before(*m.CallDeadline) {
+		// Overdue: the ticker would act within seconds; act now for the viewer.
+		if err := s.Match.ResolveDue(r.Context(), m); err != nil {
+			log.Printf("match %s: overdue call: %v", m.ID, err)
+		}
+		m, _ = s.Store.MatchByID(r.Context(), id)
+	}
+	if !match.UsesCalls(m) && (m.Status == match.StatusBreak || m.Status == match.StatusSuperOver) {
 		if err := s.Match.ResolveStalePause(r.Context(), m); err != nil {
 			log.Printf("match %s: stale pause: %v", m.ID, err)
 		}
@@ -473,7 +483,19 @@ func (s *Server) live(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) matchDTO(ctx context.Context, m store.MatchRow, viewer store.User, _ bool) map[string]any {
+// matchSeed is the match's seed once it is over, else nil: the seed decides
+// every captain's call and every ball, so knowing it mid-match would let a
+// player work out the bot's or the opponent's calls.
+func matchSeed(m store.MatchRow) any {
+	if m.Status != match.StatusComplete {
+		return nil
+	}
+	return m.Seed
+}
+
+// matchDTO is a match as the viewer sees it. odds asks for the preview of
+// the coming over, which a list of matches leaves out.
+func (s *Server) matchDTO(ctx context.Context, m store.MatchRow, viewer store.User, odds bool) map[string]any {
 	lus, _ := s.Store.Lineups(ctx, m.ID)
 	bothLocked := true
 	var homeL, awayL *store.LineupRow
@@ -576,7 +598,7 @@ func (s *Server) matchDTO(ctx context.Context, m store.MatchRow, viewer store.Us
 
 	homeMine := viewer.ID == m.HomeUserID
 	dto := map[string]any{
-		"id": m.ID, "status": m.Status, "isBot": m.IsBot, "seed": m.Seed,
+		"id": m.ID, "status": m.Status, "isBot": m.IsBot, "seed": matchSeed(m),
 		"createdAt": m.CreatedAt, "completedAt": m.CompletedAt,
 		"opponent": map[string]any{"name": oppName, "trophies": oppTrophies},
 		"homeLineup": lineupDTO(homeL, homeMine),
@@ -619,7 +641,23 @@ func (s *Server) matchDTO(ctx context.Context, m store.MatchRow, viewer store.Us
 	if m.WinnerUserID != nil {
 		dto["winnerUserId"] = m.WinnerUserID
 	}
+	live := liveOf(m)
+	var calls []store.CallRow
+	if live != nil && live.Pending != nil && m.Status == match.StatusAwaitingCall {
+		calls, _ = s.Store.CallsFor(ctx, m.ID, live.Pending.Seq)
+	}
+	maps.Copy(dto, liveFields(m, live, calls, viewer, odds))
 	return dto
+}
+
+// captainPlays says why the viewer's calls now go to their captain
+// ("finish", "missed" or "idle"), or "" while they make their own.
+func captainPlays(m store.MatchRow, live *match.LiveState, viewer store.User) string {
+	side := match.SideOf(m, viewer.ID)
+	if live == nil || side == "" {
+		return ""
+	}
+	return live.Handed[side]
 }
 
 func mapCards(cs []store.CardRow) []map[string]any {

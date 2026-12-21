@@ -24,8 +24,9 @@ const boundaryPoint: Record<string, { x: number; y: number }> = {
   third_man: { x: 38, y: 22 },
 }
 
-function caption(event?: BallEvent) {
+function caption(event?: BallEvent, underReview?: boolean) {
   if (!event) return 'The field, waiting for the next ball'
+  if (underReview) return 'A close call, waiting for the decision'
   const zone = zones[event.shot?.zone]?.label ?? 'the field'
   if (event.outcome === 'wicket') return `Wicket. The ball went to ${zone}`
   if (event.outcome === 'four') return `Four. The ball went to ${zone}`
@@ -38,10 +39,15 @@ function caption(event?: BallEvent) {
 // During the powerplay only these two zones have a fielder on the boundary.
 const POWERPLAY_OUT = new Set(['long_on', 'third_man'])
 
-export function FieldSvg({ event, powerplay }: { event?: BallEvent; powerplay?: boolean }) {
+export function FieldSvg({ event, powerplay, underReview }: {
+  event?: BallEvent
+  powerplay?: boolean
+  /** The ball isn't settled yet: draw where it went, not what it came to. */
+  underReview?: boolean
+}) {
   const four = event?.outcome === 'four'
   const six = event?.outcome === 'six'
-  const wicket = event?.outcome === 'wicket'
+  const wicket = event?.outcome === 'wicket' && !underReview
   const drop = event?.chance && !event.chance.converted
   const zoneKey = event?.shot?.zone
   const dest = event
@@ -53,7 +59,7 @@ export function FieldSvg({ event, powerplay }: { event?: BallEvent; powerplay?: 
   const lift = event?.shot?.aerial || six ? 46 : 8
   const path = `M ${start.x} ${start.y} Q ${(start.x + dest.x) / 2} ${(start.y + dest.y) / 2 - lift} ${dest.x} ${dest.y}`
   const color = wicket ? '#ff5a5a' : six ? '#c4a5ff' : four ? '#5ff0a8' : drop ? '#ffc23d' : '#ffffff'
-  const label = caption(event)
+  const label = caption(event, underReview)
 
   return (
     <svg viewBox="0 0 200 200" className="w-full max-w-md mx-auto drop-shadow-[0_18px_30px_rgba(0,0,0,0.35)]" role="img" aria-label={label}>

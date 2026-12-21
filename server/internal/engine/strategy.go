@@ -113,10 +113,13 @@ func (w *weights) add(d WeightDelta) {
 }
 
 // ApproachEffects: attacking batting trades wickets for boundaries;
-// defending protects wickets and rotates strike instead.
+// defending protects wickets and rotates strike instead. Against Balanced
+// over whole innings (TestApproachShapes), Play safe loses about 30% fewer
+// wickets for about 4% fewer runs, and Go big scores about 23% more for
+// about 48% more wickets, close to what real batters do.
 var ApproachEffects = map[Approach]WeightDelta{
-	ApproachAttack: {Dot: -3, One: -3, Four: 3, Six: 2, Wicket: 2},
-	ApproachDefend: {One: 4, Two: 1, Four: -2, Six: -2, Wicket: -3},
+	ApproachAttack: {Dot: -5, One: -4, Four: 7, Six: 5, Wicket: 4},
+	ApproachDefend: {Dot: 1, One: 7, Four: -1, Six: -1, Wicket: -2},
 }
 
 // FieldEffects: an attacking field brings catchers in (more wickets, but gaps
@@ -140,14 +143,16 @@ type Counter struct {
 // Counters make the plans a cycle with no single best choice:
 // attacking field > defensive batting > defensive field > attacking batting > attacking field.
 var Counters = []Counter{
-	{ApproachAttack, FieldDefend, "Holing out", WeightDelta{Four: -3, Six: -2, Wicket: 3},
+	{ApproachAttack, FieldDefend, "Holing out", WeightDelta{Four: -6, Six: -5, Wicket: 5},
 		"Slogging into a defensive field finds the sweepers on the rope."},
-	{ApproachAttack, FieldAttack, "Over the top", WeightDelta{Four: 1, Six: 1},
+	{ApproachAttack, FieldAttack, "Over the top", WeightDelta{Four: 1},
 		"With the field up, lofted shots clear the infield for boundaries."},
-	{ApproachDefend, FieldAttack, "Strangled", WeightDelta{Dot: 7, One: -5, Four: -1, Wicket: 4},
+	{ApproachDefend, FieldAttack, "Strangled", WeightDelta{Dot: 9, One: -6, Four: -2, Wicket: 5},
 		"Close catchers and no easy singles: a defensive batter gets stuck and nicks off."},
-	{ApproachDefend, FieldDefend, "Free singles", WeightDelta{Dot: -14, One: 12, Two: 18, Four: 6, Wicket: -1},
+	{ApproachDefend, FieldDefend, "Free singles", WeightDelta{Dot: -12, One: 10, Two: 14, Four: 8, Wicket: -1},
 		"With everyone back on the rope, the batter jogs ones, runs hard twos and finds the gaps."},
+	{ApproachBalanced, FieldDefend, "Working the gaps", WeightDelta{Dot: -8, One: 5, Two: 3, Four: 1},
+		"With the fielders back, a batter playing normally finds the gaps in the ring and keeps the score moving."},
 }
 
 func counterFor(a Approach, f FieldPlan) *Counter {
@@ -187,10 +192,10 @@ type PitchDef struct {
 }
 
 var Pitches = []PitchDef{
-	{PitchBalanced, "Balanced", "A fair surface with something for everyone.", "Pick your strongest seven.", 0, 0, 0, 0, 0, 45},
-	{PitchGreen, "Green seamer", "Grass on the pitch helps the ball move off the seam.", "Pick an extra pace bowler. Edges carry to the keeper.", 10, -6, 0, 0, 10, 41},
+	{PitchBalanced, "Balanced", "A fair surface with something for everyone.", "Pick your strongest seven.", 0, 0, 0, 0, 0, 46},
+	{PitchGreen, "Green seamer", "Grass on the pitch helps the ball move off the seam.", "Pick an extra pace bowler. Edges carry to the keeper.", 10, -6, 0, 0, 10, 43},
 	{PitchDusty, "Dusty turner", "Dry and cracked. It grips for spinners and gets worse as the match goes on.", "Pick spinners. Batting first avoids the worn 2nd-innings pitch.", -4, 9, 5, 0, 0, 45},
-	{PitchFlat, "Flat road", "Hard and true. The ball comes onto the bat.", "Back your hitters. Defensive fields matter more than wicket-taking.", -1, -1, 0, 5, 0, 53},
+	{PitchFlat, "Flat road", "Hard and true. The ball comes onto the bat.", "Back your hitters. Defensive fields matter more than wicket-taking.", -1, -1, 0, 5, 0, 51},
 }
 
 func PitchByCode(p Pitch) PitchDef {
@@ -223,8 +228,37 @@ func PitchForSeed(seed int64) Pitch {
 
 // Pressure: consecutive dot balls make a batter more likely to take a risk.
 const (
-	PressureStartsAt = 2 // dots in a row before pressure applies
+	PressureStartsAt = 3 // dots in a row before pressure applies
 	PressureMax      = 5 // cap on counted dots
+)
+
+// Ball shape: how the neutral ball changes through the innings.
+var (
+	// BaseWicketByPhase is the neutral ball's wicket weight in each phase
+	// (powerplay, middle, death). The base weights carry the middle phase's.
+	BaseWicketByPhase = [NumPhases]int{4, 6, 8}
+	// SetBatterAt is the balls faced from which a batter is set, and
+	// SetBatterEffect what being set adds.
+	SetBatterAt     = 4
+	SetBatterEffect = WeightDelta{One: 1, Four: 2, Six: 1}
+	// DeathEffect applies in the last over and in a chase needing more than
+	// 12 an over: the batters swing.
+	DeathEffect = WeightDelta{Dot: -5, Four: 4, Six: 3, Wicket: 2}
+	// PressureDeathExtra is added to the pressure's wicket weight in the
+	// last over or a tight chase.
+	PressureDeathExtra = 2
+	// Above WicketKnee each extra point of wicket weight counts half, and no
+	// ball's wicket weight goes above WicketMax. The last over's stack (death
+	// base, death effect, Go big) reaches the knee on its own, so a hard cap
+	// there would swallow every call's wicket effect; at half strength they
+	// still count, and stacked balls stay bounded.
+	WicketKnee = 12
+	WicketMax  = 20
+	// In the last over or a tight chase the bowler's skill rises or falls
+	// by DeathBowlingWeight for each point of Death bowling above or below
+	// DeathBowlingFrom, an average death bowler.
+	DeathBowlingFrom   = 70
+	DeathBowlingWeight = 0.15
 )
 
 // Matchup thresholds for the batter's skill against the bowling type.
@@ -243,6 +277,6 @@ var (
 // linear for small gaps and flattens for big ones, so tactics can bridge part
 // of a large ratings gap but never all of it.
 var (
-	SkillCurveScale = 20.0
+	SkillCurveScale = 17.0
 	SkillCurveWidth = 30.0
 )

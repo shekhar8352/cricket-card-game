@@ -15,3 +15,7 @@ coverage/
 *.exe
 *.test
 .vite/
+
+# Local working notes, kept out of the repo
+docs/
+CLAUDE.md

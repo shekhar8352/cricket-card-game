@@ -54,6 +54,8 @@ func avg(l engine.Lineup) float64 {
 // Ratings must decide most matches between real teams: the side with the
 // better cards should win clearly more often as the gap grows, while upsets
 // still happen. Tiers are real catalog players picked by percentile per role.
+// The bands are centred on Phase 3's flatter skill curve (SkillCurveScale 17,
+// where calls decide more matches): measured 58.5, 69.3 and 80.2%.
 func TestRatingGapDecidesMatches(t *testing.T) {
 	if testing.Short() {
 		t.Skip()
@@ -63,7 +65,7 @@ func TestRatingGapDecidesMatches(t *testing.T) {
 	for _, c := range []struct {
 		pct      int
 		min, max float64
-	}{{5, 0.62, 0.78}, {15, 0.70, 0.86}, {30, 0.84, 0.97}} {
+	}{{5, 0.52, 0.68}, {15, 0.60, 0.76}, {30, 0.72, 0.88}} {
 		low := tier(all, c.pct, "l")
 		n, w := 2000, 0
 		for i := 0; i < n; i++ {
