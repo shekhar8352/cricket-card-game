@@ -303,10 +303,15 @@ func (s *Service) afterStep(ctx context.Context, m store.MatchRow, live *LiveSta
 		all = append(append([]engine.BallEvent(nil), live.First.Balls...), live.Balls...)
 	}
 	from := len(all) - len(step.Balls)
+	if live.Pending != nil {
+		start := playsFrom(m, live, step, time.Now())
+		until := playsUntil(live.Pending, step.Balls, start)
+		live.PlaysUntil = &until
+		m.CallDeadline = CallDeadline(m, live.Pending, step.Balls, start)
+	}
 	m.State, m.BallLog = mustJSON(live), mustJSON(all)
 	if live.Pending != nil {
 		m.Status = StatusAwaitingCall
-		m.CallDeadline = CallDeadline(m, live.Pending, step.Balls, time.Now())
 		if err := s.Store.UpdateMatch(ctx, m); err != nil {
 			return err
 		}

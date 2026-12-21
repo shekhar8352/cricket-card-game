@@ -5,14 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/sudhanshushekhar/cricket-card-game/internal/engine"
 )
 
 // LiveState is a match played one decision at a time: an over's calls, a
-// pick of the next batter, or whether to review a close call. It is saved as JSON between decisions, and
-// everything that happens comes from it and the answers given, so a
-// reloaded state plays on exactly as before.
+// pick of the next batter, or whether to review a close call. It is saved as
+// JSON between decisions, and everything that happens comes from it and the
+// answers given, so a reloaded state plays on exactly as before.
 type LiveState struct {
 	Seq     int                  `json:"seq"`  // number of the open decision; every call names it
 	Home    engine.Lineup        `json:"home"` // snapshotted at the start (Tactics cleared); break orders applied at StartSecond
@@ -26,6 +27,8 @@ type LiveState struct {
 	Missed  map[string]int       `json:"missed,omitempty"` // calls missed in a row
 	Reads   []OverRef            `json:"reads,omitempty"`  // overs where the bot read the player's call, in order
 	Pending *Pending             `json:"pending,omitempty"`
+
+	PlaysUntil *time.Time `json:"playsUntil,omitempty"` // when the balls sent so far finish playing
 }
 
 // Pending is the decision the match waits on.

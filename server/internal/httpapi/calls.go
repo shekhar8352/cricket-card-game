@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"slices"
 
@@ -77,12 +78,34 @@ var (
 	fieldOptions    = []engine.FieldPlan{engine.FieldDefend, engine.FieldBalanced, engine.FieldAttack}
 )
 
+// liveFields is everything a match played on calls adds to its response: the
+// open call (with the odds preview if odds is set), home's win chance after
+// every ball, both hands, reviews left, momentum, and whether the viewer may
+// hand the rest to their captain. live is nil for an older match.
+func liveFields(m store.MatchRow, live *match.LiveState, calls []store.CallRow, viewer store.User, odds bool) map[string]any {
+	side := match.SideOf(m, viewer.ID)
+	out := map[string]any{
+		"flowVersion":  m.FlowVersion,
+		"pending":      pendingDTO(m, live, calls, viewer, odds),
+		"canFinish":    live != nil && m.Status == match.StatusAwaitingCall && side != "" && live.Handed[side] == "" && live.CanFinish(),
+		"captainPlays": captainPlays(m, live, viewer),
+	}
+	if live != nil {
+		out["homeWin"] = live.HomeWin
+		out["botReads"] = append([]match.OverRef{}, live.Reads...)
+		out["hands"] = handsDTO(live)
+		out["reviewsLeft"] = reviewsLeftDTO(live)
+		out["momentum"] = momentumDTO(live)
+	}
+	return out
+}
+
 // pendingDTO is the open decision as the viewer sees it: when it's due,
-// whether each side has answered, the viewer's own options and captain's
-// call, and at a review the close call, which both players see. It never
-// carries the other side's call, options or captain's call. nil unless the match waits on a call and the viewer
-// plays in it.
-func pendingDTO(m store.MatchRow, live *match.LiveState, calls []store.CallRow, viewer store.User) map[string]any {
+// whether each side has answered, the viewer's own options, captain's call
+// and odds, and at a review the close call, which both players see. It never
+// carries the other side's call, options or captain's call. nil unless the
+// match waits on a call and the viewer plays in it.
+func pendingDTO(m store.MatchRow, live *match.LiveState, calls []store.CallRow, viewer store.User, odds bool) map[string]any {
 	side := match.SideOf(m, viewer.ID)
 	if live == nil || live.Pending == nil || m.Status != match.StatusAwaitingCall || side == "" {
 		return nil
@@ -136,8 +159,8 @@ func pendingDTO(m store.MatchRow, live *match.LiveState, calls []store.CallRow, 
 			dto["stroke"] = bowlStroke
 		}
 	}
-	if dto["yourTurn"] == true {
-		dto["odds"] = oddsDTO(live.Inn, bat, bowl, side == live.Inn.BatSide, dto["cards"].([]string))
+	if odds && dto["yourTurn"] == true {
+		dto["odds"] = oddsDTO(m.ID, live.Inn, bat, bowl, side == live.Inn.BatSide, dto["cards"].([]string))
 	}
 	if m.IsBot {
 		dto["botMayRead"] = true
@@ -153,17 +176,21 @@ type cardOdds struct {
 }
 
 // oddsDTO previews the coming over for one side: with no card, then with
-// each card it can play. The other side's card is never counted.
-func oddsDTO(inn *engine.InningsState, bat, bowl engine.Lineup, batting bool, cards []string) []cardOdds {
+// each card it can play. The other side's card is never counted. A grid that
+// can't be worked out is left out: the page still lets the card be played.
+func oddsDTO(matchID uuid.UUID, inn *engine.InningsState, bat, bowl engine.Lineup, batting bool, cards []string) []cardOdds {
 	var out []cardOdds
 	for _, code := range append([]string{""}, cards...) {
 		batCard, bowlCard := code, ""
 		if !batting {
 			batCard, bowlCard = "", code
 		}
-		if g, err := inn.OverOdds(bat, bowl, batCard, bowlCard); err == nil {
-			out = append(out, cardOdds{Card: code, Grid: g})
+		g, err := inn.OverOdds(bat, bowl, batCard, bowlCard)
+		if err != nil {
+			log.Printf("match %s: no odds for over %d with card %q: %v", matchID, inn.Over+1, code, err)
+			continue
 		}
+		out = append(out, cardOdds{Card: code, Grid: g})
 	}
 	return out
 }

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { motion, useReducedMotion } from 'framer-motion'
-import { Brain, Eye, Sparkles, Swords } from 'lucide-react'
+import { Brain, Eye, Sparkles, Swords, WalletCards } from 'lucide-react'
 import { APPROACH, FIELD } from '../../lib/strategy'
 import { cn } from '../../lib/cn'
 import { readSides, type RevealView } from '../../lib/calls'
@@ -9,12 +9,15 @@ import { readSides, type RevealView } from '../../lib/calls'
  * Both captains' calls for the over about to start, flipped over together
  * on top of the field. The one bold moment of the call loop.
  */
-export function RevealCard({ reveal, youBat, opponent, isBot, name }: {
+export function RevealCard({ reveal, youBat, opponent, isBot, name, cardName, countered }: {
   reveal: RevealView
   youBat: boolean
   opponent: string
   isBot: boolean
   name: (id: string) => string
+  cardName: (code?: string) => string
+  /** One card halving the other, in words; "" when neither does. */
+  countered: string
 }) {
   const reduce = useReducedMotion()
   const batStroke = reveal.masterstrokeBy === 'bat' ? reveal.masterstroke : undefined
@@ -22,12 +25,14 @@ export function RevealCard({ reveal, youBat, opponent, isBot, name }: {
   const read = readSides(reveal.approach, reveal.field)
   const bat: Side = {
     call: reveal.approach ? APPROACH[reveal.approach].label : 'Balanced',
+    card: cardName(reveal.batCard),
     stroke: batStroke,
     read: read.bat,
   }
   const bowl: Side = {
     call: reveal.field ? FIELD[reveal.field].label : 'Balanced',
     sub: `${name(reveal.bowlerId)} bowls`,
+    card: cardName(reveal.bowlCard),
     stroke: bowlStroke,
     read: read.bowl,
   }
@@ -44,16 +49,17 @@ export function RevealCard({ reveal, youBat, opponent, isBot, name }: {
           <Card owner="You" side={yours} you delay={0} reduce={!!reduce} />
           <Card owner={opponent} side={theirs} delay={0.12} reduce={!!reduce} />
         </div>
-        {reveal.counter && (
+        {[reveal.counter, countered].filter(Boolean).map((line, i) => (
           <motion.p
+            key={line}
             initial={reduce ? false : { opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: reduce ? 0 : 0.45, duration: 0.2 }}
-            className="mt-2 mx-auto w-fit flex items-center gap-1.5 rounded-full bg-cta px-3 py-1 font-display text-lg font-bold text-cta-fg shadow-lg"
+            transition={{ delay: reduce ? 0 : 0.45 + i * 0.15, duration: 0.2 }}
+            className="mt-2 mx-auto w-fit flex items-center gap-1.5 rounded-full bg-cta px-3 py-1 font-display text-lg font-bold leading-tight text-cta-fg shadow-lg"
           >
-            <Swords size={16} aria-hidden /> {reveal.counter}
+            <Swords size={16} className="shrink-0" aria-hidden /> {line}
           </motion.p>
-        )}
+        ))}
       </div>
     </div>
   )
@@ -62,6 +68,8 @@ export function RevealCard({ reveal, youBat, opponent, isBot, name }: {
 interface Side {
   call: string
   sub?: string
+  /** The tactic card's name. */
+  card: string
   stroke?: string
   read: boolean
   botRead?: boolean
@@ -80,6 +88,11 @@ function Card({ owner, side, you, delay, reduce }: { owner: string; side: Side; 
     >
       <span className={cn('text-xs font-semibold truncate', you ? 'text-cta' : 'text-white/70')}>{owner}</span>
       <span className="font-display text-2xl sm:text-3xl font-bold leading-none">{side.call}</span>
+      {side.card && (
+        <span className={cn('w-fit inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-sm font-bold', you ? 'bg-accent text-accent-fg' : 'bg-white text-black')}>
+          <WalletCards size={13} className="shrink-0" aria-hidden /> {side.card}
+        </span>
+      )}
       {side.sub && <span className={cn('text-sm', you ? 'text-muted' : 'text-white/75')}>{side.sub}</span>}
       <span className="mt-auto flex flex-wrap gap-1 pt-1">
         {side.stroke && <Tag cls="bg-cta text-cta-fg"><Sparkles size={11} aria-hidden /> {side.stroke}</Tag>}

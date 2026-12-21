@@ -11,6 +11,9 @@ import { PitchCard, PlanSegment } from '../components/match/MatchPlan'
 import { cn } from '../lib/cn'
 import { RatingBadge } from '../components/card/RatingBadge'
 import { APPROACH, FIELD } from '../lib/strategy'
+import { DELTA_KEYS, DELTA_LABEL, deltaWords } from '../components/engine/deltas'
+import { DeltaChips, Section, Table } from '../components/engine/parts'
+import { MomentumRules, Reviews, TacticCards } from '../components/engine/Tactics'
 import type { Approach, BowlType, EngineModel, FieldPlan, Outcome, Pitch, WeightDelta } from '../types/engine'
 
 const OUTCOMES: { key: Outcome; label: string; color: string }[] = [
@@ -32,6 +35,9 @@ const TOC = [
   ['winchance', 'Win chance'],
   ['ball', 'One ball, step by step'],
   ['strategy', 'Strategy: approach & field'],
+  ['cards', 'Tactic cards'],
+  ['momentum', 'Momentum'],
+  ['reviews', 'Reviews'],
   ['conditions', 'Pitch, matchups, pressure'],
   ['traits', 'Player traits'],
   ['calculator', 'Odds calculator'],
@@ -79,6 +85,9 @@ export function EnginePage() {
             <WinChance m={m} />
             <OneBall m={m} />
             <Strategy m={m} />
+            <TacticCards m={m} />
+            <MomentumRules m={m} />
+            <Reviews m={m} />
             <Conditions m={m} />
             <Traits m={m} />
             <OddsCalculator m={m} />
@@ -97,19 +106,6 @@ export function EnginePage() {
 
 /* ---------------------------------------------------------------- helpers */
 
-function Section({ id, icon, title, lede, children }: { id: string; icon: ReactNode; title: string; lede?: string; children: ReactNode }) {
-  return (
-    <section id={id} aria-labelledby={`${id}-h`} className="scroll-mt-24">
-      <h2 id={`${id}-h`} className="flex items-center gap-2.5 font-display text-3xl sm:text-4xl font-bold uppercase">
-        <span className="grid place-items-center w-10 h-10 rounded-xl bg-accent/15 text-accent">{icon}</span>
-        {title}
-      </h2>
-      {lede && <p className="text-muted text-lg mt-2 max-w-3xl">{lede}</p>}
-      <div className="mt-5 space-y-4">{children}</div>
-    </section>
-  )
-}
-
 function Formula({ children }: { children: ReactNode }) {
   return <code className="block rounded-xl bg-black/5 dark:bg-white/5 border border-border px-4 py-3 font-mono text-sm leading-relaxed overflow-x-auto whitespace-pre">{children}</code>
 }
@@ -126,9 +122,6 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
   )
 }
 
-const DELTA_KEYS: (keyof WeightDelta)[] = ['dot', 'one', 'two', 'four', 'six', 'wicket']
-const DELTA_LABEL: Record<keyof WeightDelta, string> = { dot: 'Dot', one: '1', two: '2', four: '4', six: '6', wicket: 'Wkt' }
-
 function DeltaCells({ d }: { d?: WeightDelta }) {
   return (
     <>
@@ -144,31 +137,6 @@ function DeltaCells({ d }: { d?: WeightDelta }) {
   )
 }
 
-/** Labeled, non-zero weight changes, e.g. "Wicket +4". Good for/bad for the batter is colour coded. */
-const DELTA_WORD: Record<keyof WeightDelta, string> = { dot: 'dots', one: 'singles', two: 'twos', four: 'fours', six: 'sixes', wicket: 'wickets' }
-
-/** An effect in words, e.g. "singles +1, fours +2, sixes +1". */
-function deltaWords(d: WeightDelta): string {
-  return DELTA_KEYS.filter((k) => d[k]).map((k) => `${DELTA_WORD[k]} ${d[k] > 0 ? '+' : '−'}${Math.abs(d[k])}`).join(', ')
-}
-
-function DeltaChips({ d }: { d: WeightDelta }) {
-  const items = DELTA_KEYS.filter((k) => d[k])
-  return (
-    <div className="flex flex-wrap gap-1.5 mt-2">
-      {items.map((k) => {
-        const v = d[k]
-        const goodForBatter = k === 'wicket' || k === 'dot' ? v < 0 : v > 0
-        return (
-          <span key={k} className={cn('rounded-md px-2 py-0.5 text-xs font-bold tabular', goodForBatter ? 'bg-success/15 text-success' : 'bg-wicket/15 text-wicket')}>
-            {k === 'wicket' ? 'Wicket' : k === 'dot' ? 'Dot' : `${DELTA_LABEL[k]}s`} {v > 0 ? `+${v}` : v}
-          </span>
-        )
-      })}
-    </div>
-  )
-}
-
 function DeltaHead({ first }: { first: string }) {
   return (
     <thead>
@@ -177,17 +145,6 @@ function DeltaHead({ first }: { first: string }) {
         {DELTA_KEYS.map((k) => <th key={k} scope="col" className="px-2 py-2 text-center">{DELTA_LABEL[k]}</th>)}
       </tr>
     </thead>
-  )
-}
-
-function Table({ children, caption }: { children: ReactNode; caption: string }) {
-  return (
-    <div className="overflow-x-auto rounded-2xl border border-border glass">
-      <table className="w-full text-sm">
-        <caption className="sr-only">{caption}</caption>
-        {children}
-      </table>
-    </div>
   )
 }
 
@@ -267,17 +224,19 @@ function Flow({ m }: { m: EngineModel }) {
 function Calls({ m }: { m: EngineModel }) {
   const c = m.calls
   const w = m.winChance
+  const o = m.oddsPreview
   const pct = (x?: number) => (x == null ? '' : `${Math.round(x * 100)}%`)
   const items: [string, string][] = [
-    ['Batting side', 'How to bat this over: Play safe, Balanced or Go big. Add your captain’s masterstroke when its condition is met.'],
-    ['Bowling side', 'Your field (Protect the rope, Balanced or Attack) and who bowls the next over. Bowlers are named an over ahead, so both sides know who is bowling when they call. Add your masterstroke when its condition is met.'],
+    ['Batting side', 'How to bat this over: Play safe, Balanced or Go big. You can add a tactic card, and your captain’s masterstroke when its condition is met or you have an extra use.'],
+    ['Bowling side', 'Your field (Protect the rope, Balanced or Attack) and who bowls the next over. Bowlers are named an over ahead, so both sides know who is bowling when they call. You can add a tactic card and your masterstroke, as the batting side can.'],
+    ...(o ? [['The odds', `Tap a call to see what the over may bring against each call the other side can make. At least ${pct(o.runsHigh - o.runsLow)} of overs with those calls land in the range of runs shown. The wicket chance is for at least 1 wicket, to the nearest 1 in 10. The odds leave out the other side’s tactic card and any masterstroke, and only you see yours.`] as [string, string]] : []),
     ['Next batter', 'After a wicket, the batting side picks who goes in. The default is the next batter in the order.'],
     ['Let my captain decide', 'One tap. Your captain follows your pre-match game plan if you set one, otherwise makes their own call.'],
     ['The bot’s read', `A captain’s call is predictable. Against a bot, the bot reads ${c ? pct(c.botReadShare) : 'some'} of the calls you leave to your captain and answers them. The reveal marks every over it read. It doesn’t read calls you make yourself, or any call after you finish the match.`],
     ['Timers', c
-      ? `Against people, you have ${c.overCallGraceSeconds} seconds for an over call and ${c.nextBatterGraceSeconds} seconds to pick a batter, counted from when the over’s balls finish playing. When time runs out, your captain decides. Miss ${c.missedInARow} calls in a row and your captain makes the rest. Against a bot there’s no timer, but if you leave a match for ${c.botIdleMinutes} minutes, your captain finishes it and the result counts.`
+      ? `Against people, you have ${c.overCallGraceSeconds} seconds for an over call and ${c.nextBatterGraceSeconds} seconds to pick a batter, counted from when the balls finish playing. When time runs out, your captain decides. Miss ${c.missedInARow} calls in a row and your captain makes the rest. Against a bot there’s no timer, but if you leave a match for ${c.botIdleMinutes} minutes, your captain finishes it and the result counts.${c.reviewGraceSeconds ? ` A review has its own timer of ${c.reviewGraceSeconds} seconds, against bots too: see Reviews.` : ''}`
       : 'Against people, each call has a timer. When it runs out, your captain decides.'],
-    ['Skip', 'Skip jumps to your next call. It never makes a call for you.'],
+    ['Skip', 'Skip jumps to your next call or review. It never makes a call for you.'],
     ['Finish the match', `Once the result is settled (your win chance below ${pct(w?.settledLow)} or above ${pct(w?.settledHigh)}), you can hand the rest of your calls to your captain. No penalty, and the bot gets no read. Against a person, they keep making their own calls.`],
   ]
   return (
@@ -376,8 +335,8 @@ dots −shift (14–42)   wickets −shift÷2 (3–14)`}</Formula>
       <Step n={7} title="Apply both captains’ plans">
         <p>The batting side’s approach for this phase and the fielding side’s field for this over add their effects, plus a counter bonus if the two meet. Full tables in <a className="underline" href="#strategy">Strategy</a>.</p>
       </Step>
-      <Step n={8} title="Matchup and pressure">
-        <p>A batter weak against this bowling type (below {m.matchup.weakBelow}) or strong against it ({m.matchup.strongAtLeast}+) gets a matchup effect, and consecutive dot balls add pressure. See <a className="underline" href="#conditions">Pitch, matchups, pressure</a>.</p>
+      <Step n={8} title="Matchup, pressure, then masterstrokes and cards">
+        <p>A batter weak against this bowling type (below {m.matchup.weakBelow}) or strong against it ({m.matchup.strongAtLeast}+) gets a matchup effect, and consecutive dot balls add pressure. See <a className="underline" href="#conditions">Pitch, matchups, pressure</a>. Then chemistry, rivalry, masterstrokes, <a className="underline" href="#cards">tactic cards</a> and a free hit add theirs, in that order.</p>
       </Step>
       <Step n={9} title="Trait multipliers, then roll">
         <p>Boundary and wicket multipliers from traits apply last (for example Yorker King ×0.85 on sixes). Dot, single, four, six and wicket weights never drop below 1{bs && <>. Above {bs.wicketKnee}, each extra point of wicket weight counts half, and it never goes above {bs.wicketMax}</>}. Then one outcome is drawn: an outcome with weight 12 out of a total of 100 has a 12% chance.</p>
@@ -398,7 +357,7 @@ dots −shift (14–42)   wickets −shift÷2 (3–14)`}</Formula>
           </Panel>
           <Panel className="!p-4 text-sm">
             <h4 className="font-bold">Wickets and catches</h4>
-            <p className="text-muted mt-1">The kind of dismissal is drawn by bowling type. Pace: bowled 18, lbw 14, caught behind 30, caught 32, caught &amp; bowled 6. Spin: bowled 16, lbw 10, stumped 20, caught behind 12, caught 36, caught &amp; bowled 6. Caught behind gets +8 for Movement above 75 and more on a green pitch; caught gets +8 when the batter is attacking or chasing hard. Bowled and lbw always stand. Catches and stumpings stick with probability 16 + 0.8 × fielder rating %. A drop means the batter survives (45% of the time they still take a single).</p>
+            <p className="text-muted mt-1">The kind of dismissal is drawn by bowling type. Pace: bowled 18, lbw 14, caught behind 30, caught 32, caught &amp; bowled 6. Spin: bowled 16, lbw 10, stumped 20, caught behind 12, caught 36, caught &amp; bowled 6. Caught behind gets +8 for Movement above 75 and more on a green pitch; caught gets +8 when the batter is attacking or chasing hard. Bowled and lbw are always given out. Catches and stumpings stick with probability 16 + 0.8 × fielder rating %. A drop means the batter survives (45% of the time they still take a single). In matches where you call each over, an lbw or a catch behind can still be <a className="underline" href="#reviews">reviewed</a>.</p>
           </Panel>
         </div>
       </Step>
@@ -654,7 +613,7 @@ pick at random, weighted by exp(score ÷ temperature)
         <li><b className="text-fg">Reading pays most against predictable captains.</b> In testing, a sharp captain wins about 65% against a predictable one between equal teams, but only about 53% against a hard-to-read one.</li>
       </ul>
       <h3 className="font-bold pt-2">Masterstrokes</h3>
-      <p className="text-sm text-muted">Each captain has one signature move per match, lasting one over. When its trigger condition is met, the captain plays it with a chance based on Tactics (always by the last over). High-flair captains may play it early.</p>
+      <p className="text-sm text-muted">Each captain has one signature move per match, lasting one over. When its trigger condition is met, the captain plays it with a chance based on Tactics (always by the last over). High-flair captains may play it early. A full <a className="underline" href="#momentum">momentum</a> bar gives one extra use.</p>
       <div className="grid sm:grid-cols-2 gap-3">
         {m.masterstrokes.map((ms) => (
           <Panel key={ms.code} className="!p-4">
@@ -880,7 +839,7 @@ function Fairness() {
   return (
     <Section id="fairness" icon={<Lock size={20} />} title="Fairness & bots">
       <ul className="space-y-3">
-        <li><b>Deterministic.</b> The seed is fixed when the match is created, before lineups are picked. The same seed, the same two lineups and the same over calls, next-batter picks, break calls and Super Over picks always produce exactly the same match, which is why replays are identical. Captains’ choices are random only in the sense of being drawn from that seed.</li>
+        <li><b>Deterministic.</b> The seed is fixed when the match is created, before lineups are picked. The same seed, the same two lineups and the same over calls, tactic cards, reviews, next-batter picks, break calls and Super Over picks always produce exactly the same match, which is why replays are identical. Captains’ choices are random only in the sense of being drawn from that seed.</li>
         <li><b>Blind to players.</b> The engine only sees cards, captains, orders, the calls made and the pitch. It does not know which side is a person or a bot, how many trophies anyone has, or who is ahead. Nothing changes the odds to keep a match close.</li>
         <li><b>Bots play by the same rules.</b> A bot’s cards are drawn from the rarities allowed in your arena, at levels typical for it, with up to ±5% random strength. Its trophy count is within 30 of yours. Its captain is one of its three best captains, chosen at random, and uses the same captain AI as yours. When you leave a call to your captain, it may also read that call, as described under Calls every over.</li>
         <li><b>Estimates on screen.</b> In matches played on calls, the win chance comes from the engine (see Win chance). In older matches the win predictor, and in every match the “heading for” projection, are rough guides worked out on your device from the score and the pitch’s par. None of them affect the result.</li>

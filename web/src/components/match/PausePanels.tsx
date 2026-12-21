@@ -30,7 +30,7 @@ export function Countdown({ deadline, who = 'you' }: { deadline?: string | null;
   const s = useSecondsLeft(deadline)
   if (s == null) return null
   return (
-    <p className={cn('flex items-center gap-2 text-sm font-semibold tabular', s <= 5 ? 'text-wicket' : 'text-cta')}>
+    <p className={cn('flex items-center gap-2 text-sm font-semibold tabular', s <= 5 ? 'text-wicket' : 'text-amber-700 dark:text-cta')}>
       <Clock size={16} aria-hidden /> {Math.floor(s / 60)}:{String(s % 60).padStart(2, '0')} left, then {AT_ZERO[who]}
       {/* The visible clock ticks every second; screen readers hear it only at 10 and 5 seconds. */}
       <span className="sr-only" aria-live="polite">{countdownCue(s)}</span>

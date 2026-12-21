@@ -1,4 +1,6 @@
-import type { Approach, BallEvent, CallBody, FieldPlan, MatchDTO, OverRef, PendingCall, PendingReview } from '../types/engine'
+import type { Approach, BallEvent, CallBody, FieldPlan, MatchDTO, OverRef, PendingCall } from '../types/engine'
+import { bestApproachVs, bestFieldVs } from './captaincy'
+import { closeCallView } from './reviews'
 import { APPROACH, FIELD } from './strategy'
 
 /** Matches played on calls, over by over (flow 2). Older matches replay a pre-played innings. */
@@ -47,6 +49,10 @@ export interface RevealView {
   masterstrokeBy?: 'bat' | 'bowl'
   bowlStroke?: string
   counter?: string
+  batCard?: string
+  bowlCard?: string
+  /** The name of the counter when one card halves the other. */
+  cardCountered?: string
   /** The bot read the call the player left to their captain. */
   botRead: boolean
 }
@@ -56,6 +62,7 @@ export function revealFor(b: BallEvent, botReads?: OverRef[] | null): RevealView
   return {
     innings: b.innings, over: b.over, approach: b.approach, field: b.field, bowlerId: b.bowlerId,
     masterstroke: b.masterstroke, masterstrokeBy: b.masterstrokeBy, bowlStroke: b.bowlStroke, counter: b.counter,
+    batCard: b.batCard, bowlCard: b.bowlCard, cardCountered: b.cardCountered,
     botRead: !!botReads?.some((r) => r.innings === b.innings && r.over === b.over),
   }
 }
@@ -104,27 +111,9 @@ export function ownCallTimed(m: Pick<MatchDTO, 'isBot' | 'pending'>): boolean {
   return !!p?.yourTurn && !p.answered && (!m.isBot || p.kind === 'review')
 }
 
-const CUE: Record<string, string> = {
-  outside_leg: 'it pitched outside leg',
-  inside_edge: 'an inside edge',
-  hitting_stumps: 'it was hitting the stumps',
-  faint_edge: 'a faint edge',
-  no_edge: 'no edge',
-}
-
-/** The close call in words for the side that may review it. */
-export function closeCallView(r: PendingReview, batter: string, bowler: string): { title: string; detail: string } {
-  const lbw = r.kind === 'lbw'
-  const cue = CUE[r.cue] ? ` ${cueLine(r.cue)}` : ''
-  if (r.onFieldOut) return { title: `Given out ${lbw ? 'lbw' : 'caught behind'}`, detail: `${batter}, facing ${bowler}.${cue}` }
-  return { title: 'Given not out', detail: `Your ${lbw ? 'lbw' : 'caught-behind'} appeal against ${batter}.${cue}` }
-}
-
-const cueLine = (cue: string) => (CUE[cue] ? `The replay suggests ${CUE[cue]}.` : '')
-
 export type Selection =
   | { captain: true }
-  | { approach?: Approach; field?: FieldPlan; nextBowler?: string; stroke?: boolean; batter?: string; review?: boolean }
+  | { approach?: Approach; field?: FieldPlan; nextBowler?: string; stroke?: boolean; card?: string; batter?: string; review?: boolean }
 
 /** The request body for a call: only what was chosen. */
 export function callBody(seq: number, sel: Selection): CallBody {
@@ -134,6 +123,7 @@ export function callBody(seq: number, sel: Selection): CallBody {
   if (sel.field) body.field = sel.field
   if (sel.nextBowler) body.nextBowler = sel.nextBowler
   if (sel.stroke) body.stroke = true
+  if (sel.card) body.card = sel.card
   if (sel.batter) body.batter = sel.batter
   if (sel.review != null) body.review = sel.review
   return body
@@ -147,32 +137,59 @@ export function callErrorKind(e: Error): 'stale' | 'already' | 'failed' {
 }
 
 export const REVEAL_MS = 1800
+/** With a tactic card or a masterstroke there is more to read. */
+export const REVEAL_CARD_MS = 2400
+/** A close call: the ball and the shout, then the umpire's decision. Then the prompt. */
+export const APPEAL_MS = 2400
+/** How long a review's result stays up. */
+export const REVIEW_RESULT_MS = 3600
+
+/** The balls to play: the log, then the ball under review until it joins the log with its result. */
+export function playbackQueue(balls: BallEvent[], appeal?: BallEvent): BallEvent[] {
+  if (!appeal || balls.some((b) => b.innings === appeal.innings && b.seq === appeal.seq)) return balls
+  return [...balls, appeal]
+}
+
+/**
+ * What holds the page after the ball at idx-1 has come up: the appeal, when
+ * that is the ball under review (the last one, if appealOpen), or the result
+ * of a review.
+ */
+export function heldMoment(queue: BallEvent[], idx: number, appealOpen: boolean): { kind: 'appeal' | 'result'; key: string; ms: number } | null {
+  const b = queue[idx - 1]
+  if (!b) return null
+  const key = `${b.innings}-${b.seq}`
+  if (appealOpen && idx === queue.length) return { kind: 'appeal', key: `appeal-${key}`, ms: APPEAL_MS }
+  if (b.review?.reviewed) return { kind: 'result', key: `result-${key}`, ms: REVIEW_RESULT_MS }
+  return null
+}
 
 /**
  * How long the last ball lingers before the next one, and how long the reveal
  * holds before an over's first ball (matches on calls only, main match only:
- * the Super Over is played on picks, not calls).
+ * the Super Over is played on picks, not calls). With a review open in the
+ * over about to play, its reveal comes at once: the review's time is running.
  */
-export function playbackDelay(last: BallEvent | undefined, next: BallEvent | undefined, speed: 1 | 2, reveals: boolean): { linger: number; reveal: number } {
+export function playbackDelay(last: BallEvent | undefined, next: BallEvent | undefined, speed: 1 | 2, reveals: boolean, reviewOpen = false): { linger: number; reveal: number } {
   const base = speed === 2 ? 750 : 1500
   let linger = base
   if (last && next && last.innings !== next.innings) linger = base * 3.5
+  else if (last?.review?.reviewed) linger = REVIEW_RESULT_MS / speed
   else if (last && (last.outcome === 'wicket' || last.outcome === 'six')) linger = base * 1.7
   else if (last && (last.outcome === 'four' || (last.chance && !last.chance.converted))) linger = base * 1.4
-  const reveal = reveals && next && next.innings < 2 && isOverStart(last, next) ? REVEAL_MS / speed : 0
-  return { linger, reveal }
+  if (!reveals || !next || next.innings > 1 || !isOverStart(last, next)) return { linger, reveal: 0 }
+  const played = next.batCard || next.bowlCard || next.masterstroke
+  return { linger: reviewOpen ? 0 : linger, reveal: (played ? REVEAL_CARD_MS : REVEAL_MS) / speed }
 }
 
 /**
- * Which side "read" the other: its call was the published counter to theirs.
- * A Balanced field has no counter. Balanced batting has one: Working the gaps,
- * against Protect the rope.
+ * Which side "read" the other: its call was the best reply to theirs. The same
+ * test the engine uses, so a badge always means a good read on the result page
+ * and counts towards winning the over for momentum.
  */
 export function readSides(approach?: Approach, field?: FieldPlan): { bat: boolean; bowl: boolean } {
-  if (!approach || !field || field === 'balanced') return { bat: false, bowl: false }
-  if (approach === 'balanced') return { bat: field === 'defend', bowl: false }
-  const bat = approach === field // Play safe vs Protect the rope, Go big vs Attack
-  return { bat, bowl: !bat }
+  if (!approach || !field) return { bat: false, bowl: false }
+  return { bat: approach === bestApproachVs(field), bowl: field === bestFieldVs(approach) }
 }
 
 /**
@@ -192,6 +209,7 @@ export function resumeIndex(balls: BallEvent[], calls: boolean, complete: boolea
  * after the page opened: the live socket sends the ball log first and the cache
  * may be stale, and either would pick the wrong start. Against a person, with
  * your own call open, it goes straight to the call: its timer is running.
+ * balls is the playback queue, so a review opens past its appeal.
  */
 export function startIndex(o: { ready: boolean; balls: BallEvent[]; calls: boolean; complete: boolean; ownCallOpen: boolean }): number | null {
   if (!o.ready) return null
@@ -213,25 +231,26 @@ export function waitingLine(p: PendingCall, opponent: string): string {
 }
 
 /** Announced once when a call opens or changes state. */
-export function callCue(mode: PanelMode, p: PendingCall, opponent: string, isBot: boolean, outName?: string): string {
+export function callCue(mode: PanelMode, p: PendingCall, opponent: string, isBot: boolean, outName?: string, batter = 'The batter'): string {
   const timer = isBot ? '' : ' Your captain decides if time runs out.'
   if (mode === 'over') return `Your call for over ${p.over + 1}.${timer}`
   if (mode === 'batter') return `Pick your next batter.${outName ? ` ${outName} is out.` : ''}${timer}`
-  if (mode === 'review') {
-    const title = p.review ? closeCallView(p.review, '', '').title : ''
-    const call = title ? [`${title}.`, cueLine(p.review!.cue)].filter(Boolean).join(' ') : 'Review the call?'
-    return `${call} The umpire’s call stands if time runs out.`
-  }
-  if (mode === 'waiting') return waitingLine(p, opponent)
+  const close = p.review && closeCallView(p.review, batter, '', p.yourTurn)
+  const call = close ? [`${close.title}.`, close.replay].filter(Boolean).join(' ') : ''
+  if (mode === 'review') return `${call || 'Review the call?'} The umpire’s call stands if time runs out.`
+  if (mode === 'waiting') return [call, waitingLine(p, opponent)].filter(Boolean).join(' ')
   return ''
 }
 
 /** Announced when both calls are revealed. */
-export function revealSummary(r: RevealView, youBat: boolean, opponent: string, isBot: boolean): string {
-  const bat = r.approach ? APPROACH[r.approach].label : 'Balanced'
-  const bowl = r.field ? FIELD[r.field].label : 'Balanced'
+export function revealSummary(
+  r: RevealView, youBat: boolean, opponent: string, isBot: boolean, cardName: (code?: string) => string = (c) => c ?? '',
+): string {
+  const withCard = (call: string, code?: string) => (code ? `${call} with ${cardName(code)}` : call)
+  const bat = withCard(r.approach ? APPROACH[r.approach].label : 'Balanced', r.batCard)
+  const bowl = withCard(r.field ? FIELD[r.field].label : 'Balanced', r.bowlCard)
   const [yours, theirs] = youBat ? [bat, bowl] : [bowl, bat]
-  return `Over ${r.over + 1}. You: ${yours}. ${opponent}: ${theirs}.${r.counter ? ` ${r.counter}.` : ''}${isBot && r.botRead ? ' The bot read your captain’s call.' : ''}`
+  return `Over ${r.over + 1}. You: ${yours}. ${opponent}: ${theirs}.${r.counter ? ` ${r.counter}.` : ''}${r.cardCountered ? ` ${r.cardCountered}.` : ''}${isBot && r.botRead ? ' The bot read your captain’s call.' : ''}`
 }
 
 /** Shown while your captain makes the rest of your calls. States what happened, without blame. */

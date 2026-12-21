@@ -13,7 +13,9 @@ func TestLineupDeadline(t *testing.T) {
 	me, them := uuid.New(), uuid.New()
 	locked := time.Now().Add(-time.Minute)
 	pvp := store.MatchRow{Status: StatusLineup, HomeUserID: me, AwayUserID: &them}
-	lu := func(id uuid.UUID, at *time.Time) store.LineupRow { return store.LineupRow{UserID: id.String(), LockedAt: at} }
+	lu := func(id uuid.UUID, at *time.Time) store.LineupRow {
+		return store.LineupRow{UserID: id.String(), LockedAt: at}
+	}
 
 	// The reported bug: a bot match must never auto-lock the player.
 	bot := store.MatchRow{Status: StatusLineup, HomeUserID: me, IsBot: true}
@@ -49,6 +51,9 @@ func TestPlaybackSeconds(t *testing.T) {
 	wicket := engine.BallEvent{Over: 2, Outcome: engine.OutcomeWicket, Legal: true, Dismissal: &engine.Dismissal{}}
 	chance := engine.BallEvent{Over: 1, Outcome: engine.OutcomeDot, Legal: true, Chance: &engine.Chance{}}
 	lastDot := engine.BallEvent{Over: engine.OversPerInnings - 1, Outcome: engine.OutcomeDot, Legal: true}
+	reviewed, accepted := dot, dot
+	reviewed.Review = &engine.ReviewRecord{Kind: engine.DismissLBW, OnFieldOut: true, Reviewed: true, Overturned: true}
+	accepted.Review = &engine.ReviewRecord{Kind: engine.DismissLBW}
 	for _, c := range []struct {
 		name  string
 		balls []engine.BallEvent
@@ -61,6 +66,8 @@ func TestPlaybackSeconds(t *testing.T) {
 		{"a dropped chance", []engine.BallEvent{chance}, 5.0},
 		{"a dot in the last over", []engine.BallEvent{lastDot}, 5.0},
 		{"an over", []engine.BallEvent{dot, dot, six, wicket, dot, dot}, 2 + 2 + 3 + 5 + 2 + 2},
+		{"a dot after a review", []engine.BallEvent{reviewed}, 5.0},
+		{"a dot after an accepted close call", []engine.BallEvent{accepted}, 2.0},
 	} {
 		if got := PlaybackSeconds(c.balls); got != c.want {
 			t.Errorf("%s: %v seconds, want %v", c.name, got, c.want)
@@ -114,5 +121,46 @@ func TestUsesCalls(t *testing.T) {
 	}
 	if !UsesCalls(store.MatchRow{FlowVersion: 2}) {
 		t.Fatal("flow 2 doesn't use calls")
+	}
+}
+
+// A decision only one player made can come before the other has seen the
+// balls so far, so in a player-vs-player match the next clock waits for them.
+func TestPlaysFrom(t *testing.T) {
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	soon, past := now.Add(9*time.Second), now.Add(-time.Second)
+	pvp := store.MatchRow{HomeUserID: uuid.New(), FlowVersion: 2}
+	bot := store.MatchRow{HomeUserID: uuid.New(), IsBot: true, FlowVersion: 2}
+	step := func(k engine.DecisionKind) Step { return Step{Calls: []CallRecord{{Kind: k}}} }
+	for _, c := range []struct {
+		name  string
+		m     store.MatchRow
+		until *time.Time
+		step  Step
+		want  time.Time
+	}{
+		{"a quick review answer", pvp, &soon, step(engine.DecisionReview), soon},
+		{"a quick batter pick", pvp, &soon, step(engine.DecisionNextBatter), soon},
+		{"an over call, made by both", pvp, &soon, step(engine.DecisionOver), now},
+		{"balls that have already played", pvp, &past, step(engine.DecisionReview), now},
+		{"a bot match", bot, &soon, step(engine.DecisionReview), now},
+		{"a match saved before this was kept", pvp, nil, step(engine.DecisionReview), now},
+		{"the start of an innings", pvp, &soon, Step{}, now},
+	} {
+		if got := playsFrom(c.m, &LiveState{PlaysUntil: c.until}, c.step, now); !got.Equal(c.want) {
+			t.Errorf("%s: from %v, want %v", c.name, got.Sub(now), c.want.Sub(now))
+		}
+	}
+}
+
+// playsUntil is when everything sent so far has played, the appeal included.
+func TestPlaysUntil(t *testing.T) {
+	from := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	played := []engine.BallEvent{{Outcome: engine.OutcomeDot, Legal: true}, {Outcome: engine.OutcomeFour, Runs: 4, Legal: true}}
+	if got := playsUntil(&Pending{Kind: engine.DecisionOver}, played, from); !got.Equal(from.Add(5 * time.Second)) {
+		t.Fatalf("over call: %v, want 5s", got.Sub(from))
+	}
+	if got := playsUntil(&Pending{Kind: engine.DecisionReview}, played, from); !got.Equal(from.Add(10 * time.Second)) {
+		t.Fatalf("review: %v, want 5s of balls + a 5s appeal", got.Sub(from))
 	}
 }

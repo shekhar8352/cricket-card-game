@@ -102,7 +102,7 @@ func TestPendingDTOHidesOpponent(t *testing.T) {
 			}
 			rows := []store.CallRow{callRowFor(t, m, p.Seq, "away", awayCall)}
 
-			dto := pendingDTO(m, reloaded(t, live), rows, hu)
+			dto := pendingDTO(m, reloaded(t, live), rows, hu, true)
 			if dto == nil {
 				t.Fatal("no pending call shown to home")
 			}
@@ -156,11 +156,11 @@ func TestPendingDTOHidesOpponent(t *testing.T) {
 
 	// Nothing for someone who isn't in the match, or once it isn't waiting.
 	live, m, _, _ := overDecision(t, true)
-	if pendingDTO(m, live, nil, store.User{ID: uuid.New()}) != nil {
+	if pendingDTO(m, live, nil, store.User{ID: uuid.New()}, true) != nil {
 		t.Fatal("a stranger sees the pending call")
 	}
 	m.Status = match.StatusBreak
-	if pendingDTO(m, live, nil, store.User{ID: m.HomeUserID}) != nil {
+	if pendingDTO(m, live, nil, store.User{ID: m.HomeUserID}, true) != nil {
 		t.Fatal("a pending call shown at the break")
 	}
 }
@@ -205,7 +205,7 @@ func TestEngineModelHasCallRules(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]float64{"botReadShare": 0.27, "overCallGraceSeconds": 15, "nextBatterGraceSeconds": 8, "reviewGraceSeconds": 8, "botIdleMinutes": 10, "missedInARow": 2}
+	want := map[string]float64{"botReadShare": 0.27, "overCallGraceSeconds": 15, "nextBatterGraceSeconds": 8, "reviewGraceSeconds": 8, "reviewAppealSeconds": 5, "botIdleMinutes": 10, "missedInARow": 2}
 	if !reflect.DeepEqual(body.Calls, want) {
 		t.Fatalf("calls = %v, want %v", body.Calls, want)
 	}
@@ -258,7 +258,7 @@ func TestPendingDTONamesStriker(t *testing.T) {
 			if p.Kind == engine.DecisionOver {
 				m.State = mustMarshal(t, live)
 				for _, u := range []store.User{hu, au} {
-					got, _ := pendingDTO(m, reloaded(t, live), nil, u)["striker"].(string)
+					got, _ := pendingDTO(m, reloaded(t, live), nil, u, true)["striker"].(string)
 					if want == "" {
 						want = got
 					}
@@ -326,7 +326,7 @@ func TestPendingDTOCards(t *testing.T) {
 		for side, u := range map[string]store.User{"home": hu, "away": au} {
 			other := map[string]string{"home": "away", "away": "home"}[side]
 			rows := []store.CallRow{callRowFor(t, m, live.Pending.Seq, other, engine.SideCall{Card: want[other][0]})}
-			dto := pendingDTO(m, reloaded(t, live), rows, u)
+			dto := pendingDTO(m, reloaded(t, live), rows, u, true)
 			if got, _ := dto["cards"].([]string); len(got) == 0 || !reflect.DeepEqual(got, want[side]) {
 				t.Errorf("home bats %v: %s sees cards %v, want its own %v", homeBats, side, dto["cards"], want[side])
 			}
@@ -365,7 +365,7 @@ func TestPendingDTOReview(t *testing.T) {
 				sides[c.Side] = true
 				m.State = mustMarshal(t, live)
 				for side, u := range map[string]store.User{"home": hu, "away": au} {
-					dto := pendingDTO(m, reloaded(t, live), nil, u)
+					dto := pendingDTO(m, reloaded(t, live), nil, u, true)
 					var got map[string]any
 					if err := json.Unmarshal(mustMarshal(t, dto), &got); err != nil {
 						t.Fatal(err)
@@ -517,7 +517,7 @@ func TestPendingDTOOdds(t *testing.T) {
 				bat, bowl = bowl, bat
 			}
 			for side, u := range map[string]store.User{"home": hu, "away": au} {
-				dto := pendingDTO(m, reloaded(t, live), nil, u)
+				dto := pendingDTO(m, reloaded(t, live), nil, u, true)
 				if p.Kind != engine.DecisionOver {
 					if _, ok := dto["odds"]; ok {
 						t.Fatalf("odds at a %s decision", p.Kind)
@@ -547,12 +547,12 @@ func TestPendingDTOOdds(t *testing.T) {
 				}
 				// Gone once they have called, or their captain has their calls.
 				rows := []store.CallRow{callRowFor(t, m, p.Seq, side, engine.SideCall{})}
-				if _, ok := pendingDTO(m, reloaded(t, live), rows, u)["odds"]; ok {
+				if _, ok := pendingDTO(m, reloaded(t, live), rows, u, true)["odds"]; ok {
 					t.Fatalf("%s still sees odds after calling", side)
 				}
 				handed := reloaded(t, live)
 				handed.Hand(side, "missed")
-				if _, ok := pendingDTO(m, handed, nil, u)["odds"]; ok {
+				if _, ok := pendingDTO(m, handed, nil, u, true)["odds"]; ok {
 					t.Fatalf("%s still sees odds after handing over", side)
 				}
 			}
@@ -570,5 +570,61 @@ func TestPendingDTOOdds(t *testing.T) {
 		if overs == 0 || len(seen) < 2 {
 			t.Fatalf("home bats %v: checked %d overs, kinds %v", homeBats, overs, seen)
 		}
+	}
+}
+
+// Everything the live state adds to a match response, for each player. The
+// odds are only worked out when asked for: a list of matches leaves them out.
+func TestLiveFields(t *testing.T) {
+	live, m, hu, au := overDecision(t, true)
+	for side, u := range map[string]store.User{"home": hu, "away": au} {
+		var got struct {
+			Pending     map[string]any      `json:"pending"`
+			Hands       map[string][]string `json:"hands"`
+			ReviewsLeft map[string]bool     `json:"reviewsLeft"`
+			Momentum    *struct {
+				Bar   *int  `json:"bar"`
+				Overs []any `json:"overs"`
+			} `json:"momentum"`
+			HomeWin      []float64 `json:"homeWin"`
+			BotReads     []any     `json:"botReads"`
+			CanFinish    *bool     `json:"canFinish"`
+			CaptainPlays *string   `json:"captainPlays"`
+		}
+		if err := json.Unmarshal(mustMarshal(t, liveFields(m, reloaded(t, live), nil, u, true)), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Pending["yourTurn"] != true || got.Pending["odds"] == nil {
+			t.Fatalf("%s: pending %v, want an open call with odds", side, got.Pending)
+		}
+		if len(got.Hands["home"]) != engine.HandSize || len(got.Hands["away"]) != engine.HandSize {
+			t.Fatalf("%s: hands %v, want %d cards a side", side, got.Hands, engine.HandSize)
+		}
+		if !got.ReviewsLeft["home"] || !got.ReviewsLeft["away"] {
+			t.Fatalf("%s: reviewsLeft %v, want both", side, got.ReviewsLeft)
+		}
+		if got.Momentum == nil || got.Momentum.Bar == nil || *got.Momentum.Bar != 0 || got.Momentum.Overs == nil || len(got.Momentum.Overs) != 0 {
+			t.Fatalf("%s: momentum %+v, want a level bar and an empty list of overs", side, got.Momentum)
+		}
+		if got.BotReads == nil || got.CanFinish == nil || *got.CanFinish || got.CaptainPlays == nil || *got.CaptainPlays != "" {
+			t.Fatalf("%s: botReads %v, canFinish %v, captainPlays %v", side, got.BotReads, got.CanFinish, got.CaptainPlays)
+		}
+
+		listed := liveFields(m, reloaded(t, live), nil, u, false)
+		pending := listed["pending"].(map[string]any)
+		if _, ok := pending["odds"]; ok || pending["yourTurn"] != true || pending["cards"] == nil {
+			t.Fatalf("%s: a listed match's pending call is %v, want everything but the odds", side, pending)
+		}
+	}
+
+	// An older match has no live state and gets none of its fields.
+	old := liveFields(store.MatchRow{ID: uuid.New(), HomeUserID: hu.ID, FlowVersion: 1, Status: match.StatusComplete}, nil, nil, hu, true)
+	for _, key := range []string{"homeWin", "botReads", "hands", "reviewsLeft", "momentum"} {
+		if _, ok := old[key]; ok {
+			t.Fatalf("an older match carries %q: %v", key, old)
+		}
+	}
+	if old["canFinish"] != false || old["flowVersion"] != 1 {
+		t.Fatalf("an older match's fields are %v", old)
 	}
 }

@@ -72,6 +72,50 @@ export interface MasterstrokeDef {
   tempBoost?: number
 }
 
+/** A tactic card: what it does to every ball of the over it's played in. */
+export interface TacticCardDef {
+  code: string
+  name: string
+  description: string
+  side: 'bat' | 'bowl'
+  /** The bowler the card needs for the over, if it needs one. */
+  needs?: 'spin_bowler' | 'pace_bowler'
+  /** When a squad has the card in its pool, in plain words. */
+  unlock: string
+  effect: WeightDelta
+}
+
+/** When card and beats are played in the same over, beats works at half strength. */
+export interface CardCounterDef {
+  card: string
+  beats: string
+  name: string
+  description: string
+}
+
+/** One pair of calls in the odds preview. */
+export interface OddsCell {
+  /** The runs the middle half of overs bring. */
+  runs: [number, number]
+  /** Chance of at least one wicket, out of 10. */
+  wicket: number
+}
+
+/** The odds with one of your cards played, or with none (""). Rows are batting calls, columns are fields. */
+export interface CardOdds {
+  card: string
+  grid: OddsCell[][]
+}
+
+/** The momentum bar. Positive is towards home. */
+export interface Momentum {
+  bar: number
+  /** Who holds an extra use of their masterstroke now. */
+  charged: Record<'home' | 'away', boolean>
+  /** Every finished over of the match, with the bar after it. */
+  overs: { innings: number; over: number; bar: number; wonBy: 'home' | 'away' | ''; charged: 'home' | 'away' | '' }[]
+}
+
 export interface ConditionsDef {
   code: string
   name: string
@@ -208,6 +252,13 @@ export interface BallEvent {
   masterstrokeBy?: 'bat' | 'bowl'
   /** The bowling side's masterstroke when both sides play one in the over. */
   bowlStroke?: string
+  /** The tactic card each side played this over, by code. */
+  batCard?: string
+  bowlCard?: string
+  /** The name of the counter when one card halves the other. */
+  cardCountered?: string
+  /** On a close call: what the umpire gave, and what the side that could review it did. */
+  review?: { kind: 'lbw' | 'caught_behind'; onFieldOut: boolean; cue: string; by: 'home' | 'away'; reviewed: boolean; overturned: boolean }
   chemistry?: number
   rivalry?: boolean
   score: number
@@ -321,6 +372,11 @@ export interface MatchDTO {
   homeWin?: number[] | null
   /** Overs where the bot read the call you left to your captain. */
   botReads?: OverRef[] | null
+  /** The tactic cards each side still holds this innings. Both players see both. */
+  hands?: Record<'home' | 'away', string[]> | null
+  /** Whether each side still has its review this innings. */
+  reviewsLeft?: Record<'home' | 'away', boolean> | null
+  momentum?: Momentum | null
 }
 
 export interface OverRef {
@@ -354,7 +410,11 @@ export interface PendingCall {
   batters?: string[]
   /** The close call waiting (review): both players see it, only its side answers. */
   review?: PendingReview
-  captainCall?: { approach?: Approach; field?: FieldPlan; nextBowler?: string; stroke?: boolean }
+  captainCall?: { approach?: Approach; field?: FieldPlan; nextBowler?: string; stroke?: boolean; card?: string }
+  /** The tactic cards you can play this over. */
+  cards?: string[]
+  /** What the over may bring, for you alone, while it's your turn. */
+  odds?: CardOdds[]
   /** Your captain's masterstroke code when you may play it this over. */
   stroke?: string
   /** A bot match: the bot may read a call left to your captain. */
@@ -380,6 +440,8 @@ export interface CallBody {
   field?: FieldPlan
   nextBowler?: string
   stroke?: boolean
+  /** The tactic card to play this over. */
+  card?: string
   batter?: string
   /** Whether to review the close call; both yes and no are sent. */
   review?: boolean
@@ -567,8 +629,20 @@ export interface EngineModel {
   ratings: RatingRules
   captain: CaptainRules
   masterstrokes: MasterstrokeDef[]
+  tacticCards?: TacticCardDef[]
+  cardCounters?: CardCounterDef[]
+  tacticHand?: { size: number; captainPlayBase: number; captainPlayTacticsDivisor: number }
+  /** The share of overs below the low and the high end of the runs shown. */
+  oddsPreview?: { runsLow: number; runsHigh: number }
+  /** What wins an over, and how a captain spends the extra masterstroke use. */
+  momentum?: { max: number; runsAbovePar: number; runsBelowPar: number; wickets: number; captainPlayBase: number; captainPlayTacticsDivisor: number }
+  /** How often umpires and replays are right, and how a captain decides. */
+  reviews?: {
+    closeDotShare: number; umpireWrongOut: number; umpireWrongNotOut: number; cueRight: number
+    appealLbwSpin: number; appealLbwPace: number; captainReviewBase: number; captainReviewTacticsDivisor: number
+  }
   winChance?: { method: string; settledLow: number; settledHigh: number; shownMin: number; shownMax: number }
-  calls?: { botReadShare: number; overCallGraceSeconds: number; nextBatterGraceSeconds: number; reviewGraceSeconds?: number; botIdleMinutes: number; missedInARow: number }
+  calls?: { botReadShare: number; overCallGraceSeconds: number; nextBatterGraceSeconds: number; reviewGraceSeconds?: number; reviewAppealSeconds?: number; botIdleMinutes: number; missedInARow: number }
   breakCalls: BreakCallDef[]
   plans?: { chaseOverrideRRR: number }
   conditions: ConditionsDef[]

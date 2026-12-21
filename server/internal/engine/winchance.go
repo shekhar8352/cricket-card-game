@@ -29,8 +29,8 @@ const WinChanceMethod = "Worked out exactly, not sampled. For every mix of balls
 	"needed, the table holds the chance of winning from there, using this game's own odds for each ball: " +
 	"the batters still to come against the bowlers still to bowl, both sides on balanced plans. It is " +
 	"rebuilt as the match goes on. Before the chase, the batting side's likely final scores are set " +
-	"against that table for the side chasing. A tie counts as half a win. Masterstrokes are never " +
-	"counted. The chase's conditions, such as dew, count from the start of the chase."
+	"against that table for the side chasing. A tie counts as half a win. Masterstrokes and " +
+	"tactic cards are never counted. The chase's conditions, such as dew, count from the start of the chase."
 
 // Settled reports whether a win chance leaves the result as good as decided.
 func Settled(p float64) bool {

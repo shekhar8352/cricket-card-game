@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"os"
 	"strconv"
@@ -315,12 +316,12 @@ func (s *Server) createMatch(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	u := userFrom(r)
 	if body.Mode == "pvp" {
-		m, paired, err := s.Match.CreatePvPMatch(r.Context(), u)
+		m, _, err := s.Match.CreatePvPMatch(r.Context(), u)
 		if err != nil {
 			http.Error(w, err.Error(), 500)
 			return
 		}
-		writeJSON(w, 201, s.matchDTO(r.Context(), m, u, paired))
+		writeJSON(w, 201, s.matchDTO(r.Context(), m, u, true))
 		return
 	}
 	m, err := s.Match.CreateBotMatch(r.Context(), u)
@@ -340,7 +341,7 @@ func (s *Server) myMatches(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r)
 	var out []any
 	for _, m := range ms {
-		out = append(out, s.matchDTO(r.Context(), m, u, true))
+		out = append(out, s.matchDTO(r.Context(), m, u, false))
 	}
 	writeJSON(w, 200, out)
 }
@@ -492,7 +493,9 @@ func matchSeed(m store.MatchRow) any {
 	return m.Seed
 }
 
-func (s *Server) matchDTO(ctx context.Context, m store.MatchRow, viewer store.User, _ bool) map[string]any {
+// matchDTO is a match as the viewer sees it. odds asks for the preview of
+// the coming over, which a list of matches leaves out.
+func (s *Server) matchDTO(ctx context.Context, m store.MatchRow, viewer store.User, odds bool) map[string]any {
 	lus, _ := s.Store.Lineups(ctx, m.ID)
 	bothLocked := true
 	var homeL, awayL *store.LineupRow
@@ -638,25 +641,12 @@ func (s *Server) matchDTO(ctx context.Context, m store.MatchRow, viewer store.Us
 	if m.WinnerUserID != nil {
 		dto["winnerUserId"] = m.WinnerUserID
 	}
-	// Played on calls: the open call, home's win chance after every ball,
-	// and whether the viewer may hand the rest to their captain.
-	dto["flowVersion"] = m.FlowVersion
 	live := liveOf(m)
 	var calls []store.CallRow
 	if live != nil && live.Pending != nil && m.Status == match.StatusAwaitingCall {
 		calls, _ = s.Store.CallsFor(ctx, m.ID, live.Pending.Seq)
 	}
-	dto["pending"] = pendingDTO(m, live, calls, viewer)
-	side := match.SideOf(m, viewer.ID)
-	dto["canFinish"] = live != nil && m.Status == match.StatusAwaitingCall && side != "" && live.Handed[side] == "" && live.CanFinish()
-	dto["captainPlays"] = captainPlays(m, live, viewer)
-	if live != nil {
-		dto["homeWin"] = live.HomeWin
-		dto["botReads"] = append([]match.OverRef{}, live.Reads...)
-		dto["hands"] = handsDTO(live)
-		dto["reviewsLeft"] = reviewsLeftDTO(live)
-		dto["momentum"] = momentumDTO(live)
-	}
+	maps.Copy(dto, liveFields(m, live, calls, viewer, odds))
 	return dto
 }
 

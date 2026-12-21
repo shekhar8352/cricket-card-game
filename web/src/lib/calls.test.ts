@@ -1,5 +1,5 @@
 import {
-  callBody, callCue, callErrorKind, closeCallView, countdownCue, ownCallTimed, handedLine, isOverStart, readSides, resumeIndex, revealSummary, startIndex, waitingLine, opponentTendency, panelMode, playbackDelay, plainChance, revealFor, shownPercent, usesCalls, winChanceAt,
+  APPEAL_MS, REVEAL_CARD_MS, callBody, callCue, callErrorKind, countdownCue, heldMoment, playbackQueue, ownCallTimed, handedLine, isOverStart, readSides, resumeIndex, revealSummary, startIndex, waitingLine, opponentTendency, panelMode, playbackDelay, plainChance, revealFor, shownPercent, usesCalls, winChanceAt,
 } from './calls'
 import type { BallEvent, MatchDTO, PendingCall, PendingReview } from '../types/engine'
 
@@ -68,6 +68,8 @@ function near(actual: number | null, expected: number, what: string) {
     [1, 2, 'attack', 'defend', 'k9', 'Holing out', 'Death yorkers', 'bowl', true], 'read over')
   eq(revealFor(b, [{ innings: 0, over: 2 }]).botRead, false, 'other innings')
   eq(revealFor(b, null).botRead, false, 'no reads')
+  const c = revealFor(ball(0, 1, 0, { batCard: 'pinch_hitter', bowlCard: 'yorker_plan', cardCountered: 'Yorked' }))
+  eq([c.batCard, c.bowlCard, c.cardCountered], ['pinch_hitter', 'yorker_plan', 'Yorked'], 'the cards both sides played')
 }
 
 // The opponent's habit in the role they play now, main match only.
@@ -102,6 +104,8 @@ function near(actual: number | null, expected: number, what: string) {
   eq(callBody(4, { approach: 'attack', stroke: false }), { seq: 4, approach: 'attack' }, 'approach only')
   eq(callBody(4, { field: 'defend', nextBowler: undefined }), { seq: 4, field: 'defend' }, 'last over: no next bowler')
   eq(callBody(4, { field: 'attack', nextBowler: 'k9', stroke: true }), { seq: 4, field: 'attack', nextBowler: 'k9', stroke: true }, 'full bowling call')
+  eq(callBody(7, { approach: 'attack', card: 'dig_in' }), { seq: 7, approach: 'attack', card: 'dig_in' }, 'a call with a card')
+  eq(callBody(7, { approach: 'attack', card: '' }), { seq: 7, approach: 'attack' }, 'no card picked')
   eq(callBody(4, { captain: true }), { seq: 4, captain: true }, 'captain')
   eq(callBody(5, { batter: 'c7' }), { seq: 5, batter: 'c7' }, 'next batter')
 }
@@ -124,6 +128,9 @@ function near(actual: number | null, expected: number, what: string) {
   eq(playbackDelay(same, opens, 2, true), { linger: 750, reveal: 900 }, 'reveal at 2x')
   eq(playbackDelay(same, opens, 1, false), { linger: 1500, reveal: 0 }, 'old flow: no reveal')
   eq(playbackDelay(undefined, opens, 1, true), { linger: 1500, reveal: 1800 }, 'first over')
+  eq(playbackDelay(same, ball(0, 2, 0, { bowlCard: 'yorker_plan' }), 1, true).reveal, 2400, 'a card takes longer to read')
+  eq(playbackDelay(same, ball(0, 2, 0, { batCard: 'dig_in' }), 2, true).reveal, 1200, 'a card at 2x')
+  eq(playbackDelay(same, ball(0, 2, 0, { masterstroke: 'Death yorkers' }), 1, true).reveal, 2400, 'so does a masterstroke')
   eq(playbackDelay(ball(0, 4, 5), ball(1, 0, 0), 1, false), { linger: 5250, reveal: 0 }, 'innings change')
   eq(playbackDelay(ball(0, 1, 2, { outcome: 'four', runs: 4 }), same, 2, false), { linger: 1050, reveal: 0 }, 'four at 2x')
   eq(playbackDelay(same, undefined, 1, true), { linger: 1500, reveal: 0 }, 'nothing next')
@@ -139,10 +146,12 @@ console.log('calls ok')
   eq(readSides('defend', 'attack'), { bat: false, bowl: true }, 'Play safe into Attack: the field read it')
   eq(readSides('defend', 'defend'), { bat: true, bowl: false }, 'Play safe against Protect the rope: the batter read it')
   eq(readSides('attack', 'attack'), { bat: true, bowl: false }, 'Go big against Attack: the batter read it')
-  eq(readSides('balanced', 'defend'), { bat: true, bowl: false }, 'Balanced against Protect the rope: the batter worked the gaps')
-  eq(readSides('balanced', 'attack'), { bat: false, bowl: false }, 'Balanced against Attack: no counter')
-  eq(readSides('balanced', 'balanced'), { bat: false, bowl: false }, 'Balanced against Balanced: no counter')
-  eq(readSides('attack', 'balanced'), { bat: false, bowl: false }, 'into a Balanced field nobody read anything')
+  eq(readSides('balanced', 'defend'), { bat: false, bowl: false }, 'Balanced against Protect the rope: a named counter, but Play safe is the best reply')
+  eq(readSides('balanced', 'attack'), { bat: false, bowl: false }, 'Balanced against Attack: nobody')
+  eq(readSides('defend', 'balanced'), { bat: false, bowl: false }, 'Play safe against Balanced: nobody')
+  eq(readSides('balanced', 'balanced'), { bat: false, bowl: true }, 'Balanced is the best field against Balanced')
+  eq(readSides('attack', 'balanced'), { bat: true, bowl: false }, 'Go big is the best reply to a Balanced field')
+  eq(readSides('attack', undefined), { bat: false, bowl: false }, 'missing field')
   eq(readSides(undefined, 'attack'), { bat: false, bowl: false }, 'missing call')
   console.log('read sides ok')
 }
@@ -199,6 +208,10 @@ console.log('calls ok')
   const rv = { innings: 0, over: 2, approach: 'attack' as const, field: 'defend' as const, bowlerId: 'b', counter: 'Holing out', botRead: true }
   eq(revealSummary(rv, true, 'Sam', true), 'Over 3. You: Go big. Sam: Protect the rope. Holing out. The bot read your captain’s call.', 'reveal, batting, read')
   eq(revealSummary({ ...rv, counter: undefined, botRead: false }, false, 'Sam', false), 'Over 3. You: Protect the rope. Sam: Go big.', 'reveal, bowling')
+  const names: Record<string, string> = { dig_in: 'Dig in', slip_cordon: 'Slip cordon' }
+  const withCards = { innings: 0, over: 1, approach: 'defend' as const, field: 'attack' as const, bowlerId: 'b', botRead: false, batCard: 'dig_in', bowlCard: 'slip_cordon', cardCountered: 'Edged to slip' }
+  eq(revealSummary(withCards, true, 'Sam', false, (c) => names[c ?? ''] ?? ''), 'Over 2. You: Play safe with Dig in. Sam: Attack with Slip cordon. Edged to slip.', 'reveal, with cards')
+  eq(revealSummary({ ...withCards, batCard: undefined, cardCountered: undefined }, false, 'Sam', false, (c) => names[c ?? ''] ?? ''), 'Over 2. You: Attack with Slip cordon. Sam: Play safe.', 'reveal, one card')
   eq(revealSummary({ ...rv, botRead: true }, true, 'Sam', false), 'Over 3. You: Go big. Sam: Protect the rope. Holing out.', 'no bot mark against a person')
   console.log('announce ok')
 }
@@ -237,15 +250,43 @@ console.log('calls ok')
   eq(ownCallTimed(m({ answered: true }, false)), false, 'already answered')
   eq(ownCallTimed({ isBot: false, pending: null } as MatchDTO), false, 'nothing open')
 
-  const view = (o: Partial<PendingReview>) => closeCallView(review(o), 'Roy', 'Khan')
-  eq(view({}), { title: 'Given out lbw', detail: 'Roy, facing Khan. The replay suggests an inside edge.' }, 'out lbw')
-  eq(view({ kind: 'caught_behind', cue: 'no_edge' }), { title: 'Given out caught behind', detail: 'Roy, facing Khan. The replay suggests no edge.' }, 'out caught behind')
-  eq(view({ onFieldOut: false, cue: 'hitting_stumps' }), { title: 'Given not out', detail: 'Your lbw appeal against Roy. The replay suggests it was hitting the stumps.' }, 'lbw turned down')
-  eq(view({ onFieldOut: false, kind: 'caught_behind', cue: 'faint_edge' }), { title: 'Given not out', detail: 'Your caught-behind appeal against Roy. The replay suggests a faint edge.' }, 'caught behind turned down')
-  eq(view({ cue: 'outside_leg' }).detail, 'Roy, facing Khan. The replay suggests it pitched outside leg.', 'pitched outside leg')
-  eq(view({ cue: 'new_cue' }).detail, 'Roy, facing Khan.', 'a cue this page doesn’t know')
-
   eq(callCue('review', p(), 'Sam', true), 'Given out lbw. The replay suggests an inside edge. The umpire’s call stands if time runs out.', 'announced, with the timer against the bot too')
   eq(callCue('review', p({ review: undefined }), 'Sam', true), 'Review the call? The umpire’s call stands if time runs out.', 'no details sent')
+  eq(callCue('waiting', p({ yourTurn: false }), 'Sam', true, undefined, 'Roy'), 'Roy given out lbw. The replay suggests an inside edge. Sam is deciding whether to review.', 'their review: what they are looking at')
+
+  // The ball under review plays last, until it joins the log with its result.
+  const log = [0, 1, 2, 3, 4, 5].map((b) => ball(0, 1, b))
+  const appeal = ball(0, 2, 0, { outcome: 'wicket' })
+  const settled = { ...appeal, outcome: 'dot' as const, review: { kind: 'lbw' as const, onFieldOut: true, cue: 'outside_leg', by: 'home' as const, reviewed: true, overturned: true } }
+  eq(playbackQueue(log, appeal).length, 7, 'the appeal plays after the log')
+  eq(playbackQueue(log, undefined), log, 'nothing under review')
+  eq(playbackQueue([...log, settled], appeal), [...log, settled], 'already settled: it plays once, with its result')
+
+  eq(playbackDelay(log[5], appeal, 1, true).reveal > 0, true, 'an appeal on an over’s first ball comes after the reveal')
+  const six = ball(0, 1, 5, { outcome: 'six', runs: 6 })
+  eq(playbackDelay(six, appeal, 1, true, true), { linger: 0, reveal: 1800 }, 'before an appeal the reveal starts at once: the review’s time is already running')
+  eq(playbackDelay(six, appeal, 1, true).linger, 2550, 'any other over waits for the six')
+  eq(playbackDelay(log[0], log[1], 1, true, true).linger, 1500, 'an appeal later in the over follows the ball before it as usual')
+  eq(playbackDelay(settled, ball(0, 2, 1), 1, true), { linger: 3600, reveal: 0 }, 'then its result holds, with no second reveal')
+  eq(playbackDelay(settled, ball(0, 2, 1), 2, true).linger, 1800, 'result at 2x')
+  const accepted = { ...appeal, outcome: 'dot' as const, review: { ...settled.review, onFieldOut: false, reviewed: false, overturned: false } }
+  eq(playbackDelay(accepted, ball(0, 2, 1), 1, true).linger, 1500, 'an accepted call that stays a dot is a dot')
+  // match.AppealSeconds: what the server's review timer allows before the prompt.
+  eq(REVEAL_CARD_MS + APPEAL_MS <= 5000, true, 'the reveal and the appeal fit in the time allowed')
+
+  // What holds the page before it moves on: the appeal, then a review's result.
+  const queue = playbackQueue(log, appeal)
+  eq(heldMoment(queue, 6, true), null, 'the appeal hasn’t come up yet')
+  eq(heldMoment(queue, 7, true)?.kind, 'appeal', 'the appeal')
+  eq(heldMoment(queue, 7, true)?.ms, 2400, 'the appeal’s time')
+  eq(heldMoment([...log, settled], 7, false)?.kind, 'result', 'the result')
+  eq(heldMoment([...log, settled], 7, false)?.ms, 3600, 'the result’s time')
+  eq(heldMoment(queue, 7, true)?.key === heldMoment([...log, settled], 7, false)?.key, false, 'one ball, two moments')
+  eq(heldMoment([...log, accepted], 7, false), null, 'an accepted call has no result to show')
+  eq(heldMoment(log, 6, false), null, 'an ordinary ball')
+  eq(heldMoment([], 0, false), null, 'no balls')
+
+  eq(startIndex({ ready: true, balls: queue, calls: true, complete: false, ownCallOpen: true }), 7, 'your timer is running: past the appeal, to the prompt')
+  eq(startIndex({ ready: true, balls: queue, calls: true, complete: false, ownCallOpen: false }), 6, 'their review: the appeal plays')
   console.log('review ok')
 }
