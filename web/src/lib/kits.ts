@@ -21,6 +21,3 @@ export function shade(hex: string, amt: number) {
   const r = ch(n >> 16), g = ch((n >> 8) & 255), b = ch(n & 255)
   return `#${((r << 16) | (g << 8) | b).toString(16).padStart(6, '0')}`
 }
-
-/** One made-up skin tone for every made-up face. */
-export const SKIN = '#b57f55'

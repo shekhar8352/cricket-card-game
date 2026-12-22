@@ -6,9 +6,9 @@ import { POSES, jointsOf } from '../../lib/figurePose'
 import { PlayerFigure } from '../card/PlayerFigure'
 import type { BallPhase } from '../../lib/caption'
 
-type FigureCard = Pick<PlayerCard, 'role' | 'bowlType' | 'batHand' | 'country'>
-/** A player whose card is missing: neutral kit, right-handed. */
-const NOBODY: FigureCard = { role: 'BAT', bowlType: 'pace', batHand: 'right', country: '' }
+type FigureCard = Pick<PlayerCard, 'id' | 'role' | 'bowlType' | 'batHand' | 'country'>
+/** A player whose card is missing: neutral kit, right-handed, and as the 3D view makes them look. */
+const nobody = (id: string): FigureCard => ({ id, role: 'BAT', bowlType: 'pace', batHand: 'right', country: '' })
 
 // The scene from behind the bowler, framed from a 200x200 box, for a right-hander: off
 // side on the left, as in ReplayCue. px() turns it round for a left-hander.
@@ -113,7 +113,7 @@ export function CloseUp({ ball, phase, contacted, moving, batter, bowler, keeper
       <g key={key}>
         {/* The keeper, a little to the off side; across to leg for a wide. */}
         <g className="close-slide" style={{ transform: `translateX(${contact === 'wide' && contacted ? (left ? -34 : 34) : 0}px)`, transitionDuration: `${afterMs}ms` }}>
-          <PlayerFigure card={keeper ?? NOBODY} pose="keeper" mirror={left} noBall x={px(80) - 16} y={51} width={32} height={38.4} />
+          <PlayerFigure card={keeper ?? nobody('keeper')} pose="keeper" mirror={left} noBall x={px(80) - 16} y={51} width={32} height={38.4} />
         </g>
 
         <Wicket broken={broken} live={moving} />
@@ -121,13 +121,13 @@ export function CloseUp({ ball, phase, contacted, moving, batter, bowler, keeper
         {/* The batter: a stride down the pitch when stumped, away from the ball when leaving it; walks off once out. */}
         <g style={walkOff(!!out, moving)}>
           <g className="close-slide" style={{ transform: stepOf(contact, contacted, left), transitionDuration: `${afterMs}ms` }}>
-            <PlayerFigure card={batter ?? NOBODY} pose={played ? 'allround' : 'bat'} mirror={!left} x={px(111) - 26} y={45} width={52} height={62.4} />
+            <PlayerFigure card={batter ?? nobody('batter')} pose={played ? 'allround' : 'bat'} mirror={!left} x={px(111) - 26} y={45} width={52} height={62.4} />
           </g>
         </g>
 
         {/* The bowler, who carries the ball until letting it go. */}
         <g className={phase === 'live' && !contacted ? 'close-runup' : undefined} style={{ animationDuration: `${runUpMs}ms` }}>
-          <PlayerFigure card={bowler ?? NOBODY} pose={spin ? 'spin' : 'pace'} noBall mirror={false} x={BOWLER.x} y={BOWLER.y} width={100 * BOWLER.scale} height={120 * BOWLER.scale} />
+          <PlayerFigure card={bowler ?? nobody('bowler')} pose={spin ? 'spin' : 'pace'} noBall mirror={false} x={BOWLER.x} y={BOWLER.y} width={100 * BOWLER.scale} height={120 * BOWLER.scale} />
           {phase === 'live' && !contacted && (
             <circle cx={hand.x} cy={hand.y} r="3.4" fill="#fff" stroke="#0d3b24" strokeWidth="0.6" className="close-in-hand" style={{ animationDuration: `${runUpMs}ms` }} />
           )}

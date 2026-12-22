@@ -69,9 +69,9 @@ const smooth = (p: number) => { const c = Math.min(1, Math.max(0, p)); return c 
 export const THROW_MS = 120
 const THROW = trackOf(PICK_UP, [
   { at: -THROW_MS },
-  { at: -52, hip: { x: 46, y: 71 }, lean: 16, headLean: 14, right: { angle: -72, out: 0.84 }, left: { angle: 96, out: 0.92 } },
-  { at: 0, hip: { x: 50, y: 68 }, lean: 16, headLean: 12, right: { angle: -188, out: 0.98 }, left: { angle: 40, out: 0.8 } },
-  { at: 150, hip: { x: 54, y: 68 }, lean: 34, headLean: 18, right: { angle: -310, out: 0.94 }, left: { angle: -30, out: 0.8 } },
+  { at: -52, hip: { x: 46, y: 71 }, lean: 16, headLean: 14, right: { angle: -72, out: 0.84 }, left: { angle: 96, out: 0.92 }, wrist: -40, roll: 50 },
+  { at: 0, hip: { x: 50, y: 68 }, lean: 16, headLean: 12, right: { angle: -188, out: 0.98 }, left: { angle: 40, out: 0.8 }, roll: 80 },
+  { at: 150, hip: { x: 54, y: 68 }, lean: 34, headLean: 18, right: { angle: -310, out: 0.94 }, left: { angle: -30, out: 0.8 }, wrist: 50, roll: 70 },
   { at: 400, hip: { x: 51, y: 66 }, lean: 18, headLean: 10, right: { angle: -330, out: 0.9 }, left: { angle: 20, out: 0.88 } },
 ])
 /** Milliseconds from letting go. */
