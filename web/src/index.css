@@ -33,10 +33,12 @@ body {
     scroll-behavior: auto !important;
   }
 
-  /* Ends invisible, so at 0.01ms it would never be seen: show it still instead. */
-  .moment-text {
-    animation: none !important;
-  }
+  /* The win bar's swing is movement only; its +12 stays, until the next ball. */
+  .win-swing { display: none; }
+  .win-delta { animation: none !important; }
+  /* Cards stay flat and still. */
+  .game-card .game-card-lift { transform: none !important; }
+  .pc::after { display: none; }
 }
 
 .felt-tray {
@@ -65,16 +67,29 @@ body {
   width: 100%;
   aspect-ratio: 5 / 7;
   border-radius: 14px;
-  transition: transform 200ms ease, box-shadow 200ms ease;
+  /* Settling back. Under the mouse it answers faster, below. */
+  transition: transform 320ms cubic-bezier(0.2, 0.8, 0.3, 1), box-shadow 200ms ease;
 }
 
 .game-card-lift:has(.game-card-flip) {
   perspective: 900px;
 }
 
-.game-card:not(:disabled):hover .game-card-lift {
-  transform: translateY(-6px);
-  box-shadow: 0 16px 28px rgba(15, 23, 42, 0.28);
+/* Picked up by a mouse: it leans away from the pointer (useCardMotion). Focus rings stay on top. */
+@media (hover: hover) {
+  .game-card:not(:disabled):hover .game-card-lift {
+    transform: perspective(700px) translateY(-6px) rotateX(calc(var(--tilt-y, 0) * -7deg)) rotateY(calc(var(--tilt-x, 0) * 9deg));
+  }
+  .game-card[data-tilt]:hover .game-card-lift { transition-duration: 90ms, 200ms; }
+  .game-card:not(:disabled, .is-selected, :focus-visible):hover .game-card-lift {
+    box-shadow: 0 2px 3px rgba(0, 0, 0, 0.35), 0 22px 30px -8px rgba(0, 0, 0, 0.5);
+  }
+}
+
+/* Pressed, by a finger or a mouse. */
+button.game-card:not(:disabled):active .game-card-lift {
+  transform: scale(0.97);
+  transition-duration: 80ms;
 }
 
 .game-card.is-selected .game-card-lift {
@@ -94,11 +109,19 @@ body {
   inset: 0;
   border-radius: inherit;
   transform-style: preserve-3d;
-  transition: transform 280ms ease;
 }
 
+/* Turned over: it comes up off the table, round, and down again. TURN_MS in PlayerCard. */
 .game-card-flip.is-revealed {
   transform: rotateY(180deg);
+  animation: card-turn 620ms cubic-bezier(0.45, 0.05, 0.3, 1);
+}
+
+@keyframes card-turn {
+  from { transform: translateZ(0) rotateX(0deg) rotateY(0deg); }
+  45% { transform: translateZ(110px) rotateX(9deg) rotateY(95deg); }
+  80% { transform: translateZ(22px) rotateX(-2deg) rotateY(186deg); }
+  to { transform: translateZ(0) rotateX(0deg) rotateY(180deg); }
 }
 
 .game-card-face {
@@ -127,32 +150,82 @@ body {
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
 }
 
-/* ---------- FIFA-style player card ---------- */
+/* ---------- Player card ---------- */
 
 .game-card-lift { container-type: inline-size; }
+
+/* A card lying on the table: a hard contact shadow and a soft one. */
+.game-card-lift:has(.pc) { box-shadow: 0 1px 1px rgba(0, 0, 0, 0.45), 0 8px 16px -6px rgba(0, 0, 0, 0.5); }
 
 .pc {
   /* 16em spans the card width, so the whole layout scales with it */
   font-size: 6.25cqw;
   color: var(--ink);
-  box-shadow: inset 0 0 0 0.18em var(--frame), inset 0 0 0 0.32em rgba(0, 0, 0, 0.18);
-  overflow: hidden;
+  /* The cut edge of the stock, then the frame's bevel. */
+  box-shadow: inset 0 0 0 0.12em var(--edge), inset 0 0.22em 0.1em rgba(255, 255, 255, 0.45), inset 0 -0.24em 0.12em rgba(0, 0, 0, 0.3);
 }
 
-.pc-rays {
+/* Ink on fibre: a fine grain over the whole face. */
+.pc::before {
+  content: "";
   position: absolute;
   inset: 0;
-  background:
-    radial-gradient(ellipse 70% 45% at 70% 28%, rgba(255, 255, 255, 0.45), transparent 70%),
-    repeating-conic-gradient(from 200deg at 70% 30%, rgba(255, 255, 255, 0.09) 0deg 6deg, transparent 6deg 14deg);
-  mask-image: linear-gradient(180deg, #000 55%, transparent 80%);
+  z-index: 15;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .9 -.32'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+  opacity: 0.2;
   pointer-events: none;
 }
 
-.pc-rule { height: 0.08em; background: var(--ink); opacity: 0.35; border-radius: 1em; }
+/* The picture, let into the frame. Each rarity plays on its own ground: --sky, --stand and --turf. */
+.pc-art {
+  position: absolute;
+  z-index: 1;
+  left: 4.9em;
+  right: 0.75em;
+  top: 0.75em;
+  height: 11.15em;
+  overflow: hidden;
+  border-radius: 0.7em 0.7em 0.7em 1.6em;
+  background:
+    radial-gradient(ellipse 48% 46% at 50% 48%, var(--halo), transparent 100%),
+    radial-gradient(circle at 12% 9%, var(--lamp) 0 3%, transparent 16%),
+    radial-gradient(circle at 88% 9%, var(--lamp) 0 3%, transparent 16%),
+    linear-gradient(transparent 72.5%, rgba(255, 255, 255, 0.75) 72.5% 73.3%, transparent 73.3%),
+    linear-gradient(transparent 73.3%, var(--turf) 73.3%),
+    radial-gradient(circle, rgba(255, 255, 255, 0.28) 28%, transparent 32%) 0 0 / 0.42em 0.36em,
+    linear-gradient(transparent 56%, var(--stand) 56%),
+    var(--sky);
+}
+.pc-art-tall { height: 15.9em; }
+/* Pressed in: shade under the top edge, light along the bottom one. */
+.pc-art::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0.16em 0.3em rgba(0, 0, 0, 0.5), inset 0 0 0 0.08em rgba(0, 0, 0, 0.35), inset 0 -0.1em 0 rgba(255, 255, 255, 0.35);
+}
+
+/* The two rows of stitching on a cricket ball, in the card's ink. */
+.pc-seam {
+  display: block;
+  height: 0.5em;
+  background: var(--ink);
+  opacity: 0.6;
+  --stitch: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 6 10'%3E%3Cpath d='M1.4 4 4.2 1M1.4 6 4.2 9' stroke='%23000' stroke-width='1.3' stroke-linecap='round'/%3E%3C/svg%3E");
+  -webkit-mask: var(--stitch) center / auto 100% repeat-x;
+  mask: var(--stitch) center / auto 100% repeat-x;
+}
+
+.pc-stock {
+  border-radius: 0.5em;
+  background: var(--stock);
+  box-shadow: inset 0 0.08em 0.18em rgba(0, 0, 0, 0.28), 0 0.06em 0 rgba(255, 255, 255, 0.3);
+}
 .pc-divider { border-color: color-mix(in srgb, var(--ink) 30%, transparent); border-right-width: 0.08em; }
 .pc-hot { color: var(--hot); }
-.pc-name { text-shadow: 0 0.06em 0 rgba(255, 255, 255, 0.25); }
+/* Letters pressed into the metal. */
+.pc-name { text-shadow: 0 0.05em 0 rgba(255, 255, 255, 0.35); }
 .pc-chip {
   padding: 0.15em 0.5em;
   border-radius: 0.5em;
@@ -160,82 +233,101 @@ body {
   max-width: 100%;
 }
 
+/* Bronze: brushed metal; a club ground on a hazy morning. */
 .game-card-front.rarity-Bronze {
   --ink: #2e1806;
   --hot: #7a2e00;
-  --frame: #f3c89a;
+  --edge: #6b3d17;
+  --stock: #f0dbc2;
+  --sky: linear-gradient(#9fb6bd, #ead9bd 60%);
+  --stand: #6f7a5c;
+  --turf: #7f9a4e;
+  --lamp: transparent;
+  --halo: rgba(255, 246, 228, 0.55);
   background:
-    linear-gradient(160deg, rgba(255, 255, 255, 0.35), transparent 35%),
-    linear-gradient(135deg, #e8b27c 0%, #b9773f 38%, #e2a96f 62%, #8a5326 100%);
+    repeating-linear-gradient(96deg, rgba(255, 255, 255, 0.07) 0 1px, transparent 1px 3px, rgba(60, 25, 0, 0.06) 3px 4px),
+    linear-gradient(128deg, #dba26c 0%, #b9773f 30%, #ecc095 48%, #b06f39 70%, #8a5326 100%);
 }
 
+/* Silver: finer brushing; a big ground in daylight. */
 .game-card-front.rarity-Silver {
   --ink: #111827;
   --hot: #0b5d3b;
-  --frame: #f8fafc;
+  --edge: #5d6875;
+  --stock: #f2f4f7;
+  --sky: linear-gradient(#5d9fd3, #cfe4f2 58%);
+  --stand: #46586b;
+  --turf: #4c9a4f;
+  --lamp: transparent;
+  --halo: rgba(255, 255, 255, 0.5);
   background:
-    linear-gradient(160deg, rgba(255, 255, 255, 0.55), transparent 38%),
-    linear-gradient(135deg, #f1f5f9 0%, #a7b0bb 40%, #e5e9ee 62%, #7b8592 100%);
+    repeating-linear-gradient(92deg, rgba(255, 255, 255, 0.16) 0 1px, transparent 1px 3px, rgba(20, 30, 45, 0.05) 3px 4px),
+    linear-gradient(128deg, #e9edf2 0%, #aab4bf 28%, #f8fafc 47%, #a3aeba 70%, #7b8592 100%);
 }
 
+/* Gold: polished foil with an engraved sunburst; evening, lights just on. */
 .game-card-front.rarity-Gold {
   --ink: #2a1c00;
   --hot: #8a1c00;
-  --frame: #fff1b8;
+  --edge: #7d5a06;
+  --stock: #fdf1c6;
+  --sky: linear-gradient(#35507e, #d98a55 44%, #ffd68a 60%);
+  --stand: #3a3550;
+  --turf: #3f8a48;
+  --lamp: #fffbe6;
+  --halo: rgba(255, 240, 200, 0.62);
   background:
-    linear-gradient(160deg, rgba(255, 255, 255, 0.5), transparent 36%),
-    linear-gradient(135deg, #fff0b0 0%, #e2b22c 36%, #fbe08a 60%, #a97a07 100%);
+    repeating-conic-gradient(from 0deg at 64% 30%, rgba(255, 255, 255, 0.16) 0 1.5deg, transparent 1.5deg 5deg),
+    linear-gradient(128deg, #fff0b0 0%, #dba925 26%, #fff3bf 44%, #d9a520 62%, #fbe08a 78%, #a97a07 100%);
 }
 
+/* Legend: holographic foil on black; a night final. */
 .game-card-front.rarity-Legend {
   --ink: #fde68a;
   --hot: #ffffff;
-  --frame: #d4af37;
+  --edge: #d4af37;
+  --stock: rgba(12, 5, 32, 0.72);
+  --sky: linear-gradient(#0b0820, #3a2180 58%);
+  --stand: #1b1140;
+  --turf: #1f7a4a;
+  --lamp: #ffffff;
+  --halo: rgba(196, 170, 255, 0.75);
   background:
-    radial-gradient(ellipse 80% 50% at 70% 25%, rgba(167, 139, 250, 0.55), transparent 70%),
+    linear-gradient(118deg, transparent 8%, rgba(94, 234, 212, 0.34) 20%, rgba(129, 140, 248, 0.36) 31%, rgba(244, 114, 182, 0.36) 42%, rgba(253, 224, 71, 0.26) 52%, transparent 64%, rgba(94, 234, 212, 0.26) 80%, rgba(192, 132, 252, 0.36) 92%),
+    repeating-linear-gradient(60deg, rgba(255, 255, 255, 0.05) 0 2px, transparent 2px 7px),
     linear-gradient(150deg, #2a1360 0%, #120826 55%, #3b1d78 100%);
 }
 
-.game-card-front.rarity-Legend .pc-name { text-shadow: 0 0 0.6em rgba(253, 230, 138, 0.45); }
+.game-card-front.rarity-Legend .pc-name { text-shadow: 0 0.06em 0.12em rgba(0, 0, 0, 0.7); }
 
-.game-card-front.rarity-Gold::before,
-.game-card-front.rarity-Legend::before {
+/* Weaker than the selected and focus rings, which replace it. */
+:where(.game-card.is-legend) .game-card-lift:has(.pc) {
+  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.45), 0 8px 16px -6px rgba(0, 0, 0, 0.5), 0 0 18px rgba(167, 139, 250, 0.32);
+}
+
+/* A card that turns over carries its shadow round with it. A Legend's glow waits until you can see the face. */
+.game-card-lift:has(.game-card-flip) { box-shadow: none; }
+.game-card-flip { box-shadow: 0 1px 1px rgba(0, 0, 0, 0.45), 0 8px 16px -6px rgba(0, 0, 0, 0.5); }
+:where(.game-card.is-legend) .game-card-flip.is-revealed {
+  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.45), 0 8px 16px -6px rgba(0, 0, 0, 0.5), 0 0 18px rgba(167, 139, 250, 0.32);
+  transition: box-shadow 240ms ease 420ms;
+}
+
+/* The light on the foil: a sheet wider than the card that slides as the card tilts, seen only while it is held. */
+.pc::after {
   content: "";
   position: absolute;
-  inset: 0;
-  background: linear-gradient(125deg, transparent 20%, rgba(255, 255, 255, 0.16) 35%, transparent 45%, rgba(255, 255, 255, 0.1) 60%, transparent 70%);
-  background-size: 250% 250%;
-  animation: foil 5s linear infinite;
-  pointer-events: none;
-  mix-blend-mode: screen;
-}
-
-.game-card.is-legend .game-card-lift {
-  box-shadow: 0 0 22px rgba(167, 139, 250, 0.45);
-}
-
-.game-card.is-gold .game-card-lift {
-  box-shadow: 0 0 18px rgba(255, 196, 61, 0.35);
-}
-
-@keyframes foil {
-  from { background-position: 0% 0%; }
-  to { background-position: 250% 250%; }
-}
-
-.game-card-front::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(115deg, transparent 38%, rgba(255, 255, 255, 0.28) 50%, transparent 62%);
-  transform: translateX(-130%);
-  transition: transform 280ms ease;
+  z-index: 5; /* over the metal and the picture, under the print */
+  inset: -60%;
+  background: var(--shine, linear-gradient(115deg, transparent 42%, rgba(255, 255, 255, 0.3) 50%, transparent 58%));
+  opacity: 0;
+  transform: translate(calc(var(--tilt-x, 0) * 26%), calc(var(--tilt-y, 0) * 16%));
+  transition: opacity 240ms ease, transform 90ms ease-out;
   pointer-events: none;
 }
-
-.game-card:not(:disabled):hover .game-card-front::after {
-  transform: translateX(130%);
-}
+.pc.rarity-Gold { --shine: linear-gradient(115deg, transparent 36%, rgba(255, 246, 200, 0.28) 44%, rgba(255, 255, 255, 0.5) 50%, rgba(255, 226, 130, 0.28) 56%, transparent 64%); }
+.pc.rarity-Legend { --shine: linear-gradient(115deg, transparent 28%, rgba(94, 234, 212, 0.3) 37%, rgba(129, 140, 248, 0.32) 44%, rgba(255, 255, 255, 0.42) 50%, rgba(244, 114, 182, 0.32) 56%, rgba(253, 224, 71, 0.26) 63%, transparent 72%); }
+.game-card[data-tilt]:not(:disabled):hover .pc::after { opacity: 0.8; }
 
 .game-card-back {
   background-color: #14532d;
@@ -270,6 +362,17 @@ body {
   font-size: 1.25rem;
   font-weight: 700;
 }
+
+/* Call cards on the pitch: turned over by their width, the reader's lifted, the lines under them landing. */
+@keyframes call-turn-out { to { transform: scaleX(0); } }
+@keyframes call-turn-in { from { transform: scaleX(0); } }
+@keyframes call-lift { to { transform: translateY(-0.5rem); } }
+@keyframes call-line-in { from { opacity: 0; transform: translateY(0.5rem); } }
+.call-turn-out { animation: call-turn-out var(--half) ease-in var(--at) both; }
+.call-turn-in { animation: call-turn-in var(--half) ease-out calc(var(--at) + var(--half)) both; }
+.call-lift { animation: call-lift var(--beat) ease-out var(--at) both; }
+.call-line { animation: call-line-in var(--beat) ease-out var(--at) both; }
+.card-back { background-image: repeating-linear-gradient(135deg, rgb(255 255 255 / 0.07) 0 0.375rem, transparent 0.375rem 0.75rem); }
 
 @keyframes card-deal {
   from { opacity: 0; transform: translateY(12px); }
@@ -375,6 +478,30 @@ body {
   100% { box-shadow: 0 0 0 10px rgba(255, 77, 77, 0); }
 }
 
+/* The live match on one screen. usePitchRoom writes how far down the pitch
+   starts (--above) and how tall the open call is (--tray, 0 when none is); the
+   pitch takes what is left, never under 160px, and the call scrolls inside itself. */
+.live-page {
+  --below: 6rem; /* the playback controls and this over's balls */
+}
+.pitch-room {
+  width: max(160px, min(100%, 28rem, 100svh - var(--above, 0px) - var(--below)));
+  margin-inline: auto;
+  transition: width 240ms ease-out;
+}
+.call-tray {
+  max-height: max(11rem, 100svh - var(--above, 0px));
+}
+@media (width < 64rem) {
+  .live-page {
+    --below: max(6rem, var(--tray, 0px) + 0.625rem);
+    padding-bottom: var(--tray, 0px);
+  }
+  .call-tray {
+    max-height: max(11rem, 100svh - var(--above, 0px) - 160px - 0.625rem);
+  }
+}
+
 .scorebug {
   background:
     linear-gradient(90deg, rgba(255, 255, 255, 0.06), transparent 40%),
@@ -392,29 +519,50 @@ body {
   z-index: 5;
 }
 
-.moment-text {
+/* Away from the ball: over the lower or the upper part of the picture. */
+.moment-low { align-items: end; padding-bottom: 7%; }
+/* Below the row of trait chips at the top of the pitch. */
+.moment-high { align-items: start; padding-top: max(7%, 2.5rem); }
+
+/* A big moment: a dark card in both themes, left-aligned beside its good-or-bad edge. */
+.moment-card {
+  max-width: min(20rem, calc(100% - 1.5rem));
+  padding: 0.55rem 1rem 0.65rem 0.85rem;
+  border-left: 4px solid transparent;
+  border-radius: 16px;
+  background: rgba(0, 0, 0, 0.75);
+  color: #fff;
+  text-align: left;
+  box-shadow: 0 12px 32px -14px rgba(0, 0, 0, 0.7);
+}
+.moment-good { border-left-color: var(--success); }
+.moment-bad { border-left-color: var(--wicket); }
+.moment-title {
   font-family: "Barlow Condensed", Barlow, sans-serif;
   font-weight: 700;
-  font-size: clamp(3rem, 12vw, 6.5rem);
-  letter-spacing: 0.02em;
+  font-size: clamp(2rem, 9vw, 3.5rem);
   line-height: 1;
-  padding: 0.15em 0.45em;
-  border-radius: 18px;
-  transform: skewX(-8deg);
-  animation: moment-burst 1.3s cubic-bezier(.2, .9, .3, 1.2) forwards;
 }
+.moment-line { margin-top: 0.3rem; font-size: 1rem; font-weight: 600; line-height: 1.3; }
+.moment-who { margin-top: 0.15rem; font-size: 1rem; line-height: 1.3; color: rgba(255, 255, 255, 0.82); }
 
-.moment-four { background: linear-gradient(135deg, #12b76a, #067647); color: #fff; box-shadow: 0 0 60px rgba(18, 183, 106, 0.7); }
-.moment-six { background: linear-gradient(135deg, #8b5cf6, #5b21b6); color: #fff; box-shadow: 0 0 60px rgba(139, 92, 246, 0.75); }
-.moment-wicket { background: linear-gradient(135deg, #ef4444, #991b1b); color: #fff; box-shadow: 0 0 60px rgba(239, 68, 68, 0.75); }
-.moment-drop { background: linear-gradient(135deg, #f59e0b, #b45309); color: #1a1205; box-shadow: 0 0 50px rgba(245, 158, 11, 0.6); }
+/* Each kind comes in its own way, in 200 ms or less. */
+.moment-in-four { animation: moment-up 180ms ease-out both; }
+.moment-in-six { animation: moment-rise 200ms cubic-bezier(.2, .8, .3, 1) both; }
+.moment-in-wicket { animation: moment-slam 120ms cubic-bezier(.3, .7, .4, 1) both; }
+.moment-in-drop { animation: moment-shake 200ms ease-in-out both; }
+.moment-in-appeal, .moment-in-review, .moment-in-innings, .moment-in-tie, .moment-in-result { animation: moment-fade 200ms ease-out both; }
 
-@keyframes moment-burst {
-  0% { opacity: 0; transform: skewX(-8deg) scale(0.4); }
-  18% { opacity: 1; transform: skewX(-8deg) scale(1.12); }
-  30% { transform: skewX(-8deg) scale(1); }
-  78% { opacity: 1; transform: skewX(-8deg) scale(1); }
-  100% { opacity: 0; transform: skewX(-8deg) scale(1.05) translateY(-10px); }
+@keyframes moment-up { from { opacity: 0; transform: translateY(12px); } }
+@keyframes moment-rise { from { opacity: 0; transform: translateY(28px) scale(0.9); } }
+@keyframes moment-slam { from { opacity: 0; transform: translateY(-16px); } }
+@keyframes moment-fade { from { opacity: 0; transform: scale(0.96); } }
+@keyframes moment-shake {
+  0%, 100% { transform: none; }
+  12.5% { transform: translateX(-4px); }
+  37.5% { transform: translateX(4px); }
+  62.5% { transform: translateX(-4px); }
+  87.5% { transform: translateX(4px); }
 }
 
 .ball-chip {
@@ -439,14 +587,100 @@ body {
 .ball-extra { background: rgba(255, 138, 42, 0.18); color: var(--extras); }
 .ball-empty { border: 2px dashed var(--border); color: transparent; }
 
+/* The field from above (FieldSvg). Durations and delays come from lib/ballScene, inline. */
 .field-ball {
   offset-rotate: 0deg;
-  animation: field-travel 650ms ease-out forwards;
+  animation: field-travel cubic-bezier(0.2, 0.6, 0.4, 1) both;
+}
+/* In the air: leaves the bat fast, hangs, then drops. */
+.field-lofted { animation-timing-function: cubic-bezier(0.25, 0.45, 0.6, 0.85); }
+.field-rise { animation: field-rise ease-in-out both; }
+/* To the fielder, a moment to pick it up, then in to the stumps. */
+.field-throw { animation-name: field-throw; animation-timing-function: linear; }
+.field-delivery { offset-rotate: 0deg; animation: field-delivery linear both; }
+.field-runup { animation: field-runup ease-in both; }
+.field-run { animation: field-run linear alternate both; }
+.field-trail { animation: field-settle 200ms ease-out both; }
+.field-spill { animation: field-spill 300ms ease-out both; }
+
+/* The win bar: the part the last ball moved fades out; its +12 holds, then fades. */
+.win-swing { animation: win-swing 1200ms ease-out both; }
+.win-delta { animation: win-delta 1500ms ease-out both; }
+@keyframes win-swing { from { opacity: 1; } to { opacity: 0; } }
+@keyframes win-delta { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
+.field-rope { animation: field-rope 500ms ease-in-out 2 both; }
+
+/* The delivery from behind the bowler (CloseUp). */
+.close-runup { animation: close-runup cubic-bezier(0.4, 0, 0.7, 1) both; transform-origin: 58px 188px; }
+.close-in-hand { animation: close-in-hand linear forwards; }
+.close-delivery { offset-rotate: 0deg; animation: field-delivery linear both; }
+.close-away { animation: close-away linear both; }
+.close-impact { animation: close-impact 220ms ease-out both; transform-box: fill-box; transform-origin: center; }
+.close-drop { animation: close-drop 420ms cubic-bezier(0.5, 0, 0.8, 0.6) both; }
+.close-slide { transition: transform ease-out; }
+
+@keyframes close-runup {
+  0% { transform: translate(-9px, 40px) scale(1.16); }
+  40% { transform: translate(-6px, 20px) scale(1.09); }
+  60% { transform: translate(-4px, 17px) scale(1.06); }
+  100% { transform: none; }
+}
+@keyframes close-in-hand {
+  0%, 99% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@keyframes close-away {
+  from { transform: none; }
+  to { transform: scale(0.7); }
+}
+@keyframes close-impact {
+  from { opacity: 0.9; transform: scale(0.2); }
+  to { opacity: 0; transform: scale(1.5); }
+}
+@keyframes close-drop {
+  0% { transform: none; }
+  70% { transform: translate(5px, 26px); }
+  85% { transform: translate(7px, 20px); }
+  100% { transform: translate(9px, 26px); }
 }
 
 @keyframes field-travel {
   from { offset-distance: 0%; }
   to { offset-distance: 100%; }
+}
+@keyframes field-throw {
+  0% { offset-distance: 0%; }
+  50%, 62% { offset-distance: var(--pickup); }
+  97%, 100% { offset-distance: 100%; }
+}
+@keyframes field-delivery {
+  0% { offset-distance: 0%; opacity: 0; }
+  1% { opacity: 1; }
+  100% { offset-distance: 100%; opacity: 1; }
+}
+@keyframes field-rise {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.8); }
+}
+@keyframes field-runup {
+  from { transform: translateY(20px); }
+  to { transform: none; }
+}
+@keyframes field-spill {
+  0%, 100% { transform: none; }
+  40% { transform: translateY(-6px); }
+}
+@keyframes field-run {
+  from { transform: none; }
+  to { transform: translateY(var(--run)); }
+}
+@keyframes field-settle {
+  from { opacity: 0; }
+  to { opacity: 0.9; }
+}
+@keyframes field-rope {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
 }
 
 .meter-track { background: rgba(148, 163, 184, 0.2); }

@@ -3,8 +3,8 @@ import { motion, useReducedMotion } from 'framer-motion'
 import { api } from '../../api/client'
 import { Button } from '../ui/button'
 import { ROLE_LABEL } from '../../lib/labels'
-import { callErrorKind, handedLine, waitingLine, type PanelMode } from '../../lib/calls'
-import type { EngineModel, MatchDTO, PlayerCard } from '../../types/engine'
+import { callErrorKind, handedLine, waitingLine, type PanelMode, type SentCall } from '../../lib/calls'
+import type { Approach, EngineModel, FieldPlan, MatchDTO, PlayerCard } from '../../types/engine'
 import { Actions, CallTimer, Header } from './callParts'
 import { OverCall } from './OverCall'
 import { ReviewCall } from './ReviewCall'
@@ -23,43 +23,44 @@ export interface CallPanelProps {
   tendency: string
   /** next: the match the server sent back; none: refetch it. */
   onDone: (next?: MatchDTO) => void
+  /** Called with the tray's height as it changes, and with 0 once it closes, so the pitch can take the rest. */
+  onHeight: (px: number) => void
+  /** How you bat or your field, each time you tap one, so the pitch can show it. */
+  onPick?: (picked: { approach?: Approach; field?: FieldPlan }) => void
+  /** Your over call as you lock it in, so the pitch can show it; null when it failed to send. */
+  onSent?: (sent: SentCall | null) => void
 }
 
-/** The open call, docked at the bottom of the screen like a broadcast lower third. */
+/** The open call: a tray along the bottom of the screen, or the top of the right column from 1024 px. */
 export function CallPanel(props: CallPanelProps) {
-  const { m, mode, onDone } = props
+  const { m, mode, onDone, onHeight } = props
   const reduce = useReducedMotion()
   const ref = useRef<HTMLElement>(null)
-  const [height, setHeight] = useState(0)
   useEffect(() => {
     const el = ref.current
     if (!el) return
-    const ro = new ResizeObserver(() => setHeight(el.offsetHeight))
+    const ro = new ResizeObserver(() => onHeight(Math.ceil(el.getBoundingClientRect().height)))
     ro.observe(el)
-    return () => ro.disconnect()
-  }, [])
+    return () => { ro.disconnect(); onHeight(0) }
+  }, [onHeight])
 
   return (
-    <>
-      {/* Keeps the end of the page scrollable clear of the docked panel. */}
-      <div aria-hidden style={{ height }} />
-      <motion.section
-        ref={ref}
-        aria-label="Your call"
-        initial={reduce ? false : { y: 48, opacity: 0 }}
-        animate={{ y: 0, opacity: 1 }}
-        transition={{ duration: 0.2, ease: 'easeOut' }}
-        className="fixed bottom-0 inset-x-0 md:left-60 z-30 px-2 sm:px-4"
-      >
-        <div className="mx-auto max-w-3xl glass rounded-t-2xl border-t-2 border-x border-cta border-x-border shadow-[0_-12px_32px_rgba(0,0,0,0.25)] max-h-[70svh] overflow-y-auto scroll-pb-32 p-3 sm:p-4 [--panel-pb:max(0.75rem,env(safe-area-inset-bottom))] pb-[var(--panel-pb)] sm:pb-[var(--panel-pb)] space-y-3">
-          {mode === 'over' && <OverCall {...props} />}
-          {mode === 'batter' && <BatterCall {...props} />}
-          {mode === 'review' && <ReviewCall {...props} />}
-          {mode === 'waiting' && <Waiting {...props} />}
-          {m.canFinish && <FinishMatch m={m} onDone={onDone} />}
-        </div>
-      </motion.section>
-    </>
+    <motion.section
+      ref={ref}
+      aria-label="Your call"
+      initial={reduce ? false : { y: 48, opacity: 0 }}
+      animate={{ y: 0, opacity: 1 }}
+      transition={{ duration: 0.2, ease: 'easeOut' }}
+      className="fixed bottom-0 inset-x-0 z-30 md:left-60 md:px-4 lg:static lg:z-auto lg:px-0"
+    >
+      <div className="call-tray mx-auto max-w-3xl bg-card rounded-t-2xl border-t-2 border-cta shadow-[0_-12px_32px_rgba(0,0,0,0.25)] lg:rounded-2xl lg:border-2 lg:shadow-none overflow-y-auto overscroll-contain scroll-pb-32 p-3 [--panel-pb:max(0.75rem,env(safe-area-inset-bottom))] pb-[var(--panel-pb)] space-y-2">
+        {mode === 'over' && <OverCall {...props} />}
+        {mode === 'batter' && <BatterCall {...props} />}
+        {mode === 'review' && <ReviewCall {...props} />}
+        {mode === 'waiting' && <Waiting {...props} />}
+        {m.canFinish && <FinishMatch m={m} onDone={onDone} />}
+      </div>
+    </motion.section>
   )
 }
 
@@ -70,7 +71,7 @@ function BatterCall({ m, cards, outBatterId, onDone }: CallPanelProps) {
   return (
     <>
       <Header title="Pick your next batter" detail={`${out ? `${out} is out. ` : ''}Tap a batter to send them in.`} m={m} />
-      <ol className="grid sm:grid-cols-2 gap-2">
+      <ol className="grid grid-cols-2 gap-2">
         {(p.batters ?? []).map((id, i) => {
           const c = cards.get(id)
           return (
@@ -79,13 +80,12 @@ function BatterCall({ m, cards, outBatterId, onDone }: CallPanelProps) {
                 type="button"
                 disabled={busy}
                 onClick={() => send({ batter: id })}
-                className="w-full flex items-center justify-between gap-2 rounded-xl border-2 border-border px-3 min-h-12 text-left cursor-pointer hover:border-cta hover:bg-cta/10 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                className="h-full w-full rounded-xl border-2 border-border px-3 py-1.5 min-h-12 text-left leading-tight cursor-pointer hover:border-cta hover:bg-cta/10 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
-                <span className="min-w-0">
-                  <span className="block font-semibold truncate">{c?.name ?? 'Batter'}</span>
-                  <span className="block text-xs text-muted">{c ? ROLE_LABEL[c.role] : ''}</span>
+                <span className="block font-semibold truncate">{c?.name ?? 'Batter'}</span>
+                <span className="block text-xs text-muted">
+                  {c ? ROLE_LABEL[c.role] : ''}{i === 0 && <span className="font-semibold text-amber-700 dark:text-cta"> Next in order</span>}
                 </span>
-                {i === 0 && <span className="shrink-0 rounded-md bg-cta/15 px-2 py-0.5 text-xs font-semibold text-amber-700 dark:text-cta">Next in order</span>}
               </button>
             </li>
           )
@@ -138,7 +138,7 @@ export function FinishMatch({ m, onDone }: { m: MatchDTO; onDone: (next?: MatchD
   if (!open) {
     return (
       <div className="flex justify-end">
-        <button type="button" onClick={() => setOpen(true)} className="text-sm font-semibold text-muted underline underline-offset-4 cursor-pointer hover:text-fg min-h-9 px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded">
+        <button type="button" onClick={() => setOpen(true)} className="text-sm font-semibold text-muted underline underline-offset-4 cursor-pointer hover:text-fg min-h-11 px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded">
           Finish the match
         </button>
       </div>

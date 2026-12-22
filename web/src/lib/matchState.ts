@@ -4,6 +4,8 @@ export const OVERS = 5
 export const BALLS_PER_OVER = 6
 export const MAX_BALLS = OVERS * BALLS_PER_OVER
 export const MAX_WICKETS = 6
+/** A Super Over: one over a side, two wickets. */
+export const SUPER_OVER_WICKETS = 2
 /** Rough runs-per-ball for an average lineup in this engine, used for projections. */
 const RUNS_PER_BALL = 1.4
 /** Typical first-innings total for two average sides on a balanced pitch (engine-measured). */
@@ -307,6 +309,27 @@ export function situation(state: LiveState, shown: BallEvent[], name: (id: strin
   }
 }
 
+/** Whether the side that batted first is batting. In the Super Over (innings 2 and 3) it goes in second. */
+export function battedFirstBats(innings: number): boolean {
+  return innings === 0 || innings === 3
+}
+
+/** A situation's tone is the batting side's: good for them is bad for you when you bowl. */
+export function toneForYou(tone: Situation['tone'], youBat: boolean): Situation['tone'] {
+  if (youBat) return tone
+  return tone === 'good' ? 'bad' : tone === 'bad' ? 'good' : tone
+}
+
+/** A batter's figures in an innings, zeros before their first ball. */
+export function batLine(st: InningsState | undefined, id: string): BatLine {
+  return st?.batters.get(id) ?? { id, runs: 0, balls: 0, fours: 0, sixes: 0, out: false }
+}
+
+/** A bowler's figures in an innings, zeros before their first ball. */
+export function bowlLine(st: InningsState | undefined, id: string): BowlLine {
+  return st?.bowlers.get(id) ?? { id, balls: 0, runs: 0, wickets: 0, dots: 0 }
+}
+
 /** Strip the legacy "0.3 " ball prefix older commentary carried. */
 export function cleanCommentary(text: string) {
   return text.replace(/^\d+\.\d+\s+/, '')
@@ -321,4 +344,39 @@ export function ballChip(b: BallEvent): { t: string; label: string; cls: string 
   if (b.outcome === 'bye') return { t: `${b.runs}b`, label: `${b.runs} byes`, cls: 'ball-extra' }
   if (b.runs === 0) return { t: '•', label: 'dot ball', cls: 'ball-dot' }
   return { t: String(b.runs), label: `${b.runs} run${b.runs === 1 ? '' : 's'}`, cls: 'ball-run' }
+}
+
+/** Where the match stands, in a few words. needed: runs still to get. */
+export function targetLine(s: { chasing: boolean; needed: number; ballsLeft: number; ballsBowled: number; projected: number }): string {
+  if (!s.chasing) return s.ballsBowled > 0 ? `Projected ${s.projected}` : 'First innings'
+  if (s.needed <= 0) return 'Target reached'
+  if (s.ballsLeft > 0) return `Need ${s.needed} off ${s.ballsLeft}`
+  return s.needed === 1 ? 'Scores level' : `${s.needed - 1} short`
+}
+
+/** targetLine for a chase. st: the chasing innings, undefined before its first ball. */
+export function chaseLine(target: number, st: Pick<InningsState, 'runs' | 'wickets' | 'legalBalls'> | undefined, superOver = false): string {
+  const { runs, wickets, legalBalls } = st ?? { runs: 0, wickets: 0, legalBalls: 0 }
+  const allOut = wickets >= (superOver ? SUPER_OVER_WICKETS : MAX_WICKETS)
+  const balls = superOver ? BALLS_PER_OVER : MAX_BALLS
+  return targetLine({ chasing: true, needed: target - runs, ballsLeft: allOut ? 0 : balls - legalBalls, ballsBowled: legalBalls, projected: 0 })
+}
+
+/**
+ * The last over, at the foot of the field: `Last over: need 9 off 4` in a chase, `Last over: 52/3` batting first.
+ * '' before the over's first ball and once the innings is over. target: the chase's; none batting first.
+ */
+export function lastOverLine(st: Pick<InningsState, 'runs' | 'wickets' | 'legalBalls'> | undefined, target?: number): string {
+  if (!st || st.legalBalls < MAX_BALLS - BALLS_PER_OVER || st.legalBalls >= MAX_BALLS || st.wickets >= MAX_WICKETS) return ''
+  if (target === undefined) return `Last over: ${st.runs}/${st.wickets}`
+  if (st.runs >= target) return ''
+  const line = chaseLine(target, st)
+  return `Last over: ${line[0].toLowerCase()}${line.slice(1)}`
+}
+
+/** Who stood out in an innings: `Top score: Sharma 34 (18). Best bowling: Bumrah 2/11.` Best bowling only once someone took a wicket. */
+export function standouts(inn: InningsState, name: (id: string) => string): string {
+  const top = [...inn.batters.values()].filter((b) => b.balls > 0).sort((a, b) => b.runs - a.runs || a.balls - b.balls)[0]
+  const best = [...inn.bowlers.values()].filter((b) => b.wickets > 0).sort((a, b) => b.wickets - a.wickets || a.runs - b.runs)[0]
+  return [top && `Top score: ${name(top.id)} ${top.runs} (${top.balls}).`, best && `Best bowling: ${name(best.id)} ${best.wickets}/${best.runs}.`].filter(Boolean).join(' ')
 }

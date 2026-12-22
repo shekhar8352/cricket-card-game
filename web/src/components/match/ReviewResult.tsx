@@ -1,24 +1,26 @@
-import { motion, useReducedMotion } from 'framer-motion'
-import { Check, X } from 'lucide-react'
-import { cn } from '../../lib/cn'
+import type { BallEvent } from '../../types/engine'
+import { replayMoment, verdictMoment } from '../../lib/moments'
+import { MomentCard } from './MomentCard'
+import { ReplayCue } from './ReplayCue'
 
-/** What a review came to, over the field. Read out by the page's live region. */
-export function ReviewResult({ title, detail, good }: { title: string; detail: string; good: boolean }) {
-  const reduce = useReducedMotion()
-  const Icon = good ? Check : X
-  return (
-    <div className="absolute inset-0 z-10 grid place-items-center px-3 pointer-events-none" aria-hidden>
-      <motion.div
-        initial={reduce ? false : { opacity: 0, scale: 0.92 }}
-        animate={{ opacity: 1, scale: 1 }}
-        transition={{ duration: 0.25, ease: 'easeOut' }}
-        className={cn('w-full max-w-xs rounded-2xl border-2 bg-[var(--card-bg)] p-4 text-center shadow-xl', good ? 'border-success' : 'border-wicket')}
-      >
-        <p className="flex items-center justify-center gap-2 font-display text-3xl font-bold leading-none">
-          <Icon size={26} strokeWidth={3} className={cn('shrink-0', good ? 'text-success' : 'text-wicket')} /> {title}
-        </p>
-        <p className="mt-2 text-sm leading-snug">{detail}</p>
-      </motion.div>
-    </div>
-  )
+/**
+ * What a review came to, over the field: the replay while replaying (the page keeps the pitch as it was
+ * under review meanwhile), then the verdict. Still, one card says both for the whole time.
+ * Read out by the page's live region.
+ */
+export function ReviewResult({ ball, result, replaying, at, still }: {
+  ball: BallEvent
+  result: { title: string; detail: string; good: boolean }
+  replaying: boolean
+  at: 'high' | 'low'
+  still: boolean
+}) {
+  const replay = replayMoment(ball)
+  const verdict = verdictMoment(ball, result)
+  const drawing = ball.review && <ReplayCue cue={ball.review.cue} className="mb-2 w-44 max-w-full" />
+  if (replay && still) {
+    return <MomentCard moment={{ ...verdict, line: replay.line, who: verdict.line }} at={at} still>{drawing}</MomentCard>
+  }
+  if (replay && replaying) return <MomentCard key={replay.key} moment={replay} at={at} still={still}>{drawing}</MomentCard>
+  return <MomentCard key={verdict.key} moment={verdict} at={at} still={still} />
 }

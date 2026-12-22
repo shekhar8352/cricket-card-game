@@ -1,5 +1,7 @@
 import type { Approach, BallEvent, CallBody, FieldPlan, MatchDTO, OverRef, PendingCall } from '../types/engine'
+import { ballTiming } from './ballScene'
 import { bestApproachVs, bestFieldVs } from './captaincy'
+import { OVERS } from './matchState'
 import { closeCallView } from './reviews'
 import { APPROACH, FIELD } from './strategy'
 
@@ -33,9 +35,21 @@ export function winChanceAt(homeWin: number[] | null | undefined, shownCount: nu
   return youAreHome ? h : 1 - h
 }
 
+/** How far the last ball moved your chance to win, in points; shown from 5 either way. null or undefined: not known. */
+export function winSwing(before: number | null | undefined, after: number | null | undefined): { delta: number; show: boolean } {
+  if (before == null || after == null) return { delta: 0, show: false }
+  const delta = after - before
+  return { delta, show: Math.abs(delta) >= 5 }
+}
+
 /** The first ball of an over, wides and no-balls included. */
 export function isOverStart(prev: BallEvent | undefined, b: BallEvent): boolean {
   return !prev || prev.innings !== b.innings || prev.over !== b.over
+}
+
+/** The match goes from its first innings to the chase. The turns of a Super Over have no break. */
+export function isInningsBreak(last: BallEvent | undefined, next: BallEvent | undefined): boolean {
+  return last?.innings === 0 && next?.innings === 1
 }
 
 /** Both sides' calls for an over, as shown before its first ball. */
@@ -96,6 +110,36 @@ export function opponentTendency(
 
 export type PanelMode = 'none' | 'over' | 'batter' | 'review' | 'waiting'
 
+/** What the pitch shows while you make an over's call: your side of it, never theirs. */
+export interface CallPreview { youBat: boolean; approach?: Approach; field?: FieldPlan; powerplay: boolean; strikerId?: string }
+
+/**
+ * The preview for an over call, open or sent and waiting; null for any other call. picked: while waiting,
+ * only what you sent, so a reload or your captain's call draws nothing of yours. powerplayOvers: from the engine model.
+ */
+export function previewFor(p: PendingCall | undefined, mode: PanelMode, youBat: boolean, picked: { approach?: Approach; field?: FieldPlan }, powerplayOvers: number): CallPreview | null {
+  if (!p || p.kind !== 'over' || (mode !== 'over' && mode !== 'waiting')) return null
+  if (mode === 'waiting' && !(youBat ? picked.approach : picked.field)) return null
+  const powerplay = p.innings < 2 && p.over < powerplayOvers
+  return youBat
+    ? { youBat, approach: picked.approach, powerplay, strikerId: p.striker }
+    : { youBat, field: picked.field, powerplay, strikerId: p.striker }
+}
+
+/** Your over call as you locked it in, kept by the page until its over starts. from: where it lay in the tray, on screen. */
+export interface SentCall { innings: number; over: number; youBat: boolean; captain: boolean; approach?: Approach; field?: FieldPlan; card?: string; stroke?: string; from?: { x: number; y: number } }
+
+/**
+ * Which call cards lie on the pitch: yours once it is in, both at the reveal, none once the over is under way.
+ * sent: only until a ball of its over has played (the page drops it then), whatever call the server has open since.
+ */
+export function cardsOnPitch(o: { sent: SentCall | null; pending?: PendingCall | null; reveal: RevealView | null; ballInPlay: boolean }): 'none' | 'locked' | 'reveal' {
+  if (o.reveal) return 'reveal'
+  if (o.ballInPlay) return 'none'
+  if (o.sent) return 'locked'
+  return o.pending?.kind === 'over' && o.pending.answered ? 'locked' : 'none'
+}
+
 /** What the docked call panel shows once the known balls have played. */
 export function panelMode(m: Pick<MatchDTO, 'flowVersion' | 'status' | 'pending'>, playbackDone: boolean): PanelMode {
   const p = m.pending
@@ -139,10 +183,19 @@ export function callErrorKind(e: Error): 'stale' | 'already' | 'failed' {
 export const REVEAL_MS = 1800
 /** With a tactic card or a masterstroke there is more to read. */
 export const REVEAL_CARD_MS = 2400
-/** A close call: the ball and the shout, then the umpire's decision. Then the prompt. */
-export const APPEAL_MS = 2400
+/** After a close call's ball: the shout, then the umpire's decision. Then the prompt. */
+export const APPEAL_MS = 1500
 /** How long a review's result stays up. */
 export const REVIEW_RESULT_MS = 3600
+/** Of that, how long the replay shows before the verdict. */
+export const REVIEW_REPLAY_MS = 1500
+/** From an innings' last ball to the next innings' first: the last ball's own hold, then the innings' card. */
+export const INNINGS_CHANGE_MS = 5250
+/** A beat before every ball of an innings' last over, whatever the ball comes to. */
+export const LAST_OVER_BEAT_MS = 600
+/** The most the last ball holds the page before a call opens, and the least. */
+export const CALL_HOLD_MS = 1300
+const CALL_HOLD_MIN_MS = 500
 
 /** The balls to play: the log, then the ball under review until it joins the log with its result. */
 export function playbackQueue(balls: BallEvent[], appeal?: BallEvent): BallEvent[] {
@@ -152,34 +205,39 @@ export function playbackQueue(balls: BallEvent[], appeal?: BallEvent): BallEvent
 
 /**
  * What holds the page after the ball at idx-1 has come up: the appeal, when
- * that is the ball under review (the last one, if appealOpen), or the result
- * of a review.
+ * that is the ball under review (the last one, if appealOpen), the result of a
+ * review, or the last known ball itself, so a call never opens over it.
  */
-export function heldMoment(queue: BallEvent[], idx: number, appealOpen: boolean): { kind: 'appeal' | 'result'; key: string; ms: number } | null {
+export function heldMoment(queue: BallEvent[], idx: number, appealOpen: boolean, still = false): { kind: 'appeal' | 'result' | 'settle'; key: string; ms: number } | null {
   const b = queue[idx - 1]
   if (!b) return null
   const key = `${b.innings}-${b.seq}`
-  if (appealOpen && idx === queue.length) return { kind: 'appeal', key: `appeal-${key}`, ms: APPEAL_MS }
+  const lastKnown = idx === queue.length
+  if (appealOpen && lastKnown) return { kind: 'appeal', key: `appeal-${key}`, ms: APPEAL_MS }
   if (b.review?.reviewed) return { kind: 'result', key: `result-${key}`, ms: REVIEW_RESULT_MS }
+  if (lastKnown) return { kind: 'settle', key: `settle-${key}`, ms: Math.max(CALL_HOLD_MIN_MS, Math.min(ballTiming(b, still).settle, CALL_HOLD_MS)) }
   return null
 }
 
 /**
- * How long the last ball lingers before the next one, and how long the reveal
- * holds before an over's first ball (matches on calls only, main match only:
- * the Super Over is played on picks, not calls). With a review open in the
- * over about to play, its reveal comes at once: the review's time is running.
+ * The three waits before the next ball counts: how long the last one lingers,
+ * how long the reveal holds before an over's first ball (matches on calls only,
+ * main match only: the Super Over is played on picks, not calls), and how long
+ * the next ball is in play. With a review open in the over about to play, its
+ * reveal comes at once: the review's time is running.
  */
-export function playbackDelay(last: BallEvent | undefined, next: BallEvent | undefined, speed: 1 | 2, reveals: boolean, reviewOpen = false): { linger: number; reveal: number } {
-  const base = speed === 2 ? 750 : 1500
-  let linger = base
-  if (last && next && last.innings !== next.innings) linger = base * 3.5
-  else if (last?.review?.reviewed) linger = REVIEW_RESULT_MS / speed
-  else if (last && (last.outcome === 'wicket' || last.outcome === 'six')) linger = base * 1.7
-  else if (last && (last.outcome === 'four' || (last.chance && !last.chance.converted))) linger = base * 1.4
-  if (!reveals || !next || next.innings > 1 || !isOverStart(last, next)) return { linger, reveal: 0 }
+export function playbackDelay(
+  last: BallEvent | undefined, next: BallEvent | undefined, speed: 1 | 2, reveals: boolean, reviewOpen = false, still = false,
+): { linger: number; reveal: number; stage: number } {
+  let linger = 1500
+  if (last && next && last.innings !== next.innings) linger = INNINGS_CHANGE_MS
+  else if (last?.review?.reviewed) linger = REVIEW_RESULT_MS
+  else if (last) linger = ballTiming(last, still).settle
+  if (next && next.innings < 2 && next.over >= OVERS - 1) linger += LAST_OVER_BEAT_MS
+  const stage = next ? ballTiming(next, still).stage / speed : 0
+  if (!reveals || !next || next.innings > 1 || !isOverStart(last, next)) return { linger: linger / speed, reveal: 0, stage }
   const played = next.batCard || next.bowlCard || next.masterstroke
-  return { linger: reviewOpen ? 0 : linger, reveal: (played ? REVEAL_CARD_MS : REVEAL_MS) / speed }
+  return { linger: reviewOpen ? 0 : linger / speed, reveal: (played ? REVEAL_CARD_MS : REVEAL_MS) / speed, stage }
 }
 
 /**
@@ -190,6 +248,41 @@ export function playbackDelay(last: BallEvent | undefined, next: BallEvent | und
 export function readSides(approach?: Approach, field?: FieldPlan): { bat: boolean; bowl: boolean } {
   if (!approach || !field) return { bat: false, bowl: false }
   return { bat: approach === bestApproachVs(field), bowl: field === bestFieldVs(approach) }
+}
+
+/** Who read whom. The two sides can never both read each other. */
+export type Read = 'you' | 'them' | 'none'
+
+export function readBy(approach: Approach | undefined, field: FieldPlan | undefined, youBat: boolean): Read {
+  const { bat, bowl } = readSides(approach, field)
+  if (!bat && !bowl) return 'none'
+  return bat === youBat ? 'you' : 'them'
+}
+
+export function readLine(read: Read, opponent: string): string {
+  if (read === 'none') return 'No read this over'
+  return read === 'you' ? 'You read them' : `${opponent} read you`
+}
+
+/** One badge in the row under the pitch. you and them: whose call it was. good and bad: for you. */
+export interface CallBadge { key: string; text: string; tone: 'you' | 'them' | 'good' | 'bad' | 'plain' }
+
+/** The calls behind a ball's over, yours first, and who read whom; then the cards, and what else came of them. */
+export function callBadges(b: BallEvent, youBat: boolean, opponent: string, cardName: (code?: string) => string): CallBadge[] {
+  const badges: CallBadge[] = []
+  const add = (kind: string, bat: string | undefined, bowl: string | undefined) => {
+    const [yours, theirs] = youBat ? [bat, bowl] : [bowl, bat]
+    if (yours) badges.push({ key: `${kind}-you`, text: `You: ${yours}`, tone: 'you' })
+    if (theirs) badges.push({ key: `${kind}-them`, text: `${opponent}: ${theirs}`, tone: 'them' })
+  }
+  add('call', b.approach && APPROACH[b.approach].label, b.field && FIELD[b.field].label)
+  const read = readBy(b.approach, b.field, youBat)
+  if (read !== 'none') badges.push({ key: 'read', text: readLine(read, opponent), tone: read === 'you' ? 'good' : 'bad' })
+  add('card', b.batCard && cardName(b.batCard), b.bowlCard && cardName(b.bowlCard))
+  add('move', b.masterstrokeBy === 'bat' ? b.masterstroke : undefined, b.masterstrokeBy === 'bowl' ? b.masterstroke : b.bowlStroke)
+  if (b.counter) badges.push({ key: 'counter', text: b.counter, tone: 'plain' })
+  if (b.cardCountered) badges.push({ key: 'halved', text: b.cardCountered, tone: 'plain' })
+  return badges
 }
 
 /**
@@ -250,7 +343,8 @@ export function revealSummary(
   const bat = withCard(r.approach ? APPROACH[r.approach].label : 'Balanced', r.batCard)
   const bowl = withCard(r.field ? FIELD[r.field].label : 'Balanced', r.bowlCard)
   const [yours, theirs] = youBat ? [bat, bowl] : [bowl, bat]
-  return `Over ${r.over + 1}. You: ${yours}. ${opponent}: ${theirs}.${r.counter ? ` ${r.counter}.` : ''}${r.cardCountered ? ` ${r.cardCountered}.` : ''}${isBot && r.botRead ? ' The bot read your captain’s call.' : ''}`
+  const read = readBy(r.approach, r.field, youBat)
+  return `Over ${r.over + 1}. You: ${yours}. ${opponent}: ${theirs}.${read === 'none' ? '' : ` ${readLine(read, opponent)}.`}${r.counter ? ` ${r.counter}.` : ''}${r.cardCountered ? ` ${r.cardCountered}.` : ''}${isBot && r.botRead ? ' The bot read your captain’s call.' : ''}`
 }
 
 /** Shown while your captain makes the rest of your calls. States what happened, without blame. */

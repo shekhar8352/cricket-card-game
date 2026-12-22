@@ -15,6 +15,24 @@
       "runtimeExecutable": "sh",
       "runtimeArgs": ["-c", "cd web && VITE_API_URL='http://localhost:8000' npm run dev"],
       "port": 5173
+    },
+    {
+      "name": "api-phone",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd server && CORS_ORIGIN=\"http://$(ipconfig getifaddr en0):5173\" DATABASE_URL='postgres://cricket:cricket@localhost:5432/cricket?sslmode=disable' REDIS_URL='redis://localhost:6379' HTTP_ADDR=':8000' JWT_SECRET=\"$(openssl rand -hex 32)\" go run ./cmd/api"
+      ],
+      "port": 8000
+    },
+    {
+      "name": "web-phone",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd web && VITE_API_URL=\"http://$(ipconfig getifaddr en0):8000\" npm run build && npx vite preview --host 0.0.0.0 --port 5173 --strictPort"
+      ],
+      "port": 5173
     }
   ]
 }

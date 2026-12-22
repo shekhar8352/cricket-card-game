@@ -1,46 +1,37 @@
 import { useNavigate, useParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Brain, FastForward, Flame, Gauge, Link2, ShieldAlert, SkipForward, Sparkles, Swords, Target, TrendingDown, TrendingUp, WalletCards, Zap } from 'lucide-react'
+import { useReducedMotion } from 'framer-motion'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { FastForward, Flame, Gauge, Link2, ShieldAlert, SkipForward, Sparkles, Target, TrendingDown, TrendingUp } from 'lucide-react'
 import { BreakPanel, ConditionsCard, SuperOverPanel } from '../components/match/PausePanels'
 import { bestCaptain, captainTendency } from '../lib/captaincy'
 import { api } from '../api/client'
 import { useMatchPlayback } from '../components/match/useMatchPlayback'
-import { FieldSvg } from '../components/match/FieldSvg'
+import { BallView } from '../components/match/BallView'
 import { PlayerAvatar } from '../components/card/PlayerAvatar'
 import { PlanBadge } from '../components/match/MatchPlan'
 import { CallPanel } from '../components/match/CallPanel'
-import { RevealCard } from '../components/match/RevealCard'
-import { MomentumBar } from '../components/match/MomentumBar'
+import { FLY_MS, RevealCard } from '../components/match/RevealCard'
+import { Scoreboard } from '../components/match/Scoreboard'
+import { usePitchRoom } from '../components/match/usePitchRoom'
 import { AppealMoment } from '../components/match/AppealMoment'
+import { MomentCard } from '../components/match/MomentCard'
+import { RESULT_CARD_MS, ballMoment, inningsMoment, lastBallHold, momentShows, replayMoment, resultMoment, tieMoment, type Moment } from '../lib/moments'
 import { ReviewResult } from '../components/match/ReviewResult'
 import { reviewResult } from '../lib/reviews'
-import { canStillPlay, cardName, chargeHolder, counteredLine, momentumAt, overWinner } from '../lib/tactics'
-import { callCue, opponentTendency, ownCallTimed, panelMode, plainChance, readSides, revealSummary, shownPercent, usesCalls, winChanceAt } from '../lib/calls'
+import { canStillPlay, cardName, chargeHolder, counteredLine, momentumAt, momentumWords, overWinner } from '../lib/tactics'
+import { INNINGS_CHANGE_MS, REVIEW_REPLAY_MS, callBadges, callCue, cardsOnPitch, opponentTendency, previewFor, type SentCall, ownCallTimed, panelMode, plainChance, revealSummary, shownPercent, usesCalls, winChanceAt } from '../lib/calls'
 import { APPROACH, FIELD } from '../lib/strategy'
+import { ballScene } from '../lib/ballScene'
+import { endsLow } from '../lib/fieldShape'
 import { Panel } from '../components/ui/chrome'
 import { useUI } from '../store/ui'
 import type { Approach, BallEvent, FieldPlan, MatchDTO, PlayerCard as Card } from '../types/engine'
 import { cn } from '../lib/cn'
 import {
-  BALLS_PER_OVER, MAX_WICKETS, OVERS, ballChip, cleanCommentary, computeLive, oversText, pressureOn, rate, situation, strikeRate,
+  BALLS_PER_OVER, OVERS, ballChip, batLine, battedFirstBats, bowlLine, chaseLine, cleanCommentary, computeLive, lastOverLine, oversText, pressureOn, rate, situation, strikeRate, toneForYou,
   type BatLine, type BowlLine, type InningsState, type Situation,
 } from '../lib/matchState'
-
-type Moment = { key: string; text: string; cls: string }
-
-function momentFor(b?: BallEvent, prev?: BallEvent): Moment | null {
-  if (!b) return null
-  const key = `${b.innings}-${b.seq}`
-  if (b.review?.reviewed) return null // ReviewResult says what it came to
-  const newOver = !prev || prev.over !== b.over || prev.innings !== b.innings
-  if (b.masterstroke && newOver && !b.review) return { key: key + 'm', text: 'MASTERSTROKE', cls: 'moment-drop' }
-  if (b.outcome === 'six') return { key, text: 'SIX!', cls: 'moment-six' }
-  if (b.outcome === 'four') return { key, text: 'FOUR!', cls: 'moment-four' }
-  if (b.outcome === 'wicket') return { key, text: 'WICKET!', cls: 'moment-wicket' }
-  if (b.chance && !b.chance.converted) return { key, text: 'DROPPED!', cls: 'moment-drop' }
-  return null
-}
 
 const toneStyles: Record<Situation['tone'], { cls: string; Icon: typeof Flame }> = {
   neutral: { cls: 'border-border', Icon: Gauge },
@@ -59,7 +50,8 @@ export function LiveMatchPage() {
   const qc = useQueryClient()
   const flow2 = usesCalls(m)
   const log = (m?.ballLog?.length ?? 0) >= (m?.result?.balls?.length ?? 0) ? m?.ballLog ?? [] : m?.result?.balls ?? []
-  const { balls, shown, current, inningsBreak, done, caughtUp, reveal, underReview, appealing, decided, skipToEnd } = useMatchPlayback(id!, log, m?.status === 'COMPLETE', {
+  const still = !!useReducedMotion()
+  const { balls, shown, current, next, inningsBreak, done, caughtUp, reveal, inPlay, playSpeed, underReview, appealing, decided, skipToEnd } = useMatchPlayback(id!, log, m?.status === 'COMPLETE', {
     reveals: flow2,
     botReads: m?.botReads,
     // Live events say something changed; the open call is per viewer, so fetch it.
@@ -67,17 +59,35 @@ export function LiveMatchPage() {
     ready: match.isFetchedAfterMount,
     ownCallOpen: !!m && ownCallTimed(m),
     appeal: m?.pending?.review?.ball,
+    still,
   })
   const callDone = (next?: MatchDTO) => (next ? qc.setQueryData(['match', id], next) : qc.invalidateQueries({ queryKey: ['match', id] }))
   const { speed, setSpeed } = useUI()
   const [tab, setTab] = useState<'crease' | 'balls' | 'overs'>('crease')
 
+  // An innings' last ball keeps its own card for its hold. Then the innings', tie's or result's card takes
+  // over, the first two until the change-over runs out, as the next ball's linger counts it.
+  const curKey = current ? `${current.innings}-${current.seq}` : ''
+  const holdMs = lastBallHold(current, speed, still)
+  const [heldKey, setHeldKey] = useState('')
+  const [changedKey, setChangedKey] = useState('')
   useEffect(() => {
-    if (done && m?.status === 'COMPLETE') {
-      const t = setTimeout(() => nav(`/match/${id}/result`), 2600)
-      return () => clearTimeout(t)
+    if (!curKey) return
+    const held = setTimeout(() => setHeldKey(curKey), holdMs)
+    const changed = setTimeout(() => setChangedKey(curKey), INNINGS_CHANGE_MS / speed)
+    return () => {
+      clearTimeout(held)
+      clearTimeout(changed)
     }
-  }, [done, m?.status, id, nav])
+  }, [curKey, holdMs, speed])
+  const lastHeld = !!curKey && heldKey === curKey
+  // At the end, the result shows over the pitch, then the result page opens.
+  const resultUp = done && m?.status === 'COMPLETE' && lastHeld
+  useEffect(() => {
+    if (!resultUp) return
+    const t = setTimeout(() => nav(`/match/${id}/result`), RESULT_CARD_MS / speed)
+    return () => clearTimeout(t)
+  }, [resultUp, id, nav, speed])
 
   const cards = useMemo(() => {
     const map = new Map<string, Card>()
@@ -120,8 +130,10 @@ export function LiveMatchPage() {
   const winPct = flow2
     ? serverWin == null ? null : shownPercent(serverWin, m?.status === 'COMPLETE' && done, model.data?.winChance?.shownMin, model.data?.winChance?.shownMax)
     : Math.round(youWinProb * 100)
-  const oppPct = flow2 ? (winPct == null ? null : 100 - winPct) : Math.round((1 - youWinProb) * 100)
   const showWin = !(flow2 && inSuperOver)
+  // One ball earlier, for the bar's swing: the server's number again, held the same way.
+  const serverBefore = flow2 && shown.length > 1 ? winChanceAt(m?.homeWin, shown.length - 1, !!m?.youAreHome) : null
+  const winBefore = serverBefore == null ? null : shownPercent(serverBefore, false, model.data?.winChance?.shownMin, model.data?.winChance?.shownMax)
   const momentum = inSuperOver ? null : momentumAt(m?.momentum, balls, shown.length, !!m?.youAreHome)
   // An extra use shows only while that side can still play its captain's move.
   const extraUse = (() => {
@@ -129,18 +141,51 @@ export function LiveMatchPage() {
     const mine = m.youAreHome ? m.homeLineup : m.awayLineup
     const captain = mine && (mine.cards.find((c) => c.id === mine.captainId) ?? bestCaptain(mine.cards))
     const yourMove = model.data?.masterstrokes.find((s) => s.code === captain?.captaincy?.masterstroke)?.side
-    const inPlay = m.status === 'COMPLETE' || m.status === 'SUPER_OVER' ? 2 : m.status === 'INNINGS_BREAK' ? 1 : m.pending?.innings ?? inn
-    const you = canStillPlay(yourMove, youBatFirst, inPlay)
-    const them = canStillPlay(m.opponentCaptain?.masterstroke.side, !youBatFirst, inPlay)
+    const inningsNow = m.status === 'COMPLETE' || m.status === 'SUPER_OVER' ? 2 : m.status === 'INNINGS_BREAK' ? 1 : m.pending?.innings ?? inn
+    const you = canStillPlay(yourMove, youBatFirst, inningsNow)
+    const them = canStillPlay(m.opponentCaptain?.masterstroke.side, !youBatFirst, inningsNow)
     return chargeHolder(m.momentum.charged, m.youAreHome ? { home: you, away: them } : { home: them, away: you }, m.youAreHome, m.opponent.name)
   })()
   const tactic = (code?: string) => cardName(model.data, code)
+  const momentumMax = model.data?.momentum?.max ?? 3
   const result = decided && m ? reviewResult(decided, yourSide, m.opponent.name, fullName(decided.strikerId)) : null
+  // A decided review shows its replay first. Meanwhile the pitch keeps the ball as it was under review
+  // (lbw and caught behind draw the same either way), so nothing gives the verdict away before it shows.
+  const decidedKey = decided ? `${decided.innings}-${decided.seq}` : ''
+  const [replayedKey, setReplayedKey] = useState('')
+  const replaying = !!decided && !still && !!replayMoment(decided) && replayedKey !== decidedKey
+  useEffect(() => {
+    if (!replaying) return
+    const t = setTimeout(() => setReplayedKey(decidedKey), REVIEW_REPLAY_MS / speed)
+    return () => clearTimeout(t)
+  }, [replaying, decidedKey, speed])
 
   // The open call: who bats in its innings, what the opponent has called so far.
   const callInn = m?.pending?.innings ?? inn
   const youBatInCall = (callInn === 0 ? firstBatSide : secondBatSide) === yourSide
   const mode = m ? panelMode(m, caughtUp) : 'none'
+  // What you have tapped in the open over call, for the pitch; it belongs to that call only.
+  const [picked, setPicked] = useState<{ seq: number; approach?: Approach; field?: FieldPlan }>({ seq: -1 })
+  // Your over call from the moment you lock it in until its over starts; back: it failed to send.
+  const [sentState, setSent] = useState<SentCall | null>(null)
+  const [sentBack, setSentBack] = useState(false)
+  const onSent = useCallback((s: SentCall | null) => {
+    if (s) {
+      setSentBack(false)
+      setSent(s)
+      return
+    }
+    setSentBack(true)
+    setTimeout(() => { setSent(null); setSentBack(false) }, FLY_MS)
+  }, [])
+  // Done with once a ball of its over has played, or the match has ended.
+  const sent = sentState && !(done && m?.status === 'COMPLETE') && !shown.some((b) => b.innings === sentState.innings && b.over === sentState.over) ? sentState : null
+  const onPitch = m ? cardsOnPitch({ sent, pending: m.pending, reveal, ballInPlay: !!inPlay || !!underReview }) : 'none'
+  // While you wait, the pitch shows what you sent; your captain's call isn't known until the reveal.
+  const yours = mode === 'waiting'
+    ? sent && !sent.captain && sent.innings === m?.pending?.innings && sent.over === m?.pending?.over ? sent : {}
+    : picked.seq === m?.pending?.seq ? picked : {}
+  const preview = m ? previewFor(m.pending ?? undefined, mode, youBatInCall, yours, model.data?.powerplay?.overs ?? 2) : null
   const tendencyLine = (() => {
     if (mode !== 'over' || !m) return ''
     const opp = m.opponent.name
@@ -159,23 +204,13 @@ export function LiveMatchPage() {
   useEffect(() => {
     if (isPaused) pauseRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }, [isPaused])
-
-  // Big-moment overlay that clears itself.
-  const [moment, setMoment] = useState<Moment | null>(null)
-  const lastKey = useRef<string>('')
-  const prevBall = shown.length > 1 ? shown[shown.length - 2] : undefined
-  useEffect(() => {
-    const mo = momentFor(current, prevBall)
-    if (!mo || mo.key === lastKey.current) return
-    lastKey.current = mo.key
-    setMoment(mo)
-  }, [current, prevBall])
-  // On its own timer, so a skip to the next ball can't leave it up.
-  useEffect(() => {
-    if (!moment) return
-    const t = setTimeout(() => setMoment(null), 1300)
-    return () => clearTimeout(t)
-  }, [moment])
+  const { page, board, pitch, onTray } = usePitchRoom({
+    ready: !!m,
+    // The break's own panel stands above the pitch, so there is nothing to share the screen with.
+    shared: !isPaused,
+    callKey: m?.pending?.yourTurn && mode !== 'none' ? `${m.pending.seq}-${mode}` : '',
+    still,
+  })
 
   if (!m) return <p className="text-muted">Walking out to the middle…</p>
 
@@ -184,8 +219,11 @@ export function LiveMatchPage() {
   // Conditions are revealed at the break: from the pause while paused, from the result after.
   const condDef = m.pause?.conditions ?? model.data?.conditions.find((c) => c.code === m.result?.conditions && c.code !== 'clear')
 
-  // The ball on the field: the one under review isn't part of shown yet, and may open a new over.
-  const onShow = underReview ?? current
+  // The ball on the field: the one under review or in play isn't part of shown yet, and may open a new over.
+  const onShow = underReview ?? inPlay ?? current
+  // Who bats in it: a ball that opens the chase is on show before the scoreboard moves on.
+  const batOnShow = battedFirstBats(onShow?.innings ?? 0) ? firstBatSide : secondBatSide
+  const keeper = [m.homeLineup, m.awayLineup].find((l) => l?.cards.some((c) => c.id === onShow?.bowlerId))?.cards.find((c) => c.role === 'WK')
   const overBalls = onShow ? shown.filter((b) => b.innings === onShow.innings && b.over === onShow.over) : []
   const dotStreak = (() => {
     let n = 0
@@ -199,29 +237,64 @@ export function LiveMatchPage() {
   })()
   const legalInOver = overBalls.filter((b) => b.legal).length
   const live = inSuperOver && soState ? soState : state
-  const striker = current ? live.now.batters.get(current.strikerId) : undefined
-  const nonStriker = current?.nonStrikerId ? live.now.batters.get(current.nonStrikerId) : undefined
-  const bowler = current ? live.now.bowlers.get(current.bowlerId) : undefined
+  // From the first ball of an innings' last over to its end: what it comes down to, at the foot of the pitch.
+  const lastOver = !current || current.innings > 1 ? '' : current.innings === 0 ? lastOverLine(state.first) : lastOverLine(state.second, state.first.runs + 1)
+  // The current ball's big moment, if it made one. It lasts the ball's own hold: momentShows decides.
+  // The side that batted second bats first in a Super Over (innings 2).
+  const youBatNow = !!current && (current.innings === 0 || current.innings === 3 ? firstBatSide : secondBatSide) === yourSide
+  const moment = current ? ballMoment(current, { name: fullName, striker: batLine(live.now, current.strikerId), youBat: youBatNow }) : null
+  // The end of an innings, said over the pitch in a replay (live, the break and Super Over panels say it), and the result.
+  const complete = done && m.status === 'COMPLETE'
+  const changeOver = !!current && !!next && next.innings !== current.innings && !inPlay && !reveal && !paused
+  const inningsOver = !!paused || complete || changeOver
+  const sideName = (you: boolean) => (you ? 'You' : m.opponent.name)
+  const inningsEnd = (inn: number): Moment | null => {
+    if (inn === 1) return tieMoment(state.first.runs)
+    const made = inn === 0 ? state.first : soState && { ...soState.first, innings: 2 }
+    const youBat = battedFirstBats(inn) === youBatFirst
+    return made ? inningsMoment({ made, batted: sideName(youBat), chasing: sideName(!youBat), superOver: inn >= 2, name }) : null
+  }
+  const endMoment = !lastHeld || !current ? null
+    : complete ? (m.result ? resultMoment(m.result, !!m.youAreHome, m.opponent.name) : null)
+    : changeOver && changedKey !== curKey ? inningsEnd(current.innings)
+    : null
+  // The figures behind the ball on show: none yet when it opens an innings.
+  const innOnShow = onShow && current && onShow.innings !== current.innings ? undefined : live.now
+  const striker = onShow && batLine(innOnShow, onShow.strikerId)
+  const nonStriker = onShow?.nonStrikerId ? batLine(innOnShow, onShow.nonStrikerId) : undefined
+  const bowler = onShow && bowlLine(innOnShow, onShow.bowlerId)
+
+  // Under 1024 px the scoreboard is two lines; the rest of its figures open the first tab.
+  const facts: [string, string][] = [
+    ['Run rate', live.crr.toFixed(2)],
+    ...(live.second && live.rrr != null ? [['Required rate', live.rrr.toFixed(2)] as [string, string]] : []),
+    ['Partnership', `${live.now.partnership.runs} (${live.now.partnership.balls})`],
+    ...(flow2 && showWin && winPct != null ? [['Your chance', plainChance(winPct)] as [string, string]] : []),
+    ...(momentum != null ? [['Momentum', momentumWords(momentum, momentumMax, m.opponent.name)] as [string, string]] : []),
+    ...(momentum != null && extraUse ? [['Extra masterstroke use', extraUse] as [string, string]] : []),
+    ...(m.pitch ? [['Pitch', `${m.pitch.name}, par ${m.pitch.par}`] as [string, string]] : []),
+  ]
+  const conditions = !paused && condDef && state.second ? <ConditionsCard c={condDef} /> : null
 
   const crease = (
     <>
-      {!current && <p className="text-muted">Openers are padding up.</p>}
-      {striker && <BatterRow line={striker} card={cards.get(striker.id)} onStrike matchup={current?.strikerId === striker.id ? current?.matchup : undefined} />}
+      {!onShow && <p className="text-muted">Openers are padding up.</p>}
+      {striker && <BatterRow line={striker} card={cards.get(striker.id)} onStrike matchup={onShow.matchup} />}
       {nonStriker && !nonStriker.out && <BatterRow line={nonStriker} card={cards.get(nonStriker.id)} />}
-      {current && current.chemistry != null && current.chemistry > 0 && nonStriker && !nonStriker.out && (
-        <p className={cn('flex items-center gap-1.5 text-xs font-semibold pb-1', current.chemistry >= 2 ? 'text-success' : 'text-muted')}>
-          <Link2 size={12} aria-hidden /> Chemistry {current.chemistry}/3: {current.chemistry >= 2 ? 'known partners, running hard' : 'compatriots, quick singles'}
+      {onShow?.chemistry != null && onShow.chemistry > 0 && nonStriker && !nonStriker.out && (
+        <p className={cn('flex items-center gap-1.5 text-xs font-semibold pb-1', onShow.chemistry >= 2 ? 'text-success' : 'text-muted')}>
+          <Link2 size={12} aria-hidden /> Chemistry {onShow.chemistry}/3: {onShow.chemistry >= 2 ? 'known partners, running hard' : 'compatriots, quick singles'}
         </p>
       )}
       {bowler && <BowlerRow line={bowler} card={cards.get(bowler.id)} />}
-      {current?.rivalry && (
+      {onShow?.rivalry && (
         <p className="flex items-center gap-1.5 text-xs font-semibold text-cta">
-          <ShieldAlert size={12} aria-hidden /> {fullName(current.bowlerId)} has {fullName(current.strikerId)}’s number
+          <ShieldAlert size={12} aria-hidden /> {fullName(onShow.bowlerId)} has {fullName(onShow.strikerId)}’s number
         </p>
       )}
-      {state.now.lastWicket && (
+      {innOnShow?.lastWicket && (
         <p className="text-sm text-muted mt-3 pt-3 border-t border-border">
-          <span className="font-semibold text-wicket">Last wicket:</span> {fullName(state.now.lastWicket.batterId)} {state.now.lastWicket.runs} ({state.now.lastWicket.balls}) · {state.now.lastWicket.text} · {state.now.lastWicket.score}
+          <span className="font-semibold text-wicket">Last wicket:</span> {fullName(innOnShow.lastWicket.batterId)} {innOnShow.lastWicket.runs} ({innOnShow.lastWicket.balls}) · {innOnShow.lastWicket.text} · {innOnShow.lastWicket.score}
         </p>
       )}
     </>
@@ -236,212 +309,84 @@ export function LiveMatchPage() {
   )
 
   return (
-    <div className="space-y-3 sm:space-y-4">
-      {/* Scorebug */}
-      <section className="scorebug rounded-2xl overflow-hidden" aria-label="Scoreboard">
-        <div className="flex items-center justify-between gap-3 px-3 sm:px-4 pt-2.5 sm:pt-3 text-[11px] sm:text-xs font-semibold uppercase tracking-[0.14em] sm:tracking-[0.16em] text-white/60">
-          <span className="flex items-center gap-2 min-w-0 whitespace-nowrap">
-            {done && m.status === 'COMPLETE' ? <span>Full time</span> : paused ? <span>{m.status === 'SUPER_OVER' ? 'Tied' : 'Innings break'}</span> : <><span className="live-dot" aria-hidden /> Live</>}
-            <span className="text-white/30">·</span>
-            {inSuperOver ? 'Super Over' : inn === 0 ? '1st innings' : 'Chase'}
-            {current?.powerplay && <span className="ml-1 rounded bg-cta px-1.5 py-0.5 text-[10px] font-bold text-cta-fg tracking-wide">POWERPLAY<span className="hidden sm:inline"> · 2 OUT</span></span>}
-            {!paused && condDef && state.second && <span className="sm:hidden ml-1 rounded bg-white/15 px-1.5 py-0.5 text-[10px] font-bold tracking-wide normal-case">{condDef.name}</span>}
-          </span>
-          <span className="hidden sm:inline">{m?.pitch ? `${m.pitch.name} pitch · par ${m.pitch.par}` : `${OVERS} overs · ${MAX_WICKETS} wickets`}</span>
-        </div>
-        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-3 sm:px-4 py-2 sm:py-3">
-          <TeamScore
-            name={team(firstBatSide)}
-            you={youBatFirst}
-            st={state.first}
-            active={inn === 0}
-            started={shown.length > 0}
-          />
-          <span className="font-display text-xl font-bold text-white/40">VS</span>
-          <TeamScore
-            name={team(secondBatSide)}
-            you={!youBatFirst}
-            st={state.second}
-            active={inn === 1}
-            started={!!state.second}
-            align="right"
-            pending={inningsBreak || paused ? `Target ${state.first.runs + 1}` : 'Yet to bat'}
-          />
-        </div>
-        {/* Phones: one line instead of the four-stat grid. */}
-        <p className="sm:hidden border-t border-white/10 px-3 py-1.5 text-center text-[13px] font-semibold tabular text-white/85 truncate">
-          {state.second
-            ? `Need ${state.needed} off ${state.ballsLeft} · Req ${state.rrr != null ? state.rrr.toFixed(2) : '—'} · RR ${state.crr.toFixed(2)}`
-            : `RR ${state.crr.toFixed(2)} · Projected ${shown.length ? state.projected : '—'} · P'ship ${state.now.partnership.runs} (${state.now.partnership.balls})`}
-        </p>
-        <div className="hidden sm:grid grid-cols-4 border-t border-white/10 text-center">
-          <Stat label="Run rate" value={state.crr.toFixed(2)} />
-          {state.second ? (
-            <>
-              <Stat label="Target" value={String(state.target)} />
-              <Stat label="Need" value={`${state.needed} off ${state.ballsLeft}`} hot={(state.ballsLeft ?? 99) <= 6} />
-              <Stat label="Req. rate" value={state.rrr != null ? state.rrr.toFixed(2) : '—'} />
-            </>
-          ) : (
-            <>
-              <Stat label="Projected" value={shown.length ? String(state.projected) : '—'} />
-              <Stat label="Partnership" value={`${state.now.partnership.runs} (${state.now.partnership.balls})`} />
-              <Stat label="Boundaries" value={`${state.now.fours}×4  ${state.now.sixes}×6`} />
-            </>
-          )}
-        </div>
-        {/* Win predictor (matches on calls: the server's win chance, hidden in a Super Over) */}
-        {showWin && (
-        <div className="px-3 sm:px-4 pb-2.5 sm:pb-4 pt-2 sm:pt-3 border-t border-white/10">
-          <div className="flex justify-between gap-2 text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-white/60 mb-1 sm:mb-1.5">
-            <span className="truncate">{team(yourSide)} {winPct == null ? '—' : `${winPct}%`}</span>
-            <span className={cn('hidden sm:inline truncate', flow2 && 'normal-case tracking-normal text-white/75')}>{flow2 ? (winPct == null ? 'Your chance' : `Your chance: ${plainChance(winPct)}`) : 'Win predictor'}</span>
-            <span className="truncate text-right">{oppPct == null ? '—' : `${oppPct}%`} {m.opponent.name}</span>
-          </div>
-          <div
-            className="h-2 sm:h-2.5 rounded-full overflow-hidden flex bg-white/10"
-            role="meter"
-            aria-label="Your chance to win"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={winPct ?? 50}
-            aria-valuetext={winPct == null ? 'Not known yet' : flow2 ? `${winPct}%, ${plainChance(winPct)}` : `${winPct}%`}
-          >
-            <div className="h-full bg-gradient-to-r from-[#1fc77a] to-[#5ff0a8] transition-[width] duration-700" style={{ width: `${winPct ?? 50}%` }} />
-            <div className="h-full flex-1 bg-gradient-to-r from-[#ff7a7a] to-[#e04848]" />
-          </div>
-          {flow2 && winPct != null && <p className="sm:hidden mt-1 text-center text-xs font-semibold text-white/75">Your chance: {plainChance(winPct)}</p>}
-        </div>
-        )}
-        {momentum != null && m.momentum && (
-          <MomentumBar
-            bar={momentum}
-            max={model.data?.momentum?.max ?? 3}
-            opponent={m.opponent.name}
-            extraUse={extraUse}
-          />
-        )}
-      </section>
-
-      {soState && (
-        <section className="rounded-2xl border-2 border-six/60 bg-six/10 px-4 py-3" aria-label="Super Over">
-          <p className="text-xs font-bold uppercase tracking-[0.18em] text-six">Super Over</p>
-          <div className="flex flex-wrap gap-6 mt-1 font-display font-bold tabular">
-            <span className="text-2xl">{team(secondBatSide)} {soState.first.runs}/{soState.first.wickets} <span className="text-base text-muted">({oversText(soState.first.legalBalls)})</span></span>
-            {soState.second && <span className="text-2xl">{team(firstBatSide)} {soState.second.runs}/{soState.second.wickets} <span className="text-base text-muted">({oversText(soState.second.legalBalls)})</span></span>}
-            {soState.second && soState.needed != null && soState.needed > 0 && <span className="text-lg text-cta self-center">Need {soState.needed} off {soState.ballsLeft - 24}</span>}
-          </div>
-        </section>
-      )}
+    <div ref={page} className="live-page space-y-2 md:space-y-4">
+      <Scoreboard
+        compactRef={board}
+        m={m}
+        state={state}
+        soState={soState}
+        // The innings the open call is for: a chase is on the board before its first ball.
+        innings={mode !== 'none' ? callInn : current?.innings ?? 0}
+        first={{ name: team(firstBatSide), you: youBatFirst }}
+        second={{ name: team(secondBatSide), you: !youBatFirst }}
+        you={team(yourSide)}
+        started={shown.length > 0}
+        powerplay={!!current?.powerplay}
+        isBreak={inningsBreak}
+        paused={!!paused}
+        done={done}
+        win={showWin ? winPct : undefined}
+        winBefore={winBefore}
+        swingKey={curKey}
+        serverChance={flow2}
+        momentum={m.momentum ? momentum : null}
+        momentumMax={momentumMax}
+        extraUse={extraUse}
+      />
 
       {paused && (
-        <div ref={pauseRef} className="scroll-mt-20">
-          {m.pause?.kind === 'break' && <BreakPanel m={m} pause={m.pause} mine={myLineup} teamName={team(yourSide)} />}
-          {m.pause?.kind === 'super_over' && <SuperOverPanel m={m} pause={m.pause} mine={myLineup} />}
+        <div ref={pauseRef} className="scroll-mt-20 md:max-lg:scroll-mt-40">
+          {m.pause?.kind === 'break' && <BreakPanel m={m} pause={m.pause} mine={myLineup} moment={inningsEnd(0)!} />}
+          {m.pause?.kind === 'super_over' && <SuperOverPanel m={m} pause={m.pause} mine={myLineup} moment={tieMoment(state.first.runs)} />}
         </div>
       )}
-      {!paused && condDef && state.second && <div className="hidden sm:block"><ConditionsCard c={condDef} /></div>}
-
-      {/* Situation */}
-      <SituationBanner sit={inningsBreak ? {
-        tone: 'hot',
-        headline: `Innings break: ${team(secondBatSide)} need ${state.first.runs + 1} to win`,
-        detail: `${team(firstBatSide)} made ${state.first.runs}/${state.first.wickets}. That’s ${rate(state.first.runs + 1, OVERS * BALLS_PER_OVER).toFixed(2)} an over required.`,
-      } : sit} />
-
-      <div className="grid lg:grid-cols-[1fr_340px] gap-3 sm:gap-4">
-        <div className="space-y-4 min-w-0">
-          <Panel className="relative overflow-hidden !p-3 sm:!p-5">
-            {/* Header: over and bowler on the left, playback on the right, one line. */}
-            <div className="flex items-center justify-between gap-2 mb-2">
-              <h2 className="min-w-0 font-display text-lg sm:text-xl font-bold uppercase tracking-wide truncate">
-                Over {onShow ? onShow.over + 1 : 1}
-                <span className="text-muted font-sans text-sm normal-case tracking-normal ml-2">
-                  {onShow ? `${name(onShow.bowlerId)} · ${oversText(live.now.legalBalls)} ov` : 'First ball coming up'}
-                </span>
-              </h2>
-              <div className="flex shrink-0 gap-1" role="group" aria-label="Playback">
-                <SpeedBtn on={speed === 1} onClick={() => setSpeed(1)} label="1×" />
-                <SpeedBtn on={speed === 2} onClick={() => setSpeed(2)} label="2×" icon={<FastForward size={14} aria-hidden />} />
-                <button type="button" onClick={skipToEnd} aria-label={flow2 && m.status !== 'COMPLETE' ? 'Skip to the next call' : 'Skip to the end'} className="inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 sm:px-3 min-h-9 text-sm font-semibold cursor-pointer hover:bg-black/5 dark:hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
-                  <SkipForward size={14} aria-hidden /> <span className="hidden sm:inline">Skip</span>
-                </button>
-              </div>
-            </div>
-            {/* Tactics: one fixed-height row that swipes sideways, so nothing below moves. */}
-            <div className="chip-scroll flex flex-nowrap items-center gap-2 h-7 mb-2 overflow-x-auto text-sm" aria-label="This over's calls">
-              {onShow && (
-                <>
-                  <PlanBadge kind="bat" value={onShow.approach} />
-                  <PlanBadge kind="field" value={onShow.field} />
-                  {onShow.counter && (
-                    <span className="shrink-0 inline-flex items-center gap-1 rounded-md bg-cta/15 border border-cta/40 px-2 py-0.5 text-xs font-bold text-cta whitespace-nowrap">
-                      <Swords size={12} aria-hidden /> {onShow.counter}
-                    </span>
-                  )}
-                  {[onShow.batCard, onShow.bowlCard].map((c) => c && (
-                    <span key={c} className="shrink-0 inline-flex items-center gap-1 rounded-md border border-border px-2 py-0.5 text-xs font-bold whitespace-nowrap">
-                      <WalletCards size={12} aria-hidden /> {tactic(c)}
-                    </span>
-                  ))}
-                  {onShow.cardCountered && (
-                    <span className="shrink-0 inline-flex items-center gap-1 rounded-md bg-cta/15 border border-cta/40 px-2 py-0.5 text-xs font-bold text-cta whitespace-nowrap" title={counteredLine(model.data, onShow.cardCountered)}>
-                      <Swords size={12} aria-hidden /> {onShow.cardCountered}
-                    </span>
-                  )}
-                  {readSides(onShow.approach, onShow.field).bat && (
-                    <span className="shrink-0 inline-flex items-center gap-1 rounded-md bg-success/15 px-2 py-0.5 text-xs font-bold text-success whitespace-nowrap" title="The batting captain's call was the best reply to the field">
-                      <Brain size={12} aria-hidden /> {team(battingSide)} read it
-                    </span>
-                  )}
-                  {readSides(onShow.approach, onShow.field).bowl && (
-                    <span className="shrink-0 inline-flex items-center gap-1 rounded-md bg-success/15 px-2 py-0.5 text-xs font-bold text-success whitespace-nowrap" title="The fielding captain's field was the best reply to the batting approach">
-                      <Brain size={12} aria-hidden /> {team(bowlingSide)} read it
-                    </span>
-                  )}
-                  {onShow.masterstroke && (
-                    <span className="shrink-0 inline-flex items-center gap-1 rounded-md bg-cta px-2 py-0.5 text-xs font-bold text-cta-fg whitespace-nowrap">
-                      <Sparkles size={12} aria-hidden /> {onShow.masterstroke}
-                    </span>
-                  )}
-                  {onShow.freeHit && <span className="shrink-0 rounded-md bg-six px-2 py-0.5 text-xs font-bold text-white">FREE HIT</span>}
-                  <PressureMeter dots={dotStreak} />
-                </>
-              )}
-            </div>
-            <div className="flex flex-nowrap gap-1.5 h-9 sm:h-10 mb-2 overflow-hidden" aria-label="This over">
-              {overBalls.map((b, i) => {
-                const c = ballChip(b)
-                return <span key={`${b.seq}-${i}`} className={cn('ball-chip shrink-0', c.cls)} aria-label={c.label}>{c.t}</span>
-              })}
-              {Array.from({ length: Math.max(0, BALLS_PER_OVER - legalInOver) }).map((_, i) => (
-                <span key={`e${i}`} className="ball-chip ball-empty shrink-0" aria-hidden>·</span>
-              ))}
-            </div>
-            {/* The field fits the screen height on phones; pop-ups float over it. */}
-            <div className="relative mx-auto w-full max-w-[min(100%,48svh)] sm:max-w-md">
-              <FieldSvg event={onShow} powerplay={onShow?.powerplay} underReview={!!underReview} />
-              {reveal && (
+      <div className="grid gap-3 sm:gap-4 lg:grid-cols-[1fr_360px]">
+        <div className="space-y-3 lg:space-y-4 min-w-0">
+          {/* The pitch first, right under the score, then what goes with it. Phones: straight on the page, no card round it. */}
+          <section aria-label="The match" className="min-w-0 space-y-2 lg:rounded-2xl lg:border lg:border-border lg:bg-card lg:p-4">
+            {/* Sized in CSS to the room the score and your call leave; pop-ups float over it. */}
+            <div ref={pitch} className="pitch-room relative">
+              <BallView
+                ball={onShow}
+                phase={underReview || replaying ? 'review' : inPlay ? 'live' : current ? 'settled' : 'idle'}
+                upNext={reveal ? next : undefined}
+                preview={reveal ? null : preview}
+                cards={cards}
+                keeper={keeper}
+                speed={playSpeed}
+                still={still}
+                foot={lastOver}
+              />
+              {onPitch !== 'none' && (
                 <RevealCard
-                  key={`${reveal.innings}-${reveal.over}`}
+                  key={reveal ? `${reveal.innings}-${reveal.over}` : sent ? `${sent.innings}-${sent.over}` : `${m.pending?.innings}-${m.pending?.over}`}
+                  state={onPitch}
                   reveal={reveal}
-                  youBat={(reveal.innings === 0 ? firstBatSide : secondBatSide) === yourSide}
+                  sent={sent}
+                  youBat={reveal ? (reveal.innings === 0 ? firstBatSide : secondBatSide) === yourSide : sent?.youBat ?? youBatInCall}
                   opponent={m.opponent.name}
+                  opponentReady={!!m.pending?.opponentAnswered}
                   isBot={m.isBot}
                   name={fullName}
                   cardName={tactic}
-                  countered={counteredLine(model.data, reveal.cardCountered)}
+                  countered={reveal ? counteredLine(model.data, reveal.cardCountered) : ''}
+                  speed={playSpeed}
+                  still={still}
+                  back={sentBack}
                 />
               )}
-              {appealing && underReview && <AppealMoment key={underReview.seq} out={!!m.pending?.review?.onFieldOut} speed={speed} />}
-              {result && <ReviewResult {...result} />}
-              {/* An appeal and a reveal take the field: a ball's own shout gives way to them. */}
-              {moment && !underReview && !reveal && (
-                <div className="moment" key={moment.key} aria-hidden>
-                  <span className={cn('moment-text', moment.cls)}>{moment.text}</span>
-                </div>
+              {appealing && underReview && m.pending?.review && (
+                <AppealMoment key={underReview.seq} kind={m.pending.review.kind} out={m.pending.review.onFieldOut} ball={`${underReview.innings}-${underReview.seq}`} speed={speed} still={still} />
               )}
-              {!underReview && current?.traitsTriggered && current.traitsTriggered.length > 0 && (
+              {result && decided && (
+                <ReviewResult key={decidedKey} ball={decided} result={result} replaying={replaying} at={endsLow(ballScene(decided)) ? 'high' : 'low'} still={still} />
+              )}
+              {/* The next ball, a reveal, an appeal and an open call take the field: a ball's own shout gives way to them. */}
+              {moment && !(inningsOver && lastHeld) && momentShows({ moment, current, inPlay: !!inPlay, underReview: !!underReview, reveal: !!reveal, mode }) && (
+                <MomentCard key={moment.key} moment={moment} at={current && endsLow(ballScene(current)) ? 'high' : 'low'} still={still} />
+              )}
+              {endMoment && <MomentCard key={endMoment.key} moment={endMoment} at="low" still={still} />}
+              {!inPlay && !underReview && !preview && onPitch === 'none' && current?.traitsTriggered && current.traitsTriggered.length > 0 && (
                 <div className="absolute inset-x-0 top-1 flex flex-wrap gap-1.5 justify-center pointer-events-none" key={`traits-${current.innings}-${current.seq}`}>
                   {current.traitsTriggered.map((t) => (
                     <span key={t} className="fade-up inline-flex items-center gap-1 rounded-full bg-black/60 backdrop-blur border border-cta/50 px-2.5 py-0.5 text-xs font-semibold text-[#ffd166]">
@@ -451,44 +396,125 @@ export function LiveMatchPage() {
                 </div>
               )}
             </div>
-          </Panel>
+            {/* Header: over and bowler on the left, playback on the right, one line. */}
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="min-w-0 font-display text-lg sm:text-xl font-bold uppercase tracking-wide truncate">
+                Over {onShow ? onShow.over + 1 : 1}
+                <span className="text-muted font-sans text-sm normal-case tracking-normal ml-2">
+                  {onShow ? `${name(onShow.bowlerId)} · ${oversText(innOnShow?.legalBalls ?? 0)} ov` : 'First ball next'}
+                </span>
+              </h2>
+              <div className="flex shrink-0 gap-1" role="group" aria-label="Playback">
+                <SpeedBtn on={speed === 1} onClick={() => setSpeed(1)} label="1×" />
+                <SpeedBtn on={speed === 2} onClick={() => setSpeed(2)} label="2×" icon={<FastForward size={14} aria-hidden />} />
+                <button type="button" onClick={skipToEnd} aria-label={flow2 && m.status !== 'COMPLETE' ? 'Skip to the next call' : 'Skip to the end'} className="inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 sm:px-3 min-h-11 text-sm font-semibold cursor-pointer hover:bg-black/5 dark:hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
+                  <SkipForward size={14} aria-hidden /> <span className="hidden sm:inline">Skip</span>
+                </button>
+              </div>
+            </div>
+            <div className="flex flex-nowrap gap-1.5 h-9 sm:h-10 overflow-hidden" aria-label="This over">
+              {overBalls.map((b, i) => {
+                const c = ballChip(b)
+                return <span key={`${b.seq}-${i}`} className={cn('ball-chip shrink-0', c.cls)} aria-label={c.label}>{c.t}</span>
+              })}
+              {Array.from({ length: Math.max(0, BALLS_PER_OVER - legalInOver) }).map((_, i) => (
+                <span key={`e${i}`} className="ball-chip ball-empty shrink-0" aria-hidden>·</span>
+              ))}
+            </div>
+            {/* Tactics: one fixed-height row that swipes sideways, so nothing below moves. */}
+            <div className="chip-scroll flex flex-nowrap items-center gap-2 h-7 overflow-x-auto text-sm" aria-label="This over's calls">
+              {onShow && (
+                <>
+                  {callBadges(onShow, batOnShow === yourSide, m.opponent.name, tactic).map((b) => (
+                    <PlanBadge key={b.key} badge={b} title={b.key === 'halved' ? counteredLine(model.data, onShow.cardCountered) : undefined} />
+                  ))}
+                  {onShow.freeHit && <span className="shrink-0 rounded-md bg-six px-2 py-0.5 text-xs font-semibold text-white dark:text-[#1a0b33]">Free hit</span>}
+                  <PressureMeter dots={dotStreak} />
+                </>
+              )}
+            </div>
+          </section>
 
+          {soState && (
+            <section className="rounded-2xl border-2 border-six/60 bg-six/10 px-4 py-3" aria-label="Super Over">
+              <p className="text-xs font-bold uppercase tracking-[0.18em] text-six">Super Over</p>
+              <div className="flex flex-wrap gap-6 mt-1 font-display font-bold tabular">
+                <span className="text-2xl">{team(secondBatSide)} {soState.first.runs}/{soState.first.wickets} <span className="text-base text-muted">({oversText(soState.first.legalBalls)})</span></span>
+                {soState.second && <span className="text-2xl">{team(firstBatSide)} {soState.second.runs}/{soState.second.wickets} <span className="text-base text-muted">({oversText(soState.second.legalBalls)})</span></span>}
+                {soState.second && <span className="text-lg text-amber-700 dark:text-cta self-center">{chaseLine(soState.first.runs + 1, soState.second, true)}</span>}
+              </div>
+            </section>
+          )}
+
+          <SituationBanner sit={inningsBreak ? {
+            tone: 'hot',
+            headline: `Innings break: ${team(secondBatSide)} need ${state.first.runs + 1} to win`,
+            detail: `${team(firstBatSide)} made ${state.first.runs}/${state.first.wickets}. That’s ${rate(state.first.runs + 1, OVERS * BALLS_PER_OVER).toFixed(2)} an over required.`,
+          } : { ...sit, tone: toneForYou(sit.tone, battingSide === yourSide) }} />
+
+          {conditions && <div className="hidden lg:block">{conditions}</div>}
           <div className="hidden lg:block"><OverStrip st={state.now} name={name} /></div>
         </div>
 
-        <div className="hidden lg:block space-y-4">
-          <Panel>
+        {/* Your call comes first here: docked at the bottom of the screen on phones and tablets, beside the pitch from 1024 px. */}
+        <div className="flex min-w-0 flex-col gap-4">
+          {mode !== 'none' && m.pending && (
+            <CallPanel
+              key={`${m.pending.seq}-${mode}`}
+              m={m}
+              mode={mode}
+              cards={cards}
+              model={model.data}
+              youBat={youBatInCall}
+              opponent={m.opponent.name}
+              outBatterId={current?.dismissal ? current.strikerId : undefined}
+              tendency={tendencyLine}
+              onDone={callDone}
+              onHeight={onTray}
+          onPick={(p) => setPicked({ seq: m.pending!.seq, ...p })}
+          onSent={onSent}
+            />
+          )}
+          <Panel className="hidden lg:block">
             <h2 className="font-display text-lg font-bold uppercase tracking-wide mb-2">At the crease</h2>
             {crease}
           </Panel>
-          <Panel className="max-h-[26rem] overflow-y-auto">
+          <Panel className="hidden lg:block max-h-[26rem] overflow-y-auto">
             <h2 className="font-display text-lg font-bold uppercase tracking-wide mb-2">Ball by ball</h2>
             {commentary}
           </Panel>
-        </div>
 
-        {/* Phones: the rest sits in tabs under the field instead of a long page. */}
-        <Panel className="lg:hidden !p-3">
-          <div role="tablist" aria-label="Match details" className="grid grid-cols-3 gap-1 rounded-xl bg-black/5 dark:bg-white/5 p-1 mb-3">
-            {([['crease', 'At the crease'], ['balls', 'Commentary'], ['overs', 'Overs']] as const).map(([k, label]) => (
-              <button
-                key={k}
-                type="button"
-                role="tab"
-                aria-selected={tab === k}
-                onClick={() => setTab(k)}
-                className={cn('min-h-10 rounded-lg text-sm font-semibold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent', tab === k ? 'bg-[var(--card-bg)] shadow text-fg' : 'text-muted')}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <div role="tabpanel">
-            {tab === 'crease' && crease}
-            {tab === 'balls' && <div className="max-h-[22rem] overflow-y-auto">{commentary}</div>}
-            {tab === 'overs' && <OverStrip st={state.now} name={name} bare />}
-          </div>
-        </Panel>
+          {/* Phones: the rest sits in tabs under the field instead of a long page. */}
+          <Panel className="lg:hidden !p-3">
+            <div role="tablist" aria-label="Match details" className="grid grid-cols-3 gap-1 rounded-xl bg-black/5 dark:bg-white/5 p-1 mb-3">
+              {([['crease', 'At the crease'], ['balls', 'Commentary'], ['overs', 'Overs']] as const).map(([k, label]) => (
+                <button
+                  key={k}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === k}
+                  onClick={() => setTab(k)}
+                  className={cn('min-h-11 rounded-lg text-sm font-semibold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent', tab === k ? 'bg-[var(--card-bg)] shadow text-fg' : 'text-muted')}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div role="tabpanel">
+              {tab === 'crease' && (
+                <>
+                  <dl className="mb-2 grid grid-cols-2 gap-x-4 gap-y-1.5 border-b border-border pb-3 text-sm sm:grid-cols-3">
+                    {facts.map(([k, v]) => <div key={k}><dt className="text-xs text-muted">{k}</dt><dd className="font-semibold tabular">{v}</dd></div>)}
+                  </dl>
+                  {conditions}
+                  {crease}
+                </>
+              )}
+              {tab === 'balls' && <div className="max-h-[22rem] overflow-y-auto">{commentary}</div>}
+              {tab === 'overs' && <OverStrip st={state.now} name={name} bare />}
+            </div>
+          </Panel>
+        </div>
       </div>
 
       {/* One live region, always mounted, so a call opening or a reveal is announced. */}
@@ -501,52 +527,6 @@ export function LiveMatchPage() {
               ? callCue(mode, m.pending, m.opponent.name, m.isBot, current?.dismissal ? fullName(current.strikerId) : undefined, underReview && fullName(underReview.strikerId))
               : ''}
       </p>
-
-      {mode !== 'none' && m.pending && (
-        <CallPanel
-          key={`${m.pending.seq}-${mode}`}
-          m={m}
-          mode={mode}
-          cards={cards}
-          model={model.data}
-          youBat={youBatInCall}
-          opponent={m.opponent.name}
-          outBatterId={current?.dismissal ? current.strikerId : undefined}
-          tendency={tendencyLine}
-          onDone={callDone}
-        />
-      )}
-    </div>
-  )
-}
-
-function TeamScore({ name, you, st, active, started, align = 'left', pending }: {
-  name: string; you: boolean; st?: InningsState; active: boolean; started: boolean; align?: 'left' | 'right'; pending?: string
-}) {
-  return (
-    <div className={cn('min-w-0', align === 'right' && 'text-right', !active && 'opacity-60')}>
-      <div className={cn('flex items-center gap-2 text-sm font-semibold uppercase tracking-wide', align === 'right' && 'justify-end')}>
-        <span className="truncate">{name}</span>
-        {you && <span className="rounded bg-cta px-1.5 text-[10px] font-bold text-cta-fg">YOU</span>}
-        {active && <Zap size={14} className="text-cta shrink-0" aria-label="batting" />}
-      </div>
-      {st && started ? (
-        <p className="font-display font-bold tabular leading-none mt-1">
-          <span className="text-3xl sm:text-5xl">{st.runs}/{st.wickets}</span>
-          <span className="text-base sm:text-lg text-white/60 ml-1 sm:ml-1.5">({oversText(st.legalBalls)})</span>
-        </p>
-      ) : (
-        <p className="font-display text-xl sm:text-2xl font-bold text-white/70 mt-1">{pending}</p>
-      )}
-    </div>
-  )
-}
-
-function Stat({ label, value, hot }: { label: string; value: string; hot?: boolean }) {
-  return (
-    <div className="px-1 sm:px-3 py-2 border-white/10 [&:not(:first-child)]:border-l min-w-0">
-      <div className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-wide sm:tracking-wider text-white/50 truncate">{label}</div>
-      <div className={cn('font-display text-base sm:text-xl font-bold tabular', hot && 'text-cta')}>{value}</div>
     </div>
   )
 }
@@ -573,7 +553,7 @@ function SpeedBtn({ on, onClick, label, icon }: { on: boolean; onClick: () => vo
       aria-pressed={on}
       onClick={onClick}
       className={cn(
-        'inline-flex items-center gap-1 rounded-lg px-3 min-h-9 text-sm font-bold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
+        'inline-flex items-center gap-1 rounded-lg px-3 min-h-11 text-sm font-bold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
         on ? 'bg-accent text-accent-fg' : 'border border-border hover:bg-black/5 dark:hover:bg-white/10',
       )}
     >

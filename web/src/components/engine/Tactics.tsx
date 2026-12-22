@@ -81,7 +81,7 @@ export function MomentumRules({ m }: { m: EngineModel }) {
           ['The bowling side wins an over', `By keeping it at least ${r.runsBelowPar} below par, by taking ${r.wickets} or more wickets, by reading the batters’ call, or by bowling them out.`],
           ['Reading the other side', <>
             Making the best reply to their call. For the batting side that’s {bestReplyWords(bestApproachVs, (a) => APPROACH[a].label, (f) => FIELD[f].label)}.
-            For the bowling side it’s {bestReplyWords(bestFieldVs, (f) => FIELD[f].label, (a) => APPROACH[a].label)}. The match page marks it “Read it”.
+            For the bowling side it’s {bestReplyWords(bestFieldVs, (f) => FIELD[f].label, (a) => APPROACH[a].label)}. The match page marks it “You read them”, or that they read you.
           </>],
           ['Nobody wins it', `When both sides earn it, or neither does. If an over goes ${r.runsAbovePar} or more above par, its wickets don’t win it for the bowling side.`],
           ['Par for an over', 'Batting first, it’s the pitch’s par divided by the innings’ overs. In a chase, it’s the runs still needed divided by the overs left.'],

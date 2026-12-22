@@ -60,7 +60,7 @@ export function CardDetail({ card, open, onOpenChange, readOnly }: { card: Playe
               <X size={18} />
             </Dialog.Close>
           </div>
-          <div className="flex justify-center my-5"><Face card={card} size="lg" /></div>
+          <div className="flex justify-center my-5"><Face card={card} size="lg" opening /></div>
           <div className="rounded-xl border border-border p-4 mb-5">
             <h2 className="font-display text-xl font-semibold">Match form</h2>
             {card.form ? (

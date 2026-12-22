@@ -10,6 +10,7 @@ import { validateBowlingPlan } from '../../lib/rules'
 import { GamePlanPicker } from './GamePlanPicker'
 import type { ConditionsDef, LineupDTO, MatchDTO, MatchPause, PlayerCard } from '../../types/engine'
 import { countdownCue } from '../../lib/calls'
+import type { Moment } from '../../lib/moments'
 
 const COND_ICON: Record<string, typeof CloudSun> = { clear: CloudSun, dew: Droplets, crumbling: Mountain, overcast: CloudRain }
 
@@ -26,12 +27,12 @@ function useSecondsLeft(deadline?: string | null) {
 const AT_ZERO = { you: 'your captain decides', them: 'their captain decides', umpire: 'the umpire’s call stands' }
 
 /** Time left on a call; red in the last 5 seconds. `who` says what happens at zero: whose captain takes over, or (a review) that the umpire's call stands. */
-export function Countdown({ deadline, who = 'you' }: { deadline?: string | null; who?: keyof typeof AT_ZERO }) {
+export function Countdown({ deadline, who = 'you', compact }: { deadline?: string | null; who?: keyof typeof AT_ZERO; /** Only the clock; what happens at zero is left to screen readers. */ compact?: boolean }) {
   const s = useSecondsLeft(deadline)
   if (s == null) return null
   return (
-    <p className={cn('flex items-center gap-2 text-sm font-semibold tabular', s <= 5 ? 'text-wicket' : 'text-amber-700 dark:text-cta')}>
-      <Clock size={16} aria-hidden /> {Math.floor(s / 60)}:{String(s % 60).padStart(2, '0')} left, then {AT_ZERO[who]}
+    <p className={cn('flex items-center text-sm font-semibold tabular', compact ? 'gap-1' : 'gap-2', s <= 5 ? 'text-wicket' : 'text-amber-700 dark:text-cta')}>
+      <Clock size={16} aria-hidden /> <span>{Math.floor(s / 60)}:{String(s % 60).padStart(2, '0')}<span className={cn(compact && 'sr-only')}> left, then {AT_ZERO[who]}</span></span>
       {/* The visible clock ticks every second; screen readers hear it only at 10 and 5 seconds. */}
       <span className="sr-only" aria-live="polite">{countdownCue(s)}</span>
     </p>
@@ -83,7 +84,8 @@ function OrderList({ ids, byId, onChange }: { ids: string[]; byId: Record<string
 }
 
 /** The innings-break decision: a plan card plus an optional order change. */
-export function BreakPanel({ m, pause, mine, teamName }: { m: MatchDTO; pause: MatchPause; mine?: LineupDTO; teamName: string }) {
+/** moment: the innings' end, as the replay says it over the pitch: what it made, the chase, who stood out. */
+export function BreakPanel({ m, pause, mine, moment }: { m: MatchDTO; pause: MatchPause; mine?: LineupDTO; moment: Moment }) {
   const qc = useQueryClient()
   const byId = useMemo(() => Object.fromEntries((mine?.cards ?? []).map((c) => [c.id, c])), [mine])
   const [call, setCall] = useState(pause.currentPlan ?? pause.suggested ?? '')
@@ -127,11 +129,10 @@ export function BreakPanel({ m, pause, mine, teamName }: { m: MatchDTO; pause: M
     <section className="glass rounded-2xl border-2 border-cta/60 p-4 sm:p-5 space-y-4" aria-labelledby="break-h">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-xs font-bold uppercase tracking-[0.18em] text-cta">Innings break</p>
-          <h2 id="break-h" className="font-display text-3xl sm:text-4xl font-bold uppercase leading-none mt-1">
-            {chasing ? `${teamName} need ${pause.target} to win` : `${teamName} defend ${pause.target - 1}`}
-          </h2>
-          <p className="text-muted mt-1">{chasing ? `${pause.target} off 30 balls: ${((pause.target / 30) * 6).toFixed(2)} an over.` : `They need ${pause.target} off 30 balls.`} Set the plan for every over, or leave it to your captain.</p>
+          <h2 id="break-h" className="font-display text-3xl sm:text-4xl font-bold leading-none">{moment.title}</h2>
+          <p className="mt-1.5 font-semibold">{moment.line}</p>
+          {moment.who && <p className="mt-0.5 text-sm text-muted">{moment.who}</p>}
+          <p className="text-muted mt-1">{chasing ? `That’s ${((pause.target / 30) * 6).toFixed(2)} an over. ` : ''}Set the plan for every over, or leave it to your captain.</p>
         </div>
         <Countdown deadline={pause.deadline} />
       </div>
@@ -183,7 +184,8 @@ export function BreakPanel({ m, pause, mine, teamName }: { m: MatchDTO; pause: M
 }
 
 /** Super Over picks: three batters in order and one bowler. */
-export function SuperOverPanel({ m, pause, mine }: { m: MatchDTO; pause: MatchPause; mine?: LineupDTO }) {
+/** moment: the tie, as the replay says it over the pitch. */
+export function SuperOverPanel({ m, pause, mine, moment }: { m: MatchDTO; pause: MatchPause; mine?: LineupDTO; moment: Moment }) {
   const qc = useQueryClient()
   const cards = useMemo(() => mine?.cards ?? [], [mine])
   const byId = useMemo(() => Object.fromEntries(cards.map((c) => [c.id, c])), [cards])
@@ -219,9 +221,10 @@ export function SuperOverPanel({ m, pause, mine }: { m: MatchDTO; pause: MatchPa
     <section className="glass rounded-2xl border-2 border-six/60 p-4 sm:p-5 space-y-4" aria-labelledby="so-h">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-xs font-bold uppercase tracking-[0.18em] text-six">It’s a tie!</p>
-          <h2 id="so-h" className="font-display text-4xl font-bold uppercase leading-none mt-1">Super Over</h2>
-          <p className="text-muted mt-1">One over each, 2 wickets and you’re out. Pick 3 batters in order and 1 bowler.</p>
+          <h2 id="so-h" className="font-display text-4xl font-bold leading-none">{moment.title}</h2>
+          <p className="mt-1.5 font-semibold">{moment.line}</p>
+          {moment.who && <p className="mt-0.5 text-sm text-muted">{moment.who}</p>}
+          <p className="text-muted mt-1">Pick 3 batters in order and 1 bowler.</p>
         </div>
         <Countdown deadline={pause.deadline} />
       </div>

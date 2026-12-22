@@ -69,7 +69,7 @@ export function AppShell() {
   const user = me.data?.user
   const [more, setMore] = useState(false)
   const moreActive = moreLinks.some((l) => loc.pathname.startsWith(l.to))
-  // The live match is full-screen on phones: no bottom nav, so the field fits.
+  // The live match is full-screen on phones: no bars, so the pitch and your call fit. Its scoreboard has the way back.
   const immersive = /^\/match\/[^/]+\/live$/.test(loc.pathname)
 
   function logout() {
@@ -123,7 +123,7 @@ export function AppShell() {
       </aside>
 
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="min-h-14 sm:min-h-16 border-b border-border glass flex items-center justify-between gap-3 px-3 sm:px-4 sticky top-0 z-20">
+        <header className={cn('min-h-14 sm:min-h-16 border-b border-border glass flex items-center justify-between gap-3 px-3 sm:px-4 sticky top-0 z-20', immersive && 'max-md:hidden')}>
           <div className="md:hidden"><Brand /></div>
           <div className="flex items-center gap-2 ml-auto">
             {user && (
@@ -138,7 +138,7 @@ export function AppShell() {
             </button>
           </div>
         </header>
-        <main className={cn('flex-1 w-full max-w-6xl mx-auto px-3 sm:px-4 py-3 sm:py-6 md:pb-10', immersive ? 'pb-6' : 'pb-24')}>
+        <main className={cn('flex-1 w-full max-w-6xl mx-auto px-3 sm:px-4 md:pb-10', immersive ? 'pb-6 md:pt-6' : 'py-3 sm:py-6 pb-24')}>
           <Outlet />
         </main>
 

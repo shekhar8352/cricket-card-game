@@ -11,6 +11,9 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+permissions:
+  contents: read
+
 jobs:
   server:
     name: Server (Go)
@@ -44,9 +47,57 @@ jobs:
       - run: npm run lint
       - run: npm run build
 
+  deploy-script:
+    name: Deploy script
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck --severity=warning deploy/*.sh
+      - run: bash deploy/test-deploy.sh
+
+  # The server is too small to build these, so it only downloads them. Pushes to main
+  # and manual runs publish; a pull request only checks that they build.
+  images:
+    name: Image (${{ matrix.name }})
+    needs: [server, web, deploy-script]
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - name: api
+            folder: server
+          - name: web
+            folder: web
+            args: --build-arg VITE_API_URL=https://pitch.sudhanshu-dev.in/api
+    env:
+      IMAGE: ghcr.io/shekhar8352/cricket-card-game-${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          docker build ${{ matrix.args }} \
+            --label org.opencontainers.image.source=https://github.com/shekhar8352/cricket-card-game \
+            -t "$IMAGE:$GITHUB_SHA" ${{ matrix.folder }}
+      - name: Publish
+        if: github.event_name != 'pull_request'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$GITHUB_SHA"
+      - name: Point main at it
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          docker tag "$IMAGE:$GITHUB_SHA" "$IMAGE:main"
+          docker push "$IMAGE:main"
+
   deploy:
     name: Deploy to pitch.sudhanshu-dev.in
-    needs: [server, web]
+    needs: [images]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment:

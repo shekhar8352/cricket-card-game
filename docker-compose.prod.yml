@@ -35,10 +35,10 @@ services:
       timeout: 3s
       retries: 20
 
+  # CI builds both images (.github/workflows/ci-cd.yml). deploy.sh picks the version;
+  # without it, main is the live one.
   api:
-    build:
-      context: ./server
-      network: host
+    image: ${API_IMAGE:-ghcr.io/shekhar8352/cricket-card-game-api:main}
     restart: unless-stopped
     depends_on:
       postgres: { condition: service_healthy }
@@ -52,11 +52,7 @@ services:
       - "127.0.0.1:8000:8000"
 
   web:
-    build:
-      context: ./web
-      network: host
-      args:
-        VITE_API_URL: ${PUBLIC_URL}/api
+    image: ${WEB_IMAGE:-ghcr.io/shekhar8352/cricket-card-game-web:main}
     restart: unless-stopped
     ports:
       - "127.0.0.1:8080:80"

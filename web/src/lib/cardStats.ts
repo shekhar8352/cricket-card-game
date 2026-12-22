@@ -52,3 +52,9 @@ export function cardStats(card: PlayerCard): CardStat[] {
 }
 
 export const ROLE_SHORT: Record<PlayerCard['role'], string> = { BAT: 'BAT', WK: 'WK', AR: 'AR', BOWL: 'BWL' }
+
+/** The hand they bat with, and how they bowl if they ever do: batters and keepers are never given an over. */
+export function styleLines(card: Pick<PlayerCard, 'role' | 'batHand' | 'bowlType'>): string[] {
+  const hand = card.batHand === 'left' ? 'LHB' : 'RHB'
+  return card.role === 'BOWL' || card.role === 'AR' ? [hand, card.bowlType.toUpperCase()] : [hand]
+}

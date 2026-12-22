@@ -3,3 +3,5 @@ dist/
 storybook-static/
 .vite/
 *.log
+.env
+.env.*

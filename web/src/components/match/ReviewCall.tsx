@@ -36,7 +36,7 @@ export function ReviewCall({ m, cards, model, opponent, onDone }: CallPanelProps
       {mine ? (
         <>
           <div className="grid grid-cols-2 gap-2">
-            <Button disabled={busy} onClick={() => send({ review: true })}>Review it</Button>
+            <Button disabled={busy} onClick={() => send({ review: true })} className="normal-case tracking-normal">Review it</Button>
             <Button variant="outline" disabled={busy} onClick={() => send({ review: false })}>Accept the call</Button>
           </div>
           <Actions busy={busy} err={err} note="You have 1 review this innings. You keep it if the call is overturned." onCaptain={() => send({ captain: true })} />

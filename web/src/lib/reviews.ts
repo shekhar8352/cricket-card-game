@@ -9,6 +9,12 @@ const CUE: Record<string, { words: string; out: boolean }> = {
   no_edge: { words: 'no edge', out: false },
 }
 
+/** What a replay hint says, as a sentence (`It pitched outside leg`); '' for a hint not known here. */
+export function cueWords(cue: string): string {
+  const w = CUE[cue]?.words ?? ''
+  return w && w[0].toUpperCase() + w.slice(1)
+}
+
 /** The close call in words. mine: your side may review it. */
 export function closeCallView(r: PendingReview, batter: string, bowler: string, mine: boolean): { title: string; detail: string; replay: string } {
   const lbw = r.kind === 'lbw'
