@@ -97,3 +97,10 @@ export function ballTarget(scene: BallScene, spots: Record<FieldZone, Spot>, lef
 export function endsLow(scene: BallScene): boolean {
   return !!scene.to && DEEP[scene.to].y > CENTRE
 }
+
+/** Where a fielder stops to meet the ball: just beyond it, so the ball stays in view. */
+export function meet(target: Point, scene: BallScene): Point {
+  const d = Math.hypot(BAT.x - target.x, BAT.y - target.y) || 1
+  const by = scene.end === 'rope' ? -9 : scene.end === 'over_rope' ? -17 : 4
+  return { x: target.x + ((target.x - BAT.x) / d) * by, y: target.y + ((target.y - BAT.y) / d) * by }
+}

@@ -3,10 +3,12 @@ import type { BallEvent, PlayerCard } from '../../types/engine'
 import type { CallPreview } from '../../lib/calls'
 import { AIM } from '../../lib/fieldShape'
 import { APPROACH, FIELD } from '../../lib/strategy'
-import { DELIVERY_MS, ballScene, cameraFor } from '../../lib/ballScene'
+import { DELIVERY_MS, FOLLOW_MS, ballScene, cameraFor } from '../../lib/ballScene'
 import { cn } from '../../lib/cn'
 import { CloseUp } from './CloseUp'
-import { FieldSvg, type BallPhase } from './FieldSvg'
+import type { BallPhase } from '../../lib/caption'
+import { FieldSvg } from './FieldSvg'
+import { useScene3D } from './scene3d/useScene3D'
 
 /** The ball on show: bowled, played and fielded while live, and then what it came to. */
 export function BallView({ ball: played0, phase: phase0, upNext, preview, cards, keeper, speed, still, foot }: {
@@ -30,11 +32,14 @@ export function BallView({ ball: played0, phase: phase0, upNext, preview, cards,
   const key = ball ? `${ball.innings}-${ball.seq}` : ''
   // The last ball watched as far as the bat, and the speed it was bowled at.
   const [played, setPlayed] = useState<{ key: string; speed: 1 | 2 }>({ key: '', speed: 1 })
+  // The last ball whose shot has been seen.
+  const [followed, setFollowed] = useState('')
   const live = phase === 'live'
   useEffect(() => {
     if (!live) return
     const t = setTimeout(() => setPlayed({ key, speed }), DELIVERY_MS / speed)
-    return () => clearTimeout(t)
+    const f = setTimeout(() => setFollowed(key), (DELIVERY_MS + FOLLOW_MS) / speed)
+    return () => { clearTimeout(t); clearTimeout(f) }
   }, [live, key, speed])
   const watched = !!key && played.key === key
 
@@ -48,10 +53,34 @@ export function BallView({ ball: played0, phase: phase0, upNext, preview, cards,
   const moving = !still && (live || watched)
   const pace = watched ? played.speed : speed
   const shown = phase === 'idle' ? undefined : ball
-  const camera = cameraFor({ scene: shown ? ballScene(shown) : null, playing: live, contacted, speed: pace, still, reveal: !!upNext })
+  const { Scene3D, on: in3D, onReady, onSlow, onFail } = useScene3D(still, live)
+  const camera = cameraFor({ scene: shown ? ballScene(shown) : null, playing: live, contacted, speed: pace, still, reveal: !!upNext, following: in3D && followed !== key })
   return (
     <div data-ball={key} data-phase={upNext ? 'idle' : phase} data-camera={camera} className="relative aspect-square">
-      <FieldSvg
+      {Scene3D && (
+        <Scene3D
+          shown={in3D}
+          onReady={onReady}
+          ball={shown}
+          phase={upNext ? 'idle' : phase}
+          contacted={contacted}
+          moving={moving}
+          view={camera}
+          plan={preview ? preview.field : setFor?.field}
+          powerplay={!!(preview ? preview.powerplay : setFor?.powerplay)}
+          left={setForLeft}
+          speed={pace}
+          aim={preview?.youBat && preview.approach ? AIM[preview.approach] : undefined}
+          hidden={!!preview?.youBat}
+          batter={cards.get((preview ? preview.strikerId : setFor?.strikerId) ?? '')}
+          bowler={cards.get(setFor?.bowlerId ?? '')}
+          keeper={keeper}
+          says={says || undefined}
+          onSlow={onSlow}
+          onFail={onFail}
+        />
+      )}
+      {!in3D && <FieldSvg
         ball={ball}
         phase={upNext ? 'idle' : phase}
         contacted={contacted}
@@ -63,14 +92,14 @@ export function BallView({ ball: played0, phase: phase0, upNext, preview, cards,
         aim={preview?.youBat && preview.approach ? AIM[preview.approach] : undefined}
         hidden={!!preview?.youBat}
         caption={says || undefined}
-      />
+      />}
       {preview?.youBat && (
         <p className="pointer-events-none absolute inset-x-[16%] bottom-[12%] rounded-md bg-black/60 px-2 py-0.5 text-center text-xs font-semibold leading-tight text-white" aria-hidden>
           Their field is hidden until both calls are in.
         </p>
       )}
       {/* Kept in place over the field at 1x, so the cut between them is a quick fade. */}
-      {shown && (still ? camera === 'close' : pace === 1) && (
+      {!in3D && shown && (still ? camera === 'close' : pace === 1) && (
         <div className={cn('absolute inset-0 transition-opacity duration-[120ms]', camera === 'close' ? 'opacity-100' : 'opacity-0 pointer-events-none')}>
           <CloseUp
             ball={shown}

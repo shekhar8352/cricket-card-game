@@ -1,4 +1,4 @@
-import { ballScene, ballTiming, cameraFor, walkOff } from './ballScene'
+import { FOLLOW_MS, ballScene, ballTiming, cameraFor, walkOff } from './ballScene'
 import { INNINGS_CHANGE_MS, LAST_OVER_BEAT_MS } from './calls'
 import { lastBallHold } from './moments'
 import { OVERS } from './matchState'
@@ -131,6 +131,15 @@ const runOut = out('run_out', 'long_on', { runs: 1 })
   eq([walkOff(false, true), walkOff(false, false)], [undefined, undefined], 'not out: drawn as is')
   eq(walkOff(true, true), { opacity: 0.35, transition: 'opacity 300ms ease-out 400ms' }, 'out, watched: fades 400 ms after')
   eq(walkOff(true, false), { opacity: 0.35, transition: 'none' }, 'out, still: faded from the start')
+}
+
+// In 3D the close view stays for the shot, a moment past the bat, and never longer than the ball is in play.
+{
+  const hit = { scene: ballScene({ innings: 0, over: 0, ball: 0, seq: 0, bowlerId: 'b', strikerId: 's', outcome: 'dot', runs: 0, legal: true, extras: {}, shot: { zone: 'cover', angle: 0, aerial: false, distance: 0.5 }, commentary: '', score: 0, wickets: 0 }), playing: true, contacted: true, still: false, reveal: false } as const
+  if (cameraFor({ ...hit, speed: 1, following: true }) !== 'close') throw new Error('the shot is cut off')
+  if (cameraFor({ ...hit, speed: 1, following: false }) !== 'field' || cameraFor({ ...hit, speed: 2, following: true }) !== 'field') throw new Error('stays close too long')
+  if (cameraFor({ ...hit, playing: false, speed: 1, following: true }) !== 'field') throw new Error('stays close once settled')
+  if (FOLLOW_MS > 200) throw new Error('too little of a stopped ball would be left')
 }
 
 console.log('ballScene ok')

@@ -1,12 +1,13 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Check } from 'lucide-react'
 import { ROLE_LABEL } from '../../lib/labels'
 import { cn } from '../../lib/cn'
-import { cardStats, ROLE_SHORT } from '../../lib/cardStats'
+import { cardStats, ROLE_SHORT, styleLines } from '../../lib/cardStats'
 import { Flag } from './Flag'
 import { countryName } from '../../lib/countries'
 import { formText, ratingBand } from '../../lib/ratings'
-import { PlayerFigure } from './PlayerFigure'
+import { ActingFigure } from './ActingFigure'
+import { useCardMotion } from './useCardMotion'
 import type { PlayerCard as Card } from '../../types/engine'
 
 const widths = {
@@ -19,12 +20,13 @@ const widths = {
  * The card is laid out on a 16em x 22.4em grid and the face's font size is
  * set from the card's own width (container query units), so every size is the
  * same design scaled. The small size drops the stat block to stay legible.
+ * It reads as a printed card: a metal or foil frame per rarity, a picture let
+ * into it, plain stock for the numbers and a ball's stitching for the rules.
  */
-function Front({ card, size, status }: { card: Card; size: keyof typeof widths; status?: string }) {
+function Front({ card, size, status, play }: { card: Card; size: keyof typeof widths; status?: string; play: number }) {
   const compact = size === 'sm'
   const stats = cardStats(card)
   const surname = card.name.split(' ').slice(-1)[0]
-  const hand = card.batHand === 'left' ? 'LHB' : 'RHB'
   const xpPct = Math.min(100, ((card.xp ?? 0) / (card.xpToNext || 80)) * 100)
   const label = `${card.name}, ${countryName(card.country)}, ${ROLE_LABEL[card.role]}, overall ${card.overall}, ${card.rarity}, level ${card.level}. ` +
     (card.form ? `${formText(card.form)}. ` : '') +
@@ -32,13 +34,16 @@ function Front({ card, size, status }: { card: Card; size: keyof typeof widths; 
 
   return (
     <span className={cn('game-card-face game-card-front pc', `rarity-${card.rarity}`)} aria-label={label} role="img">
-      <span className="pc-rays" aria-hidden />
+      {/* The picture, set into the card: the ground this rarity plays on, and the player. */}
+      <span className={cn('pc-art', compact && 'pc-art-tall')} aria-hidden>
+        <ActingFigure card={card} play={play} className={cn('absolute inset-x-0 bottom-[0.1em] w-full', compact ? 'h-[12.6em]' : 'h-[11em]')} />
+      </span>
 
       {/* left rail: rating, role, flag */}
-      <span className="absolute left-[1.05em] top-[1.1em] z-10 flex flex-col items-center gap-[0.25em]" aria-hidden>
+      <span className="absolute left-[0.6em] w-[4em] top-[1.1em] z-10 flex flex-col items-center gap-[0.25em]" aria-hidden>
         <span className="font-display font-bold tabular leading-[0.85] text-[3.7em]">{card.overall}</span>
         <span className="font-display font-bold tracking-wide text-[1.35em] leading-none">{ROLE_SHORT[card.role]}</span>
-        <span className="pc-rule w-[2.6em] my-[0.2em]" />
+        <span className="pc-seam w-[2.7em]" />
         <Flag code={card.country} className="w-[2.6em] h-[1.73em] rounded-[0.2em] shadow-[0_0.1em_0.3em_rgba(0,0,0,0.35)]" />
         {compact && card.form && (
           <span
@@ -51,43 +56,23 @@ function Front({ card, size, status }: { card: Card; size: keyof typeof widths; 
         )}
         {!compact && (
           <>
-            <span className="pc-rule w-[2.6em] my-[0.2em]" />
-            <span className="font-bold text-[0.95em] leading-none">{hand}</span>
-            <span className="font-bold text-[0.95em] leading-none uppercase">{card.bowlType}</span>
+            <span className="pc-seam w-[2.7em]" />
+            {styleLines(card).map((line) => <span key={line} className="font-bold text-[0.95em] leading-none">{line}</span>)}
           </>
         )}
       </span>
 
-      {/* figure */}
-      <PlayerFigure
-        card={card}
-        className={cn('absolute z-[1] drop-shadow-[0_0.3em_0.4em_rgba(0,0,0,0.35)]', compact ? 'right-[0.2em] top-[1.4em] w-[12.2em] h-[14.6em]' : 'right-[0.4em] top-[0.6em] w-[10.4em] h-[12.4em]')}
-      />
-
-      {/* average match rating, bottom-right of the figure */}
-      {!compact && card.form && (
-        <span
-          className="absolute right-[0.9em] top-[10.3em] z-10 flex flex-col items-center rounded-[0.4em] px-[0.45em] py-[0.25em] text-white shadow-[0_0.1em_0.4em_rgba(0,0,0,0.35)]"
-          style={{ background: ratingBand(card.form.avg).bg }}
-          title={formText(card.form)}
-          aria-hidden
-        >
-          <span className="font-display font-bold tabular leading-none text-[1.45em]">{card.form.avg.toFixed(1)}</span>
-          <span className="text-[0.6em] font-bold uppercase tracking-wider leading-none mt-[0.15em] opacity-90">avg rtg</span>
-        </span>
-      )}
-
       {/* name */}
-      <span className={cn('absolute inset-x-[0.8em] z-10 text-center', compact ? 'bottom-[1.4em]' : 'top-[12.9em]')} aria-hidden>
-        <span className={cn('pc-name block font-display font-bold uppercase leading-none truncate', compact ? 'text-[2.5em]' : 'text-[1.75em]')}>
+      <span className={cn('absolute inset-x-[0.8em] z-10 text-center', compact ? 'bottom-[1.5em]' : 'top-[12.1em]')} aria-hidden>
+        <span className={cn('pc-name block font-display font-bold uppercase truncate', compact ? 'text-[2.5em]' : 'text-[1.75em]', 'leading-[1.15]')}>
           {compact ? surname : card.name}
         </span>
-        {!compact && <span className="pc-rule block mx-auto mt-[0.35em] w-[70%]" />}
       </span>
 
-      {/* stats */}
+      {/* stats, on plain stock under a seam */}
       {!compact && (
-        <span className="absolute left-[1.3em] right-[1.3em] top-[15.2em] z-10 grid grid-cols-2" aria-hidden>
+        <span className="pc-stock absolute inset-x-[0.75em] top-[14.25em] z-10 grid grid-cols-2 px-[0.6em] pt-[0.75em] pb-[0.25em]" aria-hidden>
+          <span className="pc-seam absolute inset-x-[0.5em] top-[0.1em]" />
           {[stats.slice(0, 3), stats.slice(3)].map((col, i) => (
             <span key={i} className={cn('flex flex-col gap-[0.2em]', i === 0 ? 'pr-[0.7em] border-r pc-divider' : 'pl-[0.9em]')}>
               {col.map((st) => (
@@ -103,12 +88,18 @@ function Front({ card, size, status }: { card: Card; size: keyof typeof widths; 
 
       {/* footer */}
       {!compact && (
-        <span className="absolute left-[0.9em] right-[0.9em] bottom-[0.7em] z-10 flex items-center justify-between gap-[0.4em] text-[0.85em] font-bold" aria-hidden>
-          <span className="pc-chip">LV {card.level}</span>
+        <span className="absolute left-[0.9em] right-[0.9em] bottom-[0.45em] z-10 flex items-center gap-[0.4em] text-[0.85em] font-bold" aria-hidden>
+          <span className="pc-chip shrink-0">LV {card.level}</span>
+          {/* Average match rating */}
+          {card.form && (
+            <span className="shrink-0 rounded-[0.5em] px-[0.45em] py-[0.15em] tabular text-white" style={{ background: ratingBand(card.form.avg).bg }} title={formText(card.form)}>
+              {card.form.avg.toFixed(1)}
+            </span>
+          )}
           {card.traits?.length > 0 ? (
-            <span className="pc-chip truncate" title={card.traits.join(', ')}>★ {card.traits[0]}{card.traits.length > 1 ? ` +${card.traits.length - 1}` : ''}</span>
+            <span className="pc-chip ml-auto truncate" title={card.traits.join(', ')}>★ {card.traits[0]}{card.traits.length > 1 ? ` +${card.traits.length - 1}` : ''}</span>
           ) : (
-            <span className="opacity-75 uppercase tracking-wider">{card.rarity}</span>
+            <span className="ml-auto opacity-75">{card.rarity}</span>
           )}
         </span>
       )}
@@ -127,8 +118,13 @@ function Front({ card, size, status }: { card: Card; size: keyof typeof widths; 
   )
 }
 
+/** As long as card-turn in index.css. */
+const TURN_MS = 620
+/** The details panel is in place by then. */
+const OPEN_MS = 250
+
 export function PlayerCard({
-  card, size = 'md', selected, disabled, hidden, placeholder = 'Empty', status, onClick, className,
+  card, size = 'md', selected, disabled, hidden, placeholder = 'Empty', status, onClick, className, opening,
 }: {
   card?: Card
   size?: keyof typeof widths
@@ -139,8 +135,18 @@ export function PlayerCard({
   status?: string
   onClick?: () => void
   className?: string
+  /** This card has just been opened to look at: its player acts straight away. */
+  opening?: boolean
 }) {
+  const { play, act, handlers } = useCardMotion(!!card && !hidden && !disabled)
   const [flip] = useState(Boolean(hidden && card))
+  // Turned face up: once it has landed, its player acts.
+  const id = card?.id
+  const wasHidden = useRef(Boolean(hidden))
+  useEffect(() => {
+    if (id && !hidden && (wasHidden.current || opening)) act(wasHidden.current ? TURN_MS : OPEN_MS)
+    wasHidden.current = Boolean(hidden)
+  }, [id, hidden, opening, act])
   const back = (
     <span className={cn('game-card-face', card ? 'game-card-back' : 'game-card-slot')}>
       {card ? <span className="game-card-mark" aria-hidden>7</span> : <span className="font-display text-2xl leading-none" aria-hidden>+</span>}
@@ -151,10 +157,10 @@ export function PlayerCard({
   const body = card && flip ? (
     <span className={cn('game-card-flip', !hidden && 'is-revealed')}>
       {back}
-      <Front card={card} size={size} status={status} />
+      <Front card={card} size={size} status={status} play={play} />
     </span>
   ) : card ? (
-    <Front card={card} size={size} status={status} />
+    <Front card={card} size={size} status={status} play={play} />
   ) : (
     back
   )
@@ -165,7 +171,6 @@ export function PlayerCard({
     widths[size],
     selected && 'is-selected',
     card && !hidden && card.rarity === 'Legend' && 'is-legend',
-    card && !hidden && card.rarity === 'Gold' && 'is-gold',
     className,
   )
   const inner = (
@@ -179,9 +184,9 @@ export function PlayerCard({
     </span>
   )
 
-  if (!onClick) return <div className={cls}>{inner}</div>
+  if (!onClick) return <div className={cls} {...handlers}>{inner}</div>
   return (
-    <button type="button" onClick={onClick} disabled={disabled} aria-pressed={selected || undefined} className={cls}>
+    <button type="button" onClick={onClick} disabled={disabled} aria-pressed={selected || undefined} className={cls} {...handlers}>
       {inner}
     </button>
   )

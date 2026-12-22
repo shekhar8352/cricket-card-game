@@ -2,8 +2,9 @@ import type { CSSProperties } from 'react'
 import type { BallEvent, PlayerCard } from '../../types/engine'
 import { DELIVERY_MS, RUN_UP, ballScene, ballTiming, resultColor, walkOff, type BallScene, type Contact } from '../../lib/ballScene'
 import { DEEP, type Point } from '../../lib/fieldShape'
+import { POSES, jointsOf } from '../../lib/figurePose'
 import { PlayerFigure } from '../card/PlayerFigure'
-import type { BallPhase } from './FieldSvg'
+import type { BallPhase } from '../../lib/caption'
 
 type FigureCard = Pick<PlayerCard, 'role' | 'bowlType' | 'batHand' | 'country'>
 /** A player whose card is missing: neutral kit, right-handed. */
@@ -14,6 +15,14 @@ const NOBODY: FigureCard = { role: 'BAT', bowlType: 'pace', batHand: 'right', co
 const STUMPS_AT: Point = { x: 100, y: 93 }
 const GLOVES: Point = { x: 89, y: 74 }
 const BOWLER_HANDS: Point = { x: 74, y: 132 }
+/** The bowler's figure, 100x120, drawn this size here. */
+const BOWLER = { x: 17, y: 96, scale: 0.83 }
+/** Where the ball leaves the bowler's hand. */
+const releaseFrom = (pose: 'pace' | 'spin'): Point => {
+  const at = jointsOf(POSES[pose]).ball ?? { x: 0, y: 0 }
+  return { x: BOWLER.x + at.x * BOWLER.scale, y: BOWLER.y + at.y * BOWLER.scale }
+}
+const RELEASE_AT = { pace: releaseFrom('pace'), spin: releaseFrom('spin') }
 
 /** Where the ball is when it reaches the batter. */
 const REACHES: Record<Contact, Point> = {
@@ -66,7 +75,7 @@ export function CloseUp({ ball, phase, contacted, moving, batter, bowler, keeper
   const broken = contacted && (contact === 'bowled' || out === 'stumped')
   const played = contacted && (contact === 'hit' || contact === 'return' || contact === 'past')
 
-  const hand: Point = spin ? { x: 72, y: 109 } : { x: 59, y: 101 }
+  const hand = RELEASE_AT[spin ? 'spin' : 'pace']
   const reach = REACHES[contact]
   const end = goesTo(scene)
   const bounce: Point = { x: (reach.x + 98) / 2, y: 121 }
@@ -118,7 +127,7 @@ export function CloseUp({ ball, phase, contacted, moving, batter, bowler, keeper
 
         {/* The bowler, who carries the ball until letting it go. */}
         <g className={phase === 'live' && !contacted ? 'close-runup' : undefined} style={{ animationDuration: `${runUpMs}ms` }}>
-          <PlayerFigure card={bowler ?? NOBODY} pose={spin ? 'spin' : 'pace'} noBall mirror={false} x={17} y={96} width={83} height={99.6} />
+          <PlayerFigure card={bowler ?? NOBODY} pose={spin ? 'spin' : 'pace'} noBall mirror={false} x={BOWLER.x} y={BOWLER.y} width={100 * BOWLER.scale} height={120 * BOWLER.scale} />
           {phase === 'live' && !contacted && (
             <circle cx={hand.x} cy={hand.y} r="3.4" fill="#fff" stroke="#0d3b24" strokeWidth="0.6" className="close-in-hand" style={{ animationDuration: `${runUpMs}ms` }} />
           )}

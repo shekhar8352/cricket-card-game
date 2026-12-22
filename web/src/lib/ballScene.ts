@@ -51,10 +51,18 @@ function fieldEnd(b: BallEvent): BallEnd {
   return b.runs > 0 ? 'runs' : 'stopped'
 }
 
+/** How often the batters cross. A run out is one more than counted: the one that didn't make it. */
+export function timesRun(scene: BallScene, runs: number): number {
+  if (scene.end !== 'runs' && scene.end !== 'run_out' && scene.end !== 'dropped') return 0
+  return Math.min(3, runs + (scene.end === 'run_out' ? 1 : 0))
+}
+
 /** From the start of the run-up to the bat. The same for every ball, so it never gives one away. */
 export const DELIVERY_MS = 600
 /** The share of it the bowler runs in for, before letting go. */
 export const RUN_UP = 0.55
+/** In 3D, how long the close view stays on the batter after the ball is hit, to see the shot. */
+export const FOLLOW_MS = 150
 
 /** From the bat to the ball settling. Everything hit in the air takes the same time, whatever becomes of it. */
 function afterContact(s: BallScene, runs: number): number {
@@ -80,16 +88,16 @@ export function ballTiming(b: BallEvent, still = false): { stage: number; settle
 
 /**
  * Which view shows a ball. Every delivery starts in the close-up and cuts to the
- * field once the ball is on its way there. At 2x the field shows it all: a
+ * field once the ball is on its way there, or once the shot is seen (following). At 2x the field shows it all: a
  * close-up for some balls only would give them away. With reduced motion a ball
  * comes up already settled, so there is nothing to give away.
  */
-export function cameraFor(o: { scene: BallScene | null; playing: boolean; contacted: boolean; speed: 1 | 2; still: boolean; reveal: boolean }): 'close' | 'field' {
+export function cameraFor(o: { scene: BallScene | null; playing: boolean; contacted: boolean; speed: 1 | 2; still: boolean; reveal: boolean; following?: boolean }): 'close' | 'field' {
   if (!o.scene || o.reveal) return 'field'
   if (o.still) return o.scene.to === null ? 'close' : 'field'
   if (o.speed === 2) return 'field'
   if (o.scene.to === null) return 'close'
-  return o.playing && !o.contacted ? 'close' : 'field'
+  return o.playing && (!o.contacted || o.following) ? 'close' : 'field'
 }
 
 /** The colour of a settled ball. The field is the same dark green in both themes, so these don't change with them. */

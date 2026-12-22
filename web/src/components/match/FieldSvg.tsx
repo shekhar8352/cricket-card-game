@@ -1,28 +1,8 @@
 import type { CSSProperties } from 'react'
 import type { BallEvent, FieldPlan } from '../../types/engine'
-import { DELIVERY_MS, FIELD_ZONES, RUN_UP, ballScene, ballTiming, resultColor, walkOff, type BallScene, type FieldZone } from '../../lib/ballScene'
-import { BAT, DEEP, FAR_STUMPS, KEEPER, RELEASE, ROPE, STUMPS, ballTarget, fieldSpots, mirrorX, type Point } from '../../lib/fieldShape'
-
-/** idle: no ball on show. live: being bowled or in the air. review: with the umpire. settled: it counts. */
-export type BallPhase = 'idle' | 'live' | 'review' | 'settled'
-
-const LABEL: Record<string, string> = {
-  fine_leg: 'fine leg', square_leg: 'square leg', midwicket: 'midwicket', long_on: 'long on', long_off: 'long off',
-  cover: 'cover', point: 'point', third_man: 'third man', keeper: 'the keeper', pitch: 'the pitch',
-}
-
-function caption(ball: BallEvent | undefined, phase: BallPhase) {
-  if (!ball || phase === 'idle') return 'The field, waiting for the next ball'
-  if (phase === 'live') return 'The ball is in play'
-  if (phase === 'review') return 'A close call, waiting for the decision'
-  const zone = LABEL[ball.shot.zone] ?? 'the field'
-  if (ball.outcome === 'wicket') return `Wicket. The ball went to ${zone}`
-  if (ball.outcome === 'four') return `Four. The ball went to ${zone}`
-  if (ball.outcome === 'six') return `Six. The ball went to ${zone}`
-  if (ball.chance && !ball.chance.converted) return `Chance dropped at ${zone}`
-  if (ball.fieldingSave) return `Runs saved at ${zone}`
-  return `${ball.runs} run${ball.runs === 1 ? '' : 's'} to ${zone}`
-}
+import { DELIVERY_MS, FIELD_ZONES, RUN_UP, ballScene, ballTiming, resultColor, timesRun, walkOff, type FieldZone } from '../../lib/ballScene'
+import { LABEL, caption, type BallPhase } from '../../lib/caption'
+import { BAT, DEEP, FAR_STUMPS, KEEPER, RELEASE, ROPE, STUMPS, ballTarget, fieldSpots, meet, mirrorX, type Point } from '../../lib/fieldShape'
 
 const WHITE = '#ffffff'
 /** Navy with a pale rim, so the ball is the only bright thing that moves. */
@@ -30,13 +10,6 @@ const FIELDER = { fill: '#12344d', stroke: '#eaffef', strokeWidth: 1.2 }
 
 const at = (p: Point): CSSProperties => ({ transform: `translate(${p.x}px, ${p.y}px)` })
 const dist = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
-
-/** Where a fielder stops to meet the ball: just beyond it, so the ball stays in view. */
-function meet(target: Point, scene: BallScene): Point {
-  const d = dist(BAT, target) || 1
-  const by = scene.end === 'rope' ? -9 : scene.end === 'over_rope' ? -17 : 4
-  return { x: target.x + ((target.x - BAT.x) / d) * by, y: target.y + ((target.y - BAT.y) / d) * by }
-}
 
 function Stumps({ at: p, broken }: { at: Point; broken: boolean }) {
   return (
@@ -99,8 +72,7 @@ export function FieldSvg({ ball, phase, contacted, moving, plan, powerplay, left
   const wicket = settled ? onField?.dismissal?.type : undefined
   const dropped = settled && !!onField?.chance && !onField.chance.converted
   const ballKey = onField ? `${onField.innings}-${onField.seq}` : ''
-  // A run out is one run more than counted: the one that didn't make it.
-  const crossings = scene && (scene.end === 'runs' || scene.end === 'run_out' || scene.end === 'dropped') ? Math.min(3, runs + (runOut ? 1 : 0)) : 0
+  const crossings = scene ? timesRun(scene, runs) : 0
 
   const ground = target && `M ${BAT.x} ${BAT.y} L ${target.x} ${target.y}`
   const path = target && scene && (scene.air
