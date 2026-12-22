@@ -17,6 +17,7 @@
   --boundary: #0b7a4b;
   --six: #7c3aed;
   --wicket: #dc2626;
+  --wicket-fg: #ffffff;
   --extras: #c2410c;
   --bronze: #8a5a22;
   --silver: #4b5563;
@@ -45,6 +46,7 @@
   --boundary: #3ee08f;
   --six: #c4a5ff;
   --wicket: #ff6b6b;
+  --wicket-fg: #2a0606;
   --extras: #ffb27a;
   --bronze: #e7b98a;
   --silver: #dbe2ea;
@@ -72,6 +74,7 @@
   --color-boundary: var(--boundary);
   --color-six: var(--six);
   --color-wicket: var(--wicket);
+  --color-wicket-fg: var(--wicket-fg);
   --color-extras: var(--extras);
   --color-bronze: var(--bronze);
   --color-silver: var(--silver);

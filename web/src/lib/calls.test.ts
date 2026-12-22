@@ -1,6 +1,7 @@
 import {
-  APPEAL_MS, REVEAL_CARD_MS, callBody, callCue, callErrorKind, countdownCue, heldMoment, playbackQueue, ownCallTimed, handedLine, isOverStart, readSides, resumeIndex, revealSummary, startIndex, waitingLine, opponentTendency, panelMode, playbackDelay, plainChance, revealFor, shownPercent, usesCalls, winChanceAt,
+  LAST_OVER_BEAT_MS, winSwing, APPEAL_MS, CALL_HOLD_MS, previewFor, cardsOnPitch, REVEAL_CARD_MS, callBadges, callBody, readBy, readLine, callCue, callErrorKind, countdownCue, heldMoment, playbackQueue, ownCallTimed, handedLine, isInningsBreak, isOverStart, readSides, resumeIndex, revealSummary, startIndex, waitingLine, opponentTendency, panelMode, playbackDelay, plainChance, revealFor, shownPercent, usesCalls, winChanceAt,
 } from './calls'
+import { ballTiming } from './ballScene'
 import type { BallEvent, MatchDTO, PendingCall, PendingReview } from '../types/engine'
 
 let seq = 0
@@ -18,6 +19,13 @@ function eq(actual: unknown, expected: unknown, what: string) {
 
 function near(actual: number | null, expected: number, what: string) {
   if (actual == null || Math.abs(actual - expected) > 1e-9) throw new Error(`${what}: expected ${expected}, got ${actual}`)
+}
+
+// The break is between the match's two innings, not before or inside a Super Over.
+{
+  const at = (from: number, to: number) => isInningsBreak(ball(from, 4, 5), ball(to, 0, 0))
+  eq([at(0, 0), at(0, 1), at(1, 2), at(2, 3)], [false, true, false, false], 'innings break')
+  eq([isInningsBreak(undefined, ball(1, 0, 0)), isInningsBreak(ball(0, 4, 5), undefined)], [false, false], 'not without both balls')
 }
 
 // The shown percent mirrors engine.ShownPercent: held to 1..99 until final.
@@ -118,23 +126,62 @@ function near(actual: number | null, expected: number, what: string) {
   eq(callErrorKind(new Error('Failed to fetch')), 'failed', 'network')
 }
 
-// Playback keeps today's lingering and adds the reveal before each over.
+// Each ball holds for its settle time, then the next is played: a reveal first
+// if it opens an over, then its own time in play. All of it halves at 2x.
 {
-  const six = ball(0, 1, 2, { outcome: 'six', runs: 6 })
+  const six = ball(0, 1, 2, { outcome: 'six', runs: 6, shot: { zone: 'cover', angle: 0, aerial: true, distance: 1 } })
   const same = ball(0, 1, 3)
   const opens = ball(0, 2, 0)
-  eq(playbackDelay(six, same, 1, true), { linger: 2550, reveal: 0 }, 'six lingers, no reveal mid-over')
-  eq(playbackDelay(same, opens, 1, true), { linger: 1500, reveal: 1800 }, 'reveal at 1x')
-  eq(playbackDelay(same, opens, 2, true), { linger: 750, reveal: 900 }, 'reveal at 2x')
-  eq(playbackDelay(same, opens, 1, false), { linger: 1500, reveal: 0 }, 'old flow: no reveal')
-  eq(playbackDelay(undefined, opens, 1, true), { linger: 1500, reveal: 1800 }, 'first over')
+  eq(playbackDelay(same, opens, 1, true), { linger: 550, reveal: 1800, stage: 1050 }, 'hold, reveal, play')
+  eq(playbackDelay(same, opens, 2, true), { linger: 275, reveal: 900, stage: 525 }, 'all of it halves at 2x')
+  eq(playbackDelay(six, same, 1, true), { linger: 1100, reveal: 0, stage: 1050 }, 'a six holds, no reveal mid-over')
+  eq(playbackDelay(same, six, 1, true).stage, 1500, 'the next ball sets the time in play')
+  eq(playbackDelay(same, opens, 1, false), { linger: 550, reveal: 0, stage: 1050 }, 'old flow: no reveal')
+  eq(playbackDelay(undefined, opens, 1, true), { linger: 1500, reveal: 1800, stage: 1050 }, 'first over')
   eq(playbackDelay(same, ball(0, 2, 0, { bowlCard: 'yorker_plan' }), 1, true).reveal, 2400, 'a card takes longer to read')
   eq(playbackDelay(same, ball(0, 2, 0, { batCard: 'dig_in' }), 2, true).reveal, 1200, 'a card at 2x')
   eq(playbackDelay(same, ball(0, 2, 0, { masterstroke: 'Death yorkers' }), 1, true).reveal, 2400, 'so does a masterstroke')
-  eq(playbackDelay(ball(0, 4, 5), ball(1, 0, 0), 1, false), { linger: 5250, reveal: 0 }, 'innings change')
-  eq(playbackDelay(ball(0, 1, 2, { outcome: 'four', runs: 4 }), same, 2, false), { linger: 1050, reveal: 0 }, 'four at 2x')
-  eq(playbackDelay(same, undefined, 1, true), { linger: 1500, reveal: 0 }, 'nothing next')
-  eq(playbackDelay(ball(1, 4, 5), ball(2, 0, 0), 1, true), { linger: 5250, reveal: 0 }, 'no reveal before a Super Over over')
+  // The last over: a beat before every ball, whatever it comes to. None in a Super Over.
+  eq(LAST_OVER_BEAT_MS, 600, 'the beat')
+  eq([playbackDelay(ball(0, 4, 1), ball(0, 4, 2), 1, true).linger, playbackDelay(ball(0, 4, 1), ball(0, 4, 2), 2, true).linger], [1150, 575], 'last over: 600 longer at 1x, 300 at 2x')
+  eq(playbackDelay(ball(1, 4, 3), ball(1, 4, 4, { outcome: 'six', runs: 6 }), 1, true).linger, 1150, 'the chase too, and the next ball’s result changes nothing')
+  eq(playbackDelay(ball(0, 3, 5), ball(0, 4, 0), 1, true), { linger: 1150, reveal: 1800, stage: 1050 }, 'into the last over: the beat, then its calls')
+  eq(playbackDelay(ball(0, 3, 1), ball(0, 3, 2), 1, true).linger, 550, 'over 3: no beat')
+  eq(playbackDelay(ball(2, 0, 1), ball(2, 0, 2), 1, true).linger, 550, 'Super Over: no beat')
+  eq(playbackDelay(ball(0, 3, 5), ball(0, 4, 0), 1, true, true).linger, 0, 'a review open: still no linger')
+  eq(playbackDelay(ball(0, 4, 5), ball(1, 0, 0), 1, false), { linger: 5250, reveal: 0, stage: 1050 }, 'innings change')
+  eq(playbackDelay(same, undefined, 1, true), { linger: 550, reveal: 0, stage: 0 }, 'nothing next')
+  eq(playbackDelay(ball(1, 4, 5), ball(2, 0, 0), 1, true), { linger: 5250, reveal: 0, stage: 1050 }, 'no reveal before a Super Over over')
+  eq(playbackDelay(same, opens, 1, true, false, true), { linger: 1600, reveal: 1800, stage: 0 }, 'reduced motion: the result comes at once and holds as long')
+  eq(REVEAL_CARD_MS + 6 * 1600 <= 6 * 2000, true, 'a full over with a card fits the server’s time (match.PlaybackSeconds)')
+}
+
+// Who read whom, from your side. Both can never read each other in one over.
+{
+  const calls = ['defend', 'balanced', 'attack'] as const
+  const bats = new Set(['attack-attack', 'attack-balanced', 'defend-defend'])
+  const bowls = new Set(['attack-defend', 'balanced-balanced', 'defend-attack'])
+  for (const a of calls) for (const f of calls) {
+    const by = bats.has(`${a}-${f}`) ? ['you', 'them'] : bowls.has(`${a}-${f}`) ? ['them', 'you'] : ['none', 'none']
+    eq([readBy(a, f, true), readBy(a, f, false)], by, `read, ${a} against ${f}`)
+  }
+  eq([readBy(undefined, 'attack', true), readBy('attack', undefined, false)], ['none', 'none'], 'no read without both calls')
+  eq([readLine('you', 'Wolves'), readLine('them', 'Wolves'), readLine('none', 'Wolves')], ['You read them', 'Wolves read you', 'No read this over'], 'read in words')
+}
+
+// The row under the pitch: your calls first, each in its owner's colour.
+{
+  const b = ball(0, 1, 0, { approach: 'attack', field: 'attack', batCard: 'pinch_hitter', bowlCard: 'spin_choke', counter: 'Over the top' })
+  const row = (x: BallEvent, youBat: boolean) => callBadges(x, youBat, 'Wolves', (c) => c ?? '').map((g) => [g.text, g.tone])
+  eq(row(b, true), [['You: Go big', 'you'], ['Wolves: Attack', 'them'], ['You read them', 'good'], ['You: pinch_hitter', 'you'], ['Wolves: spin_choke', 'them'], ['Over the top', 'plain']], 'badges, batting')
+  eq(row(b, false), [['You: Attack', 'you'], ['Wolves: Go big', 'them'], ['Wolves read you', 'bad'], ['You: spin_choke', 'you'], ['Wolves: pinch_hitter', 'them'], ['Over the top', 'plain']], 'badges, bowling')
+  const moves = { ...b, batCard: undefined, bowlCard: undefined, counter: undefined, field: 'balanced' as const, approach: 'defend' as const, masterstroke: 'Wildcard', masterstrokeBy: 'bat' as const, bowlStroke: 'Trap set' }
+  eq(row(moves, true), [['You: Play safe', 'you'], ['Wolves: Balanced', 'them'], ['You: Wildcard', 'you'], ['Wolves: Trap set', 'them']], 'badges, both masterstrokes, no read')
+  eq(row({ ...moves, masterstroke: 'Trap set', masterstrokeBy: 'bowl', bowlStroke: undefined }, true).at(-1), ['Wolves: Trap set', 'them'], 'a bowling masterstroke is theirs when you bat')
+  eq(row({ ...b, cardCountered: 'Choke broken' }, true).at(-1), ['Choke broken', 'plain'], 'one card halving the other')
+  eq(row(ball(0, 1, 0), true), [], 'an old ball has no badges')
+  const keys = callBadges(b, true, 'Wolves', (c) => c ?? '').map((g) => g.key)
+  eq(new Set(keys).size, keys.length, 'badge keys are unique')
 }
 
 console.log('calls ok')
@@ -206,13 +253,13 @@ console.log('calls ok')
   eq(waitingLine(p({ yourTurn: false, kind: 'next_batter' }), 'Sam'), 'Sam is picking their next batter.', 'waiting for their batter')
 
   const rv = { innings: 0, over: 2, approach: 'attack' as const, field: 'defend' as const, bowlerId: 'b', counter: 'Holing out', botRead: true }
-  eq(revealSummary(rv, true, 'Sam', true), 'Over 3. You: Go big. Sam: Protect the rope. Holing out. The bot read your captain’s call.', 'reveal, batting, read')
-  eq(revealSummary({ ...rv, counter: undefined, botRead: false }, false, 'Sam', false), 'Over 3. You: Protect the rope. Sam: Go big.', 'reveal, bowling')
+  eq(revealSummary(rv, true, 'Sam', true), 'Over 3. You: Go big. Sam: Protect the rope. Sam read you. Holing out. The bot read your captain’s call.', 'reveal, batting, read')
+  eq(revealSummary({ ...rv, counter: undefined, botRead: false }, false, 'Sam', false), 'Over 3. You: Protect the rope. Sam: Go big. You read them.', 'reveal, bowling')
   const names: Record<string, string> = { dig_in: 'Dig in', slip_cordon: 'Slip cordon' }
   const withCards = { innings: 0, over: 1, approach: 'defend' as const, field: 'attack' as const, bowlerId: 'b', botRead: false, batCard: 'dig_in', bowlCard: 'slip_cordon', cardCountered: 'Edged to slip' }
-  eq(revealSummary(withCards, true, 'Sam', false, (c) => names[c ?? ''] ?? ''), 'Over 2. You: Play safe with Dig in. Sam: Attack with Slip cordon. Edged to slip.', 'reveal, with cards')
-  eq(revealSummary({ ...withCards, batCard: undefined, cardCountered: undefined }, false, 'Sam', false, (c) => names[c ?? ''] ?? ''), 'Over 2. You: Attack with Slip cordon. Sam: Play safe.', 'reveal, one card')
-  eq(revealSummary({ ...rv, botRead: true }, true, 'Sam', false), 'Over 3. You: Go big. Sam: Protect the rope. Holing out.', 'no bot mark against a person')
+  eq(revealSummary(withCards, true, 'Sam', false, (c) => names[c ?? ''] ?? ''), 'Over 2. You: Play safe with Dig in. Sam: Attack with Slip cordon. Sam read you. Edged to slip.', 'reveal, with cards')
+  eq(revealSummary({ ...withCards, batCard: undefined, cardCountered: undefined }, false, 'Sam', false, (c) => names[c ?? ''] ?? ''), 'Over 2. You: Attack with Slip cordon. Sam: Play safe. You read them.', 'reveal, one card')
+  eq(revealSummary({ ...rv, botRead: true }, true, 'Sam', false), 'Over 3. You: Go big. Sam: Protect the rope. Sam read you. Holing out.', 'no bot mark against a person')
   console.log('announce ok')
 }
 
@@ -256,37 +303,91 @@ console.log('calls ok')
 
   // The ball under review plays last, until it joins the log with its result.
   const log = [0, 1, 2, 3, 4, 5].map((b) => ball(0, 1, b))
-  const appeal = ball(0, 2, 0, { outcome: 'wicket' })
-  const settled = { ...appeal, outcome: 'dot' as const, review: { kind: 'lbw' as const, onFieldOut: true, cue: 'outside_leg', by: 'home' as const, reviewed: true, overturned: true } }
+  const appeal = ball(0, 2, 0, { outcome: 'wicket', dismissal: { type: 'caught_behind', bowlerId: 'bw', text: 'c †Dhoni b Bumrah' }, shot: { zone: 'keeper', angle: 0, aerial: true, distance: 0.1 } })
+  const settled = { ...appeal, outcome: 'dot' as const, dismissal: undefined, review: { kind: 'lbw' as const, onFieldOut: true, cue: 'outside_leg', by: 'home' as const, reviewed: true, overturned: true } }
   eq(playbackQueue(log, appeal).length, 7, 'the appeal plays after the log')
   eq(playbackQueue(log, undefined), log, 'nothing under review')
   eq(playbackQueue([...log, settled], appeal), [...log, settled], 'already settled: it plays once, with its result')
 
   eq(playbackDelay(log[5], appeal, 1, true).reveal > 0, true, 'an appeal on an over’s first ball comes after the reveal')
-  const six = ball(0, 1, 5, { outcome: 'six', runs: 6 })
-  eq(playbackDelay(six, appeal, 1, true, true), { linger: 0, reveal: 1800 }, 'before an appeal the reveal starts at once: the review’s time is already running')
-  eq(playbackDelay(six, appeal, 1, true).linger, 2550, 'any other over waits for the six')
-  eq(playbackDelay(log[0], log[1], 1, true, true).linger, 1500, 'an appeal later in the over follows the ball before it as usual')
-  eq(playbackDelay(settled, ball(0, 2, 1), 1, true), { linger: 3600, reveal: 0 }, 'then its result holds, with no second reveal')
+  const six = ball(0, 1, 5, { outcome: 'six', runs: 6, shot: { zone: 'cover', angle: 0, aerial: true, distance: 1 } })
+  eq(playbackDelay(six, appeal, 1, true, true), { linger: 0, reveal: 1800, stage: 850 }, 'before an appeal the reveal starts at once: the review’s time is already running')
+  eq(playbackDelay(six, appeal, 1, true).linger, 1100, 'any other over waits for the six')
+  eq(playbackDelay(log[0], log[1], 1, true, true).linger, 550, 'an appeal later in the over follows the ball before it as usual')
+  eq(playbackDelay(settled, ball(0, 2, 1), 1, true), { linger: 3600, reveal: 0, stage: 1050 }, 'then its result holds, with no second reveal')
   eq(playbackDelay(settled, ball(0, 2, 1), 2, true).linger, 1800, 'result at 2x')
-  const accepted = { ...appeal, outcome: 'dot' as const, review: { ...settled.review, onFieldOut: false, reviewed: false, overturned: false } }
-  eq(playbackDelay(accepted, ball(0, 2, 1), 1, true).linger, 1500, 'an accepted call that stays a dot is a dot')
+  const accepted = { ...appeal, outcome: 'dot' as const, dismissal: undefined, review: { ...settled.review, onFieldOut: false, reviewed: false, overturned: false } }
+  eq(playbackDelay(accepted, ball(0, 2, 1), 1, true).linger, 750, 'an accepted call that stays a dot is a dot')
   // match.AppealSeconds: what the server's review timer allows before the prompt.
-  eq(REVEAL_CARD_MS + APPEAL_MS <= 5000, true, 'the reveal and the appeal fit in the time allowed')
+  eq(REVEAL_CARD_MS + ballTiming(appeal).stage + APPEAL_MS <= 5000, true, 'the reveal, the ball and the appeal fit in the time allowed')
 
-  // What holds the page before it moves on: the appeal, then a review's result.
+  // What holds the page before it moves on: the last ball, the appeal, a review's result.
   const queue = playbackQueue(log, appeal)
   eq(heldMoment(queue, 6, true), null, 'the appeal hasn’t come up yet')
   eq(heldMoment(queue, 7, true)?.kind, 'appeal', 'the appeal')
-  eq(heldMoment(queue, 7, true)?.ms, 2400, 'the appeal’s time')
+  eq(heldMoment(queue, 7, true)?.ms, 1500, 'the appeal’s time')
   eq(heldMoment([...log, settled], 7, false)?.kind, 'result', 'the result')
   eq(heldMoment([...log, settled], 7, false)?.ms, 3600, 'the result’s time')
   eq(heldMoment(queue, 7, true)?.key === heldMoment([...log, settled], 7, false)?.key, false, 'one ball, two moments')
-  eq(heldMoment([...log, accepted], 7, false), null, 'an accepted call has no result to show')
-  eq(heldMoment(log, 6, false), null, 'an ordinary ball')
+  eq(heldMoment([...log, accepted], 7, false)?.kind, 'settle', 'an accepted call has no result to show, only its own time')
+  eq(heldMoment(log, 6, false), { kind: 'settle', key: `settle-0-${log[5].seq}`, ms: 550 }, 'the last ball holds before a call opens')
+  const threeRuns = ball(0, 1, 6, { outcome: 'three', runs: 3, shot: { zone: 'cover', angle: 0, aerial: false, distance: 0.5 } })
+  eq(heldMoment([...log, threeRuns], 7, false)?.ms, 500, 'even a three, which leaves little time of its own')
+  const wicket = ball(0, 2, 0, { outcome: 'wicket', dismissal: { type: 'bowled', bowlerId: 'bw', text: 'b Bumrah' }, shot: { zone: 'pitch', angle: 0, aerial: false, distance: 0.1 } })
+  eq(heldMoment([...log, wicket], 7, false)?.ms, CALL_HOLD_MS, 'a wicket holds no longer than that before the call')
+  eq(CALL_HOLD_MS, 1300, 'CALL_HOLD_MS')
+  eq(heldMoment(log, 3, false), null, 'a ball with another after it')
   eq(heldMoment([], 0, false), null, 'no balls')
 
   eq(startIndex({ ready: true, balls: queue, calls: true, complete: false, ownCallOpen: true }), 7, 'your timer is running: past the appeal, to the prompt')
   eq(startIndex({ ready: true, balls: queue, calls: true, complete: false, ownCallOpen: false }), 6, 'their review: the appeal plays')
   console.log('review ok')
+}
+
+// What the pitch shows while you make a call.
+{
+  const pend = (over: number, innings = 0, kind: PendingCall['kind'] = 'over') =>
+    ({ seq: 1, kind, innings, over, ball: 0, yourTurn: true, answered: false, opponentAnswered: false, striker: 's1' }) as PendingCall
+  eq((['batter', 'review', 'none'] as const).map((mode) => previewFor(pend(0), mode, true, {}, 2)), [null, null, null], 'no preview for other calls')
+  eq([previewFor(pend(0, 0, 'next_batter'), 'waiting', true, {}, 2), previewFor(pend(0, 0, 'review'), 'waiting', false, {}, 2)], [null, null], 'waiting on a batter or a review')
+  eq(previewFor(undefined, 'over', true, {}, 2), null, 'no call')
+  eq([0, 1, 2].map((over) => previewFor(pend(over), 'over', false, {}, 2)?.powerplay), [true, true, false], 'the powerplay is overs 0 and 1')
+  eq(previewFor(pend(0, 2), 'over', false, {}, 2)?.powerplay, false, 'no powerplay in a Super Over')
+  eq(previewFor(pend(3), 'waiting', true, { approach: 'attack', field: 'defend' }, 2), { youBat: true, approach: 'attack', powerplay: false, strikerId: 's1' }, 'batting: your approach, never a field')
+  eq(previewFor(pend(3), 'over', false, { approach: 'attack', field: 'defend' }, 2), { youBat: false, field: 'defend', powerplay: false, strikerId: 's1' }, 'bowling: your field, never an approach')
+  // Waiting with nothing known of your call (a reload, or your captain's call): draw no call of yours.
+  eq([previewFor(pend(3), 'waiting', false, {}, 2), previewFor(pend(3), 'waiting', true, {}, 2)], [null, null], 'waiting, your call not known')
+  eq(previewFor(pend(3), 'over', false, {}, 2)?.field, undefined, 'open call, nothing tapped yet: still a preview')
+  console.log('preview ok')
+}
+
+// Which cards lie on the pitch: yours once sent, both at the reveal, none once the over is under way.
+{
+  const sent = { innings: 0, over: 3, youBat: true, captain: false, approach: 'attack' as const }
+  const pend = (kind: PendingCall['kind'], answered: boolean) =>
+    ({ seq: 9, kind, innings: 0, over: 3, ball: 0, yourTurn: !answered, answered, opponentAnswered: false }) as PendingCall
+  const reveal = revealFor(ball(0, 3, 0, { approach: 'attack', field: 'defend' }))
+  const at = (o: Partial<Parameters<typeof cardsOnPitch>[0]>) => cardsOnPitch({ sent: null, pending: null, reveal: null, ballInPlay: false, ...o })
+  eq([at({ reveal }), at({ reveal, sent })], ['reveal', 'reveal'], 'a reveal is showing')
+  eq(at({ sent }), 'locked', 'sent, nothing revealed yet')
+  eq(at({ pending: pend('over', true) }), 'locked', 'reloaded while your over call waits')
+  eq(at({ sent, ballInPlay: true }), 'none', 'the over has started')
+  eq([at({ pending: pend('next_batter', true) }), at({ pending: pend('next_batter', false) }), at({ pending: pend('review', true) }), at({ pending: pend('review', false) })], ['none', 'none', 'none', 'none'], 'a batter or a review')
+  eq(at({ pending: pend('over', false) }), 'none', 'nothing sent, over call open')
+  // The bot answers at once and the server opens the next call before the reveal plays: yours stays down until it turns.
+  eq(at({ sent, pending: { ...pend('over', false), over: 4 } }), 'locked', 'sent, the next over call already open')
+  eq(at({ sent, pending: pend('next_batter', false) }), 'locked', 'sent, a wicket in the over already waiting for a batter')
+  eq(at({ sent, pending: pend('over', false) }), 'locked', 'sent, the server has not answered yet')
+  console.log('cards on pitch ok')
+}
+
+// How far the last ball moved your chance to win: shown from 5 points.
+{
+  const eq = (a: unknown, b: unknown, what: string) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`) }
+  eq(winSwing(40, 52), { delta: 12, show: true }, 'up 12')
+  eq(winSwing(60, 48), { delta: -12, show: true }, 'down 12')
+  eq([winSwing(50, 55), winSwing(50, 45)], [{ delta: 5, show: true }, { delta: -5, show: true }], '5 either way shows')
+  eq(winSwing(50, 53), { delta: 3, show: false }, 'up 3: too small to show')
+  eq([winSwing(null, 50), winSwing(50, null), winSwing(undefined, 50)], [{ delta: 0, show: false }, { delta: 0, show: false }, { delta: 0, show: false }], 'not known')
+  console.log('win swing ok')
 }

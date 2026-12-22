@@ -1,10 +1,12 @@
+import type { SVGProps } from 'react'
 import type { PlayerCard } from '../../types/engine'
 
 /**
  * A faceless "dummy" cricketer in the team's kit, posed by role so the card
  * reads at a glance: batting stance, keeper's crouch, pace bowler's delivery
  * stride, spinner's release, or an all-rounder mid-pull. Left-handed batters
- * are mirrored. Drawn on a 100x120 grid.
+ * are mirrored. Drawn on a 100x120 grid. The match view gives its own pose and
+ * side, and carries the ball itself.
  */
 
 type P = [number, number]
@@ -102,11 +104,18 @@ function poseFor(card: Pick<PlayerCard, 'role' | 'bowlType'>): keyof typeof POSE
   return 'bat'
 }
 
-export function PlayerFigure({ card, className }: { card: Pick<PlayerCard, 'role' | 'bowlType' | 'batHand' | 'country'>; className?: string }) {
-  const kind = poseFor(card)
+export function PlayerFigure({ card, pose, mirror: flip, noBall, ...svg }: {
+  card: Pick<PlayerCard, 'role' | 'bowlType' | 'batHand' | 'country'>
+  pose?: keyof typeof POSES
+  /** Face left. Without it, left-handed batters do. */
+  mirror?: boolean
+  /** The bowler's hand is empty. */
+  noBall?: boolean
+} & Pick<SVGProps<SVGSVGElement>, 'className' | 'x' | 'y' | 'width' | 'height'>) {
+  const kind = pose ?? poseFor(card)
   const p = POSES[kind]
   const kit = KITS[card.country] ?? DEFAULT_KIT
-  const mirror = card.batHand === 'left' && (kind === 'bat' || kind === 'allround')
+  const mirror = flip ?? (card.batHand === 'left' && (kind === 'bat' || kind === 'allround'))
   const line = (pts: P[]) => pts.map(([x, y]) => `${x},${y}`).join(' ')
   const limb = (l: Limb, color: string, w: number, lower?: string, lowerW?: number) => (
     <>
@@ -123,7 +132,7 @@ export function PlayerFigure({ card, className }: { card: Pick<PlayerCard, 'role
   const batLen = bat ? Math.hypot(bat[1][0] - bat[0][0], bat[1][1] - bat[0][1]) : 0
 
   return (
-    <svg viewBox="0 0 100 120" className={className} aria-hidden>
+    <svg viewBox="0 0 100 120" {...svg} aria-hidden>
       <defs>
         <radialGradient id="fig-ground" cx="50%" cy="50%" r="50%">
           <stop offset="0" stopColor="#000" stopOpacity="0.35" />
@@ -178,7 +187,7 @@ export function PlayerFigure({ card, className }: { card: Pick<PlayerCard, 'role
             <circle cx={hx} cy={hy - 8.2} r="1" fill={kit.trim} />
           </g>
         )}
-        {p.ball && (
+        {p.ball && !noBall && (
           <g>
             <circle cx={p.ball[0]} cy={p.ball[1]} r="2.8" fill="#dc2626" />
             <path d={`M${p.ball[0] - 2.4} ${p.ball[1]} q2.4 -1.2 4.8 0`} stroke="#fff" strokeWidth="0.6" fill="none" />

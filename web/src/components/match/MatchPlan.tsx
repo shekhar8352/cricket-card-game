@@ -1,11 +1,12 @@
 import { Link } from 'react-router-dom'
-import { CloudSun, Eye, Info, Leaf, Mountain, Sun, Swords, Target } from 'lucide-react'
+import { Brain, CloudSun, Eye, Info, Leaf, Mountain, Sparkles, Sun, Swords, Target, WalletCards } from 'lucide-react'
 import { cn } from '../../lib/cn'
 import { APPROACH, FIELD, attackMix, scoutBatters } from '../../lib/strategy'
 import { PlayerAvatar } from '../card/PlayerAvatar'
 import type { Approach, FieldPlan, OpponentCaptain, PitchDef, PlayerCard, Rivalry } from '../../types/engine'
 import { CaptainProfile } from '../card/CaptainProfile'
 import { captainTendency } from '../../lib/captaincy'
+import type { CallBadge } from '../../lib/calls'
 
 const PITCH_ICON = { balanced: CloudSun, green: Leaf, dusty: Mountain, flat: Sun } as const
 
@@ -42,13 +43,21 @@ export function PlanSegment<T extends Approach | FieldPlan>({
   )
 }
 
-export function PlanBadge({ kind, value }: { kind: 'bat' | 'field'; value?: string }) {
-  if (!value) return null
-  const meta = kind === 'bat' ? APPROACH : FIELD
-  const v = value as Approach
+const BADGE_TONE: Record<CallBadge['tone'], string> = {
+  you: 'border-cta bg-cta/15',
+  them: 'border-muted/60',
+  good: 'border-success bg-success text-accent-fg',
+  bad: 'border-wicket bg-wicket text-wicket-fg',
+  plain: 'border-transparent bg-black/5 dark:bg-white/10',
+}
+const BADGE_ICON: Record<string, typeof Brain> = { card: WalletCards, move: Sparkles, read: Brain, counter: Swords, halved: Swords }
+
+/** One of the calls behind the over on show. Amber is yours; green and red say what a read meant for you. */
+export function PlanBadge({ badge, title }: { badge: CallBadge; title?: string }) {
+  const Icon = BADGE_ICON[badge.key.split('-')[0]]
   return (
-    <span className={cn('inline-flex items-center rounded-md border px-1.5 text-[11px] font-bold uppercase tracking-wide', TONE[v])}>
-      {kind === 'bat' ? 'Bat' : 'Field'} {meta[v]?.short ?? value}
+    <span title={title} className={cn('inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-semibold whitespace-nowrap', BADGE_TONE[badge.tone])}>
+      {Icon && <Icon size={12} aria-hidden />} {badge.text}
     </span>
   )
 }
