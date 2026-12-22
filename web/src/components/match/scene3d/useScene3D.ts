@@ -17,7 +17,8 @@ export function useScene3D(still: boolean, live: boolean) {
   useEffect(() => {
     if (still || given) return
     let here = true
-    import('./Scene3D').then((m) => { if (here) setScene(() => m.Scene3D) }, () => { if (here) setFailed(true) })
+    // The players' bodies take a while to make, so they are made in pieces first, between the page's own work.
+    Promise.all([import('./Scene3D'), import('../../../lib/bodyShape').then((b) => b.prepareBodies())]).then(([m]) => { if (here) setScene(() => m.Scene3D) }, () => { if (here) setFailed(true) })
     return () => { here = false }
   }, [still])
   if (!live && ready && !on) setOn(true)

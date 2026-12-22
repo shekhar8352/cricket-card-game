@@ -158,7 +158,7 @@ function reachAt(scene: BallScene, left: boolean, scale: number): P3 {
   }
 }
 
-const BOUNCE = 0.62
+export const BOUNCE = 0.62
 
 export interface Delivery { scene: BallScene; left: boolean; pose: 'pace' | 'spin'; scale: number }
 /** From the hand to the batter, by way of the pitch. p runs from 0 to 1. */

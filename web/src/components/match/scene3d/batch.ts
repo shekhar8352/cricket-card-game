@@ -1,10 +1,10 @@
 import {
-  BoxGeometry, Color, CylinderGeometry, InstancedMesh, LatheGeometry, Matrix4, MeshStandardMaterial, Quaternion, SphereGeometry, Vector2, Vector3,
+  BoxGeometry, Color, CylinderGeometry, InstancedMesh, Matrix4, MeshStandardMaterial, Quaternion, SphereGeometry, Vector3,
   type BufferGeometry, type Scene,
 } from 'three'
 import type { P3 } from '../../../lib/pitch3d'
 
-export type Shape = 'limb' | 'ball' | 'dome' | 'box' | 'torso'
+export type Shape = 'limb' | 'ball' | 'dome' | 'box'
 
 const SHAPES: Record<Shape, { make: () => BufferGeometry; most: number }> = {
   /** A bone: along y, narrowing upwards. */
@@ -12,8 +12,6 @@ const SHAPES: Record<Shape, { make: () => BufferGeometry; most: number }> = {
   ball: { make: () => new SphereGeometry(1, 12, 8), most: 420 },
   dome: { make: () => new SphereGeometry(1, 16, 8, 0, Math.PI * 2, 0, Math.PI * 0.56), most: 40 },
   box: { make: () => new BoxGeometry(1, 1, 1), most: 120 },
-  /** From the hips, 0, to the neck, 1. */
-  torso: { make: () => new LatheGeometry([[0, -0.06], [0.8, -0.06], [0.76, 0.2], [0.88, 0.5], [0.99, 0.76], [1, 0.9], [0.9, 1], [0.6, 1.07], [0.3, 1.11], [0, 1.12]].map(([x, y]) => new Vector2(x, y)), 18), most: 24 },
 }
 
 const UP = new Vector3(0, 1, 0)

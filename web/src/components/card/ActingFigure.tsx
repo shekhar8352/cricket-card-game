@@ -7,7 +7,7 @@ import { PlayerFigure } from './PlayerFigure'
 
 /** A card's player, who goes through their action once each time play goes up. With reduced motion they stay as they are. */
 export function ActingFigure({ card, play, className }: {
-  card: Pick<PlayerCard, 'role' | 'bowlType' | 'batHand' | 'country'>
+  card: Pick<PlayerCard, 'id' | 'role' | 'bowlType' | 'batHand' | 'country'>
   play: number
   className?: string
 }) {

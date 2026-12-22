@@ -8,7 +8,7 @@ import { ARM, POSES, along, jointsOf, type Point, type Pose, type PoseName } fro
 
 interface Swing { angle: number; out: number }
 /** A moment of an action. What it leaves out is as in the still pose. */
-export interface Frame extends Partial<Pick<Pose, 'hip' | 'lean' | 'headLean' | 'shoulder' | 'rightFoot' | 'leftFoot' | 'rightHeel' | 'leftHeel' | 'bat' | 'across' | 'side' | 'twist'>> {
+export interface Frame extends Partial<Pick<Pose, 'hip' | 'lean' | 'headLean' | 'shoulder' | 'rightFoot' | 'leftFoot' | 'rightHeel' | 'leftHeel' | 'bat' | 'across' | 'side' | 'twist' | 'wrist' | 'roll'>> {
   at: number
   right?: Swing
   left?: Swing
@@ -69,11 +69,11 @@ export const ACTIONS: Record<PoseName, Action> = {
     frames: [
       { at: 0 },
       { at: 0.18, hip: { x: 28, y: 62 }, lean: -8, headLean: 6, shoulder: { x: -1, y: 1 }, rightFoot: { x: 18, y: 106 }, rightHeel: 0, leftFoot: { x: 48, y: 88 }, leftHeel: 18, right: { angle: 120, out: 0.55 }, left: { angle: 158, out: 0.94 } },
-      { at: 0.33, hip: { x: 36, y: 66.5 }, lean: -2, headLean: 8, shoulder: { x: -2, y: 1 }, rightFoot: { x: 17, y: 103 }, rightHeel: 22, leftFoot: { x: 71, y: 102 }, leftHeel: -16, right: { angle: -48, out: 0.94 }, left: { angle: 118, out: 0.95 } },
-      { at: 0.41, hip: { x: 42, y: 68.5 }, lean: 8, headLean: 10, shoulder: { x: -1, y: -1.5 }, rightFoot: { x: 16, y: 100 }, rightHeel: 38, right: { angle: -122, out: 0.985 }, left: { angle: 82, out: 0.84 } },
-      { at: 0.48, turns: -1 },
-      { at: 0.58, hip: { x: 53, y: 68 }, lean: 40, headLean: 22, shoulder: { x: 3, y: 0 }, rightFoot: { x: 24, y: 95 }, rightHeel: 58, right: { angle: -304, out: 0.96 }, left: { angle: -34, out: 0.8 } },
-      { at: 0.7, hip: { x: 58, y: 67 }, lean: 50, headLean: 30, shoulder: { x: 3, y: 1 }, rightFoot: { x: 44, y: 95 }, rightHeel: 52, right: { angle: -366, out: 0.94 }, left: { angle: -66, out: 0.84 } },
+      { at: 0.33, hip: { x: 36, y: 66.5 }, lean: -2, headLean: 8, shoulder: { x: -2, y: 1 }, rightFoot: { x: 17, y: 103 }, rightHeel: 22, leftFoot: { x: 71, y: 102 }, leftHeel: -16, right: { angle: -48, out: 0.94 }, left: { angle: 118, out: 0.95 }, wrist: -34, roll: 60 },
+      { at: 0.41, hip: { x: 42, y: 68.5 }, lean: 8, headLean: 10, shoulder: { x: -1, y: -1.5 }, rightFoot: { x: 16, y: 100 }, rightHeel: 38, right: { angle: -122, out: 0.985 }, left: { angle: 82, out: 0.84 }, wrist: -52, roll: 80 },
+      { at: 0.48, turns: -1, roll: 85 },
+      { at: 0.58, hip: { x: 53, y: 68 }, lean: 40, headLean: 22, shoulder: { x: 3, y: 0 }, rightFoot: { x: 24, y: 95 }, rightHeel: 58, right: { angle: -304, out: 0.96 }, left: { angle: -34, out: 0.8 }, wrist: 62, roll: 45 },
+      { at: 0.7, hip: { x: 58, y: 67 }, lean: 50, headLean: 30, shoulder: { x: 3, y: 1 }, rightFoot: { x: 44, y: 95 }, rightHeel: 52, right: { angle: -366, out: 0.94 }, left: { angle: -66, out: 0.84 }, wrist: 40, roll: 15 },
       { at: 1, turns: -1 },
     ],
   },
@@ -83,17 +83,17 @@ export const ACTIONS: Record<PoseName, Action> = {
     frames: [
       { at: 0 },
       { at: 0.19, hip: { x: 31, y: 62 }, lean: 0, headLean: 8, shoulder: { x: -1, y: 1 }, rightFoot: { x: 23, y: 106 }, rightHeel: 0, leftFoot: { x: 47, y: 95 }, leftHeel: 14, right: { angle: 112, out: 0.5 }, left: { angle: 146, out: 0.88 } },
-      { at: 0.33, hip: { x: 36, y: 64.5 }, lean: 3, headLean: 8, shoulder: { x: -2, y: 1 }, rightFoot: { x: 24, y: 104 }, rightHeel: 18, leftFoot: { x: 61, y: 104 }, leftHeel: -10, right: { angle: -42, out: 0.9 }, left: { angle: 108, out: 0.9 } },
-      { at: 0.41, hip: { x: 41, y: 65.2 }, lean: 7, headLean: 9, shoulder: { x: -1, y: -1.5 }, rightFoot: { x: 24, y: 102 }, rightHeel: 32, right: { angle: -118, out: 0.985 }, left: { angle: 72, out: 0.8 } },
-      { at: 0.48, turns: -1 },
-      { at: 0.59, hip: { x: 51, y: 65 }, lean: 26, headLean: 18, shoulder: { x: 3, y: 0 }, rightFoot: { x: 36, y: 97 }, rightHeel: 44, right: { angle: -306, out: 0.92 }, left: { angle: -24, out: 0.72 } },
-      { at: 0.71, hip: { x: 53, y: 64 }, lean: 28, headLean: 22, shoulder: { x: 3, y: 0 }, rightFoot: { x: 48, y: 102 }, rightHeel: 22, right: { angle: -348, out: 0.9 }, left: { angle: -40, out: 0.74 } },
+      { at: 0.33, hip: { x: 36, y: 64.5 }, lean: 3, headLean: 8, shoulder: { x: -2, y: 1 }, rightFoot: { x: 24, y: 104 }, rightHeel: 18, leftFoot: { x: 61, y: 104 }, leftHeel: -10, right: { angle: -42, out: 0.9 }, left: { angle: 108, out: 0.9 }, wrist: -24 },
+      { at: 0.41, hip: { x: 41, y: 65.2 }, lean: 7, headLean: 9, shoulder: { x: -1, y: -1.5 }, rightFoot: { x: 24, y: 102 }, rightHeel: 32, right: { angle: -118, out: 0.985 }, left: { angle: 72, out: 0.8 }, wrist: -38, roll: -35 },
+      { at: 0.48, turns: -1, roll: 15 },
+      { at: 0.59, hip: { x: 51, y: 65 }, lean: 26, headLean: 18, shoulder: { x: 3, y: 0 }, rightFoot: { x: 36, y: 97 }, rightHeel: 44, right: { angle: -306, out: 0.92 }, left: { angle: -24, out: 0.72 }, wrist: 42, roll: 65 },
+      { at: 0.71, hip: { x: 53, y: 64 }, lean: 28, headLean: 22, shoulder: { x: 3, y: 0 }, rightFoot: { x: 48, y: 102 }, rightHeel: 22, right: { angle: -348, out: 0.9 }, left: { angle: -40, out: 0.74 }, wrist: 26, roll: 30 },
       { at: 1, turns: -1 },
     ],
   },
 }
 
-const KEYS = ['hipX', 'hipY', 'lean', 'headLean', 'shoulderX', 'shoulderY', 'rightX', 'rightY', 'leftX', 'leftY', 'rightHeel', 'leftHeel', 'rightAngle', 'rightOut', 'leftAngle', 'leftOut', 'batX', 'batY', 'batAngle', 'across', 'side', 'twist'] as const
+const KEYS = ['hipX', 'hipY', 'lean', 'headLean', 'shoulderX', 'shoulderY', 'rightX', 'rightY', 'leftX', 'leftY', 'rightHeel', 'leftHeel', 'rightAngle', 'rightOut', 'leftAngle', 'leftOut', 'batX', 'batY', 'batAngle', 'across', 'side', 'twist', 'wrist', 'roll'] as const
 type Values = Record<(typeof KEYS)[number], number>
 
 function valuesOf(rest: Pose, f: Frame): Values {
@@ -110,7 +110,7 @@ function valuesOf(rest: Pose, f: Frame): Values {
     rightX: p.rightFoot.x, rightY: p.rightFoot.y, leftX: p.leftFoot.x, leftY: p.leftFoot.y, rightHeel: p.rightHeel ?? 0, leftHeel: p.leftHeel ?? 0,
     rightAngle: right.angle, rightOut: right.out, leftAngle: left.angle, leftOut: left.out,
     batX: p.bat?.top.x ?? 0, batY: p.bat?.top.y ?? 0, batAngle: p.bat?.angle ?? 0,
-    across: p.across ?? 0, side: p.side ?? 0, twist: p.twist ?? 0,
+    across: p.across ?? 0, side: p.side ?? 0, twist: p.twist ?? 0, wrist: p.wrist ?? 0, roll: p.roll ?? 0,
   }
 }
 
@@ -179,10 +179,11 @@ function poseFrom(rest: Pose, v: Values): Pose {
     hip: { x: v.hipX, y: v.hipY }, lean: v.lean, headLean: v.headLean, shoulder: { x: v.shoulderX, y: v.shoulderY },
     rightFoot: { x: v.rightX, y: v.rightY }, leftFoot: { x: v.leftX, y: v.leftY }, rightHeel: v.rightHeel, leftHeel: v.leftHeel,
     ...(rest.bat
-      ? { bat: { top: { x: v.batX, y: v.batY }, angle: v.batAngle }, across: v.across, side: v.side, twist: v.twist }
+      ? { bat: { top: { x: v.batX, y: v.batY }, angle: v.batAngle }, across: v.across, side: v.side, twist: v.twist, roll: v.roll }
       : {
         rightArm: { bend: rest.rightArm.bend, swing: { angle: v.rightAngle, out: v.rightOut } },
         leftArm: { bend: rest.leftArm.bend, swing: { angle: v.leftAngle, out: v.leftOut } },
+        wrist: v.wrist, roll: v.roll,
       }),
   }
 }
@@ -194,6 +195,21 @@ const COMES = 0.13
 const GOES = 0.09
 const mix = (a: Point, b: Point, s: number): Point => ({ x: a.x + (b.x - a.x) * s, y: a.y + (b.y - a.y) * s })
 
+/** From the wrist to the grip, and on to the ball. */
+const WRIST = 3.2
+const HELD = 3.4
+/** The ball in a bowler's hand, which goes with the wrist. */
+function inHand(pose: Pose): Point {
+  const { mid, end } = jointsOf(pose).right.arm
+  const d = Math.hypot(end.x - mid.x, end.y - mid.y)
+  const [x, y, a] = [(end.x - mid.x) / d, (end.y - mid.y) / d, ((pose.wrist ?? 0) * Math.PI) / 180]
+  const on = WRIST + HELD
+  return {
+    x: end.x - x * WRIST + (x * Math.cos(a) - y * Math.sin(a)) * on,
+    y: end.y - y * WRIST + (x * Math.sin(a) + y * Math.cos(a)) * on,
+  }
+}
+
 /** Where the ball is during an action, and how solid; nothing while it is out of the picture. */
 export function actionBall(name: PoseName, t: number): { at: Point; opacity: number } | undefined {
   const { key } = ACTIONS[name]
@@ -202,7 +218,7 @@ export function actionBall(name: PoseName, t: number): { at: Point; opacity: num
     if (since > 0 && since <= GOES) return { at: mix(jointsOf(poseAt(name, key)).ball!, { x: 122, y: name === 'pace' ? 34 : 22 }, since / GOES), opacity: 1 }
     // A new ball for the still pose.
     const opacity = since <= 0 ? 1 : Math.max(0, (t - 0.88) / 0.12)
-    return opacity > 0 ? { at: jointsOf(poseAt(name, t)).ball!, opacity } : undefined
+    return opacity > 0 ? { at: inHand(poseAt(name, t)), opacity } : undefined
   }
 
   const met = (at: number): Point => {

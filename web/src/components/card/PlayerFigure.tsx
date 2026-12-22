@@ -1,33 +1,40 @@
 import { useId, type ReactNode, type SVGProps } from 'react'
 import type { PlayerCard } from '../../types/engine'
 import { actionBall, poseAt } from '../../lib/figureMotion'
-import { DEFAULT_KIT, KITS, SKIN, shade, type Kit } from '../../lib/kits'
+import { limbShape, type Girth } from '../../lib/figureShape'
+import { DEFAULT_KIT, KITS, shade } from '../../lib/kits'
+import { lookOf } from '../../lib/looks'
 import { BONES, POSES, jointsOf, poseFor, type Limb, type Point, type Pose, type PoseName } from '../../lib/figurePose'
+import { FigureHead } from './FigureHead'
 
 /**
  * A cricketer in the team's kit, posed by role so the card reads at a glance:
  * batting stance, keeper's crouch, pace or spin release, or an all-rounder's
- * drive. The skeleton is lib/figurePose; this dresses it. Every face is the
- * same made-up one, never a real player's. Left-handed batters are mirrored.
+ * drive. The skeleton is lib/figurePose; this dresses it, in the looks lib/looks
+ * makes up for them, the same as in the match. Left-handed batters are mirrored.
  * The match view gives its own pose and side, and carries the ball itself.
  */
 
-const HAIR = '#241a14'
 const PAD = '#f3f5f8'
 const WOOD = '#e2bf86'
-const STEEL = '#c9d1db'
+
+/** Trousers hang loose over a thigh, a knee and a calf. */
+const LEG: Girth[] = [[0, 6.8, 5.6], [0.3, 6.6, 6.1], [0.7, 4.9, 5.1], [1, 4.1, 4.5], [1.3, 4.8, 3.7], [1.65, 3.7, 3.2], [1.94, 3.3, 3.5]]
+/** Shoulder, upper arm, elbow, the thick of the forearm, wrist. */
+const ARM: Girth[] = [[0.3, 3, 3.1], [0.6, 2.8, 3.1], [1, 2.3, 2.5], [1.28, 2.6, 2.9], [1.6, 2, 2.2], [1.84, 1.5, 1.7], [1.92, 1.5, 1.7]]
+const SLEEVE: Girth[] = [[0, 4.3, 4.3], [0.3, 4.3, 4.4], [0.72, 4, 4.3]]
+const CUFF: Girth[] = [[0.63, 4.1, 4.35], [0.73, 4.05, 4.35]]
 
 /** The way a bone points, as an SVG rotation: along it is +y, its front +x. */
 const turn = (a: Point, b: Point) => (-Math.atan2(b.x - a.x, b.y - a.y) * 180) / Math.PI
 const n = (v: number) => Math.round(v * 100) / 100
 const place = (p: Point, deg = 0) => `translate(${n(p.x)} ${n(p.y)})${deg ? ` rotate(${n(deg)})` : ''}`
 
-/** A rounded limb down +y, from radius a to radius b, swelling at the back by calf. */
-const taper = (a: number, b: number, len: number, calf = 0) =>
-  `M${-a} 0A${a} ${a} 0 0 1 ${a} 0Q${n((a + b) / 2 + 0.3)} ${n(len * 0.4)} ${b} ${len}A${b} ${b} 0 0 1 ${-b} ${len}Q${n(-(a + b) / 2 - 0.3 - calf)} ${n(len * 0.4)} ${-a} 0Z`
+/** From the grip back to the wrist. */
+const WRIST = 3.2
 
 export function PlayerFigure({ card, pose, at, mirror: flip, noBall, ...svg }: {
-  card: Pick<PlayerCard, 'role' | 'bowlType' | 'batHand' | 'country'>
+  card: Pick<PlayerCard, 'id' | 'role' | 'bowlType' | 'batHand' | 'country'>
   pose?: PoseName
   /** How far through their action they are, 0 to 1. Without it they hold the pose. */
   at?: number
@@ -41,6 +48,9 @@ export function PlayerFigure({ card, pose, at, mirror: flip, noBall, ...svg }: {
   const p: Pose = at === undefined ? POSES[kind] : poseAt(kind, at)
   const j = jointsOf(p)
   const kit = KITS[card.country] ?? DEFAULT_KIT
+  const look = lookOf(card.id)
+  /** Slight or heavy. */
+  const fat = 1 + look.build * 0.08
   const ball = noBall ? undefined : at === undefined ? j.ball && { at: j.ball, opacity: 1 } : actionBall(kind, at)
   const batting = !!p.bat
   const pads = !!p.pads
@@ -55,20 +65,31 @@ export function PlayerFigure({ card, pose, at, mirror: flip, noBall, ...svg }: {
     </>
   )
 
+  /** An arm or a leg: its shadow falls along the back of it and the light on its front. */
+  const flesh = (strip: ReturnType<typeof limbShape>, fill: string) => (
+    <>
+      <path d={strip()} fill={fill} />
+      <path d={strip(-1, -0.15)} fill="#000" opacity="0.13" />
+      <path d={strip(-1, -0.55)} fill="#000" opacity="0.14" />
+      <path d={strip(0.15, 0.7)} fill="#fff" opacity="0.08" />
+    </>
+  )
+
   const leg = (l: Limb, far: boolean, heel = 0) => {
     const cloth = far ? shade(kit.trousers, -0.28) : kit.trousers
+    const shape = limbShape(l, LEG, fat)
     return (
       <g>
         <g transform={place(l.end, heel)}>
           <Shoe short={!!p.sideOn} trim={kit.trim} far={far} />
         </g>
-        <g transform={place(l.mid, turn(l.mid, l.end))}>
-          {solid(taper(4.6, 3.1, BONES.shin, 1.3), cloth)}
+        {flesh(shape, cloth)}
+        <path d={shape(0.62, 0.8)} fill={kit.trim} opacity="0.8" />
+        {/* Creases behind the knee, over it, and where the hem meets the shoe. */}
+        <g transform={place(l.mid, turn(l.root, l.end))} stroke="#000" strokeOpacity="0.24" strokeWidth="0.7" fill="none" strokeLinecap="round">
+          <path d="M-3.6 -1.4Q-1.4 -0.6 0.8 -1.8M-3.8 1.2Q-1.6 1.2 0.2 2.6M-3.4 -4.4Q-2 -3.4 -0.4 -4" />
         </g>
-        <g transform={place(l.root, turn(l.root, l.mid))}>
-          {solid(taper(5.9, 4.7, BONES.thigh, 0.5), cloth)}
-          <path d={`M4.6 1Q4.9 12 3.6 ${BONES.thigh - 1}`} stroke={kit.trim} strokeWidth="0.9" fill="none" opacity="0.75" />
-        </g>
+        {!pads && <path transform={place(l.end, turn(l.mid, l.end))} d="M-2.6 -5Q0 -3.8 2.4 -5.4M-2.4 -2.6Q0.4 -1.4 2.8 -2.8" stroke="#000" strokeOpacity="0.22" strokeWidth="0.6" fill="none" strokeLinecap="round" />}
         {pads && (
           <g transform={place(l.mid, turn(l.mid, l.end))}>
             <Pad far={far} light={round} />
@@ -78,25 +99,16 @@ export function PlayerFigure({ card, pose, at, mirror: flip, noBall, ...svg }: {
     )
   }
 
-  const arm = (l: Limb, far: boolean) => {
-    const cloth = far ? shade(kit.shirt, -0.28) : kit.shirt
-    const skin = far ? shade(SKIN, -0.22) : SKIN
-    return (
-      <g>
-        <g transform={place(l.mid, turn(l.mid, l.end))}>
-          {solid(taper(2.7, 1.9, BONES.foreArm - 1.5, 0.3), skin)}
-        </g>
-        <g transform={place(l.root, turn(l.root, l.mid))}>
-          {solid(taper(3, 2.6, BONES.upperArm), skin)}
-          {solid(`M-4.3 0A4.3 4.3 0 0 1 4.3 0L4.1 10.6Q0 11.8 -4.1 10.6Z`, cloth)}
-          <path d="M-4.1 9.5Q0 10.7 4.1 9.5" stroke={kit.trim} strokeWidth="1.3" fill="none" />
-          <path d="M-2.6 3.4Q-0.6 5 -1.2 8M2.9 5Q1.4 6.4 1.9 8.4" stroke="#000" strokeOpacity="0.2" strokeWidth="0.7" fill="none" strokeLinecap="round" />
-        </g>
-      </g>
-    )
-  }
+  const arm = (l: Limb, far: boolean) => (
+    <g>
+      {flesh(limbShape(l, ARM, fat), far ? shade(look.skin, -0.22) : look.skin)}
+      {flesh(limbShape(l, SLEEVE, fat), far ? shade(kit.shirt, -0.28) : kit.shirt)}
+      <path d={limbShape(l, CUFF, fat)()} fill={kit.trim} />
+      <path transform={place(l.root, turn(l.root, l.mid))} d="M-2.8 3.2Q-0.6 5 -1.4 8M3 5Q1.4 6.4 1.9 8.6" stroke="#000" strokeOpacity="0.2" strokeWidth="0.7" fill="none" strokeLinecap="round" />
+    </g>
+  )
 
-  const hand = (l: Limb, far: boolean): ReactNode => {
+  const hand = (l: Limb, far: boolean, bowls = false): ReactNode => {
     if (p.gloves === 'keeping') {
       return <g transform={place(l.end, turn(l.mid, l.end))}><KeepingGlove trim={kit.trim} far={far} light={round} /></g>
     }
@@ -104,9 +116,8 @@ export function PlayerFigure({ card, pose, at, mirror: flip, noBall, ...svg }: {
       return <g transform={place(l.end, j.bat && turn(j.bat.top, j.bat.toe))}><BattingGlove trim={kit.trim} far={far} /></g>
     }
     return (
-      <g transform={place(l.end, turn(l.mid, l.end))}>
-        <path d="M-2.1 -1.6Q-2.6 2.6 -0.6 3.2Q2.2 3.4 2.3 0.4L1.9 -1.8Z" fill={far ? shade(SKIN, -0.22) : SKIN} />
-        <path d="M-0.4 1V3M0.9 0.8V2.8" stroke="#000" strokeOpacity="0.25" strokeWidth="0.4" />
+      <g transform={`${place(l.end, turn(l.mid, l.end))}${bowls && p.wrist ? ` rotate(${n(p.wrist)} 0 ${-WRIST})` : ''}`}>
+        <Hand skin={far ? shade(look.skin, -0.22) : look.skin} bowls={bowls} />
       </g>
     )
   }
@@ -114,34 +125,45 @@ export function PlayerFigure({ card, pose, at, mirror: flip, noBall, ...svg }: {
   const chestOn = Math.abs(p.shoulder.x) > 4
   const s = chestOn ? 6.8 : 4.4 // half the chest, before the shoulders round off
   const hem = BONES.torso + 3
-  const shirt = `M-2.8 -3Q0 -1.6 2.8 -3C${s} -2.6 ${s + 2.4} -0.6 ${s + 2.4} 4C${s + 2.2} 11 6.9 14 6.7 20Q6.8 26 7.4 ${hem}Q0 ${hem + 1.8} -7.4 ${hem}Q-6.8 26 -6.7 20C-6.9 14 ${-s - 2.2} 11 ${-s - 2.4} 4C${-s - 2.4} -0.6 ${-s} -2.6 -2.8 -3Z`
+  const shirt = chestOn
+    ? `M-3 -3Q0 -1.6 3 -3C${s - 1} -2.4 ${s + 2.2} -0.8 ${s + 2.4} 4C${s + 1.8} 11 6.8 14 6.6 20Q6.8 26 7.4 ${hem}Q0 ${hem + 1.8} -7.4 ${hem}Q-6.8 26 -6.6 20C-6.8 14 ${-s - 1.8} 11 ${-s - 2.4} 4C${-s - 2.2} -0.8 ${1 - s} -2.4 -3 -3Z`
+    // From the side: a chest in front, the back hollow above the belt.
+    : `M-3.2 -3Q0 -1.4 3.2 -2.8C5.2 -1.4 6.8 2.8 7 7.6C7 12 5.8 16 5.8 20C5.9 25 6.4 28 6.7 ${hem}Q0 ${hem + 1.8} -7.6 ${hem - 0.4}C-6.9 26.5 -5 23.5 -5.1 19.5C-5.3 15 -7.2 11.5 -7.2 6.5C-7 1.5 -5.6 -1.6 -3.2 -3Z`
 
   const torso = (
     <g>
-      <g transform={place(j.hip, turn(j.neck, j.hip) * 0.6)}>{solid('M-6.6 -4H6.6Q7.4 2 5 5.4H-5Q-7.4 2 -6.6 -4Z', kit.trousers)}</g>
-      <g transform={place(j.neck, turn(j.neck, j.hip))}>
+      <g transform={place(j.hip, turn(j.neck, j.hip) * 0.6)}>{solid('M-4.6 -5H5.4Q7 1 5 5.4H-5Q-7 3 -4.6 -5Z', kit.trousers)}</g>
+      <g transform={`${place(j.neck, turn(j.neck, j.hip))} scale(${n(fat)} 1)`}>
         {solid(shirt, kit.shirt)}
-        {/* Side panels, collar and badge in the trim colour, then the folds. */}
+        {/* Side panels and badge in the trim colour, then the folds. */}
         <path d={`M${s + 1.8} 8C${s + 1.4} 12 5.4 15 5.3 20Q5.4 26 5.9 ${hem}L7.4 ${hem}Q6.8 26 6.7 20C6.9 14 ${s + 2.2} 11 ${s + 2.4} 5Z`} fill={kit.trim} opacity="0.9" />
         {chestOn && <path d={`M${-s - 1.8} 8C${-s - 1.4} 12 -5.4 15 -5.3 20Q-5.4 26 -5.9 ${hem}L-7.4 ${hem}Q-6.8 26 -6.7 20C-6.9 14 ${-s - 2.2} 11 ${-s - 2.4} 5Z`} fill={kit.trim} opacity="0.9" />}
-        <path d="M-3.2 -3Q0 1.8 3.2 -3" stroke={kit.trim} strokeWidth="1.5" fill="none" />
         <circle cx={chestOn ? 3.6 : 2.4} cy="6" r="1.2" fill={kit.trim} />
-        <path d="M-4.6 16Q-0.6 18.6 3.8 17M-5 21.6Q0 24.6 4.6 21.8M-3.6 26.4Q0.4 28 3.4 26.8M-5.6 9Q-3.4 11.6 -3.8 14" stroke="#000" strokeOpacity="0.2" strokeWidth="0.8" fill="none" strokeLinecap="round" />
-        <path d="M-3.6 14.8Q0 17 3.4 15.6M-4 20.2Q0 22.8 3.8 20.4" stroke="#fff" strokeOpacity="0.14" strokeWidth="0.7" fill="none" strokeLinecap="round" />
+        <path d="M-5.8 8Q-3.4 11 -3.6 15.4M5 11.6Q2.6 15.4 -0.4 16.4M-4.4 19.6Q-1.8 23.6 1.6 24.2M4.6 21.6Q3 25.6 -0.4 27.2M-5.6 25.6Q-3.6 28.4 -1 29.2" stroke="#000" strokeOpacity="0.2" strokeWidth="0.75" fill="none" strokeLinecap="round" />
+        <path d="M4.6 13.6Q2.6 16.6 0.4 17.4M-3.6 19.4Q-1.4 22.2 1.6 22.8" stroke="#fff" strokeOpacity="0.14" strokeWidth="0.7" fill="none" strokeLinecap="round" />
       </g>
     </g>
   )
 
   const neckTurn = turn(j.head, j.neck)
+  const neck = (
+    <g transform={place(j.head, neckTurn)}>
+      <path d="M-3.9 1C-3.5 4 -3.6 6 -4 8.4Q0 10.6 3.3 9C2.8 7.6 2.5 6 2.7 3.6Z" fill={shade(look.skin, -0.12)} />
+      <path d="M-1.6 4Q0.2 6.6 1.6 9.6L3.3 9C2.8 7.6 2.5 6 2.7 3.6Z" fill="#000" opacity="0.16" />
+    </g>
+  )
+  const collar = (
+    <g transform={`${place(j.neck, turn(j.neck, j.hip))} scale(${n(fat)} 1)`}>
+      {chestOn
+        ? <path d="M-3.7 -3.6L-0.2 1.2L-2.6 2.6L-5 -1.8ZM3.7 -3.6L0.6 1.2L3 2.4L5 -1.8Z" fill={kit.trim} />
+        : <path d="M-4.2 -3.6Q0 -1.2 3.4 -3.6L4.6 -0.4L2.8 1.4Q-1 0.6 -4.8 -1.4Z" fill={kit.trim} />}
+      <path d={chestOn ? 'M0.2 1.2V6.4' : 'M3.6 1V6.2'} stroke="#000" strokeOpacity="0.3" strokeWidth="0.5" />
+    </g>
+  )
   const head = (
-    <g>
-      <g transform={place(j.head, neckTurn)}>
-        <path d="M-3 3L-3.2 9.4Q0 11.4 3.2 9.4L3 3Z" fill={shade(SKIN, -0.2)} />
-      </g>
-      {/* The eyes stay level however far the back leans. */}
-      <g transform={place(j.head, neckTurn * 0.25)}>
-        <Head gear={p.gear} kit={kit} light={round} />
-      </g>
+    // The eyes stay level however far the back leans.
+    <g transform={place(j.head, neckTurn * 0.25)}>
+      <FigureHead look={look} helmeted={p.gear === 'helmet'} kit={kit} light={round} />
     </g>
   )
 
@@ -169,6 +191,8 @@ export function PlayerFigure({ card, pose, at, mirror: flip, noBall, ...svg }: {
             {leg(j.right.leg, true, p.rightHeel)}
             {leg(j.left.leg, false, p.leftHeel)}
             {torso}
+            {neck}
+            {collar}
             {head}
             {arm(j.right.arm, false)}
             {arm(j.left.arm, false)}
@@ -185,11 +209,11 @@ export function PlayerFigure({ card, pose, at, mirror: flip, noBall, ...svg }: {
             {leg(j.right.leg, false, p.rightHeel)}
             {torso}
             {/* The bowling arm goes up past the far side of the face, so you still see it. */}
-            {kind === 'keeper' && head}
+            {kind === 'keeper' && <>{neck}{collar}{head}</>}
             {ball && <Ball {...ball} />}
             {arm(j.right.arm, false)}
-            {hand(j.right.arm, false)}
-            {kind !== 'keeper' && head}
+            {hand(j.right.arm, false, kind !== 'keeper')}
+            {kind !== 'keeper' && <>{neck}{collar}{head}</>}
           </>
         )}
       </g>
@@ -197,35 +221,27 @@ export function PlayerFigure({ card, pose, at, mirror: flip, noBall, ...svg }: {
   )
 }
 
-function Head({ gear, kit, light }: { gear: 'helmet' | 'cap'; kit: Kit; light: string }) {
-  const face = 'M-5.4 -2.6C-5.4 -8 5 -8 5.3 -2.4L5.5 -0.4L6.7 1.5Q6.6 2.2 5.6 2.2L5.4 4.2Q4.9 7 2 7.2Q-1.6 7 -3.8 4Z'
+/**
+ * A bare hand, 0,0 at its grip and the wrist above: half closed, or with the
+ * first two fingers along the ball.
+ */
+function Hand({ skin, bowls }: { skin: string; bowls: boolean }) {
+  const line = { stroke: '#000', strokeOpacity: 0.28, strokeWidth: 0.35, fill: 'none', strokeLinecap: 'round' } as const
+  if (bowls) {
+    return (
+      <g>
+        <path d="M-1.5 -3.8C-2.4 -2 -2.7 -0.4 -2.5 1.4Q0 2.6 2.5 1.2C2.6 -0.6 2.2 -2.2 1.7 -3.8Z" fill={skin} />
+        <path d="M-1.7 0.8Q-2 3.6 -1.1 6M0.5 0.8Q0.9 3.8 0.8 6.2" stroke={shade(skin, -0.25)} strokeWidth="1.75" fill="none" strokeLinecap="round" />
+        <path d="M-1.7 0.8Q-2 3.6 -1.1 6M0.5 0.8Q0.9 3.8 0.8 6.2M2 -0.4Q3.3 0.8 3 2.8" stroke={skin} strokeWidth="1.35" fill="none" strokeLinecap="round" />
+        <path d="M-2.2 -0.4Q-0.4 0.4 1.4 -0.4" {...line} />
+      </g>
+    )
+  }
   return (
     <g>
-      <path d={face} fill={SKIN} />
-      <path d={face} fill={light} opacity="0.8" />
-      {/* Brow, eye and mouth: enough for a face, not for anyone's. */}
-      <path d="M2.6 -1.1L5 -0.9" stroke={HAIR} strokeWidth="0.8" strokeLinecap="round" />
-      <circle cx="3.9" cy="0.4" r="0.62" fill="#1a1310" />
-      <path d="M3.4 4.3Q4.4 4.7 5.2 4.2" stroke="#6b3f2a" strokeWidth="0.6" fill="none" strokeLinecap="round" />
-      {gear === 'helmet' ? (
-        <>
-          <path d="M-6.9 0.6C-8 -11.4 5.8 -12.2 6.9 -2.6L6.8 -1.7L-0.6 -1.2L-0.9 4.4Q-4.8 5 -5.8 3Z" fill={kit.helmet} />
-          <path d="M-6.9 0.6C-8 -11.4 5.8 -12.2 6.9 -2.6L6.8 -1.7L-0.6 -1.2L-0.9 4.4Q-4.8 5 -5.8 3Z" fill={light} />
-          <path d="M-4 -6.6Q-0.4 -9.6 3.4 -7" stroke="#fff" strokeOpacity="0.4" strokeWidth="1.1" fill="none" strokeLinecap="round" />
-          <path d="M0.4 -2.9L9.6 -1.9Q10.4 -1.1 9.3 -0.8L0 -1Z" fill={shade(kit.helmet, 0.35)} />
-          <circle cx="3" cy="-5" r="1.35" fill={kit.trim} />
-          <path d="M-0.8 0.9Q5 0.7 8.5 1.4M-0.8 2.9Q5 3 8.2 3.6M-0.8 4.5Q3.6 6.4 7.2 6M8.8 -0.6Q9 3 7.2 6M5.4 -0.8Q6 3 4.6 6.2" stroke={STEEL} strokeWidth="0.7" fill="none" strokeLinecap="round" />
-        </>
-      ) : (
-        <>
-          <path d="M-5.6 -3Q-6.6 1.4 -4.4 4L-2.6 3.6L-1.6 -2.4Z" fill={HAIR} />
-          <path d="M-6.2 -2.4C-6.8 -10.2 4.8 -10.8 5.9 -3.2Q0 -4.4 -6.2 -2.4Z" fill={kit.helmet} />
-          <path d="M-6.2 -2.4C-6.8 -10.2 4.8 -10.8 5.9 -3.2Q0 -4.4 -6.2 -2.4Z" fill={light} />
-          <path d="M2.4 -3.8Q8 -4.4 11.2 -1.8Q11 -1 9.8 -1.2Q6 -2.6 2.2 -2.4Z" fill={shade(kit.helmet, 0.3)} />
-          <circle cx="2.6" cy="-5.6" r="1.25" fill={kit.trim} />
-          <path d="M-1.9 0.6Q-3.4 0 -3.2 2Q-2.8 3.4 -1.7 2.8" fill={shade(SKIN, -0.12)} />
-        </>
-      )}
+      <path d="M-1.5 -3.8C-2.5 -1.8 -2.7 0.2 -2.4 1.8C-2.4 4.2 -1.2 5.6 0.6 5.4C2.2 5.2 2.5 3.8 2.2 2.4C2.5 0.6 2.2 -2 1.7 -3.8Z" fill={skin} />
+      <path d="M1.7 -1.6Q3.6 -0.4 3 2.2Q2.6 3.2 1.8 2.6Q1.9 1 1.2 0.2Z" fill={shade(skin, -0.1)} />
+      <path d="M-1.2 1.6Q-1.4 3.6 -0.8 5M0 1.7Q0 3.8 0.4 5.2M1.1 2.6Q1.2 4 1.4 5M-1.9 1.5Q-0.4 2.2 1 1.6" {...line} />
     </g>
   )
 }

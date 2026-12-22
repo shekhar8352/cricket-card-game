@@ -1,22 +1,26 @@
 import {
-  AmbientLight, DirectionalLight, HemisphereLight, Mesh, MeshBasicMaterial, PCFShadowMap, PerspectiveCamera, Scene, SphereGeometry, Vector3, WebGLRenderer,
+  AmbientLight, DirectionalLight, Frustum, HemisphereLight, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, PCFShadowMap, PerspectiveCamera, Scene, Sphere, SphereGeometry, Vector3, WebGLRenderer,
 } from 'three'
 import type { BallEvent, FieldPlan, PlayerCard } from '../../../types/engine'
 import { DELIVERY_MS, FIELD_ZONES, FOLLOW_MS, RUN_UP, ballScene, ballTiming, resultColor, timesRun, type BallScene, type FieldZone } from '../../../lib/ballScene'
 import { ballTarget, fieldSpots, meet, type Point, type Spot } from '../../../lib/fieldShape'
+import { AHEAD, follow, glance, lifeOf, type Gaze } from '../../../lib/bodyLife'
+import { handShift, bonesFor } from '../../../lib/bodyPose'
 import { SET_MS, chaserPose, cheering, gait, runner } from '../../../lib/fieldMotion'
 import { mixPoses } from '../../../lib/figureMotion'
 import { METRES, STANDING, type Pose } from '../../../lib/figurePose'
 import { DEFAULT_KIT, KITS, type Kit } from '../../../lib/kits'
+import { lookOf } from '../../../lib/looks'
 import { BOWLED_BY, RUN_LENGTH, slump, strokeFor, strokePose } from '../../../lib/matchMotion'
 import {
-  CAMERAS, DOWN_PITCH, PLACES, STUMPING_MS, STUMPS_Z, UP_PITCH, bowlerAt, bowlerCatch, bowlerMove, deliveryAt, facing, fielderAt, flightAt, handsAt, keeperMove,
+  BOUNCE, CAMERAS, DOWN_PITCH, PLACES, STUMPING_MS, STUMPS_Z, UP_PITCH, bowlerAt, bowlerCatch, bowlerMove, deliveryAt, facing, fielderAt, flightAt, handsAt, keeperMove,
   rightHandAt, toWorld, type P3, type ViewName,
 } from '../../../lib/pitch3d'
 import { nextQuality, type Quality } from '../../../lib/quality'
 import type { BallPhase } from '../../../lib/caption'
 import { Batch } from './batch'
 import { CENTRE, buildGround, type Ground } from './ground'
+import { People } from './people'
 import { drawPlayer, type Player } from './player'
 
 export interface Shot {
@@ -46,8 +50,18 @@ const WOOD = '#fff3d6'
 const BROKEN = '#ffd166'
 const GLIDE_MS = 300
 const GHOSTS = [90, 60, 30]
+/** From high up a real shift of weight is less than a dot on the screen, so it is made larger. */
+const FROM_AFAR = 3
+/** Between pictures while everyone only waits. */
+const IDLE_MS = 45
+/** Nobody has touched the game for this long, so the players keep still too, and the battery lasts. */
+const REST_MS = 30000
+/** How long the ball is worth watching once the result has counted. */
+const WATCHED_MS = 1500
 
 const kitOf = (card?: PlayerCard) => (card && KITS[card.country]) || DEFAULT_KIT
+/** Somebody the page doesn't know yet still looks like someone. */
+const looksOf = (card: PlayerCard | undefined, role: string) => lookOf(card?.id ?? role)
 const clamp = (n: number) => Math.min(1, Math.max(0, n))
 const ease = (p: number) => p * p * (3 - 2 * p)
 const mix = (a: P3, b: P3, p: number): P3 => ({ x: a.x + (b.x - a.x) * p, y: a.y + (b.y - a.y) * p, z: a.z + (b.z - a.z) * p })
@@ -69,7 +83,7 @@ export function cameraOf(view: ViewName): PerspectiveCamera {
   return camera
 }
 
-/** The ground and everyone on it. Draws only while something moves. */
+/** The ground and everyone on it. Draws every frame while something happens, now and then while people wait, and not at all once they rest. */
 export class Stage {
   readonly canvas: HTMLCanvasElement
   private renderer: WebGLRenderer
@@ -78,6 +92,7 @@ export class Stage {
   private sun = new DirectionalLight('#fff3dc', 2.6)
   private ground: Ground
   private batch: Batch
+  private people: People
   private balls: Mesh<SphereGeometry, MeshBasicMaterial>[]
   private shot: Shot | null = null
   private raf = 0
@@ -87,6 +102,19 @@ export class Stage {
   private partKey = ''
   private walks = new Map<FieldZone, { from: P3; to: P3; start: number; ms: number }>()
   private last = 0
+  private idle = 0
+  /** When the picture last changed for a reason other than waiting. */
+  private stirred = 0
+  private drawnAt = 0
+  /** What the picture being drawn takes in. */
+  private inView = new Frustum()
+  private lens = new Matrix4()
+  private room = new Sphere()
+  private view: ViewName = 'close'
+  /** 1 while people wait like living ones, 0 once they rest. */
+  private lively = 0
+  /** How far each head has turned, and how much each body moves of its own accord. */
+  private minds = new Map<string, { head: Gaze; amount: number }>()
   private ready = false
   private frames: number[] = []
   private wanted: Quality = quality
@@ -104,6 +132,7 @@ export class Stage {
     this.renderer.shadowMap.type = PCFShadowMap
     this.ground = buildGround(this.scene)
     this.batch = new Batch(this.scene)
+    this.people = new People(this.scene)
     this.scene.add(new HemisphereLight('#dcecff', '#2c5c3c', 1.5), new AmbientLight('#ffffff', 0.35), this.sun, this.sun.target)
     this.setQuality()
     this.sun.shadow.normalBias = 0.05
@@ -140,6 +169,7 @@ export class Stage {
   async prepare() {
     if (this.shot) this.draw(this.shot, performance.now(), false)
     await this.renderer.compileAsync(this.scene, this.cameras.field)
+    await this.warm()
     if (!this.shot) return
     // Both views, so the first cut doesn't stutter.
     for (const view of ['close', 'field'] as const) {
@@ -151,6 +181,26 @@ export class Stage {
     this.wake()
   }
 
+  /**
+   * Draws each thing once by itself, resting in between. A phone finishes a material, and its
+   * shadow's, only when it is first drawn; all of them in one go would stop the page for a second.
+   */
+  private async warm() {
+    const things = this.scene.children.filter((o): o is Mesh => o instanceof Mesh).map((mesh) => ({ mesh, seen: mesh.visible, count: mesh instanceof InstancedMesh ? mesh.count : 0 }))
+    for (const { mesh } of things) mesh.visible = false
+    for (const { mesh, count } of things) {
+      if (!this.shot) return
+      mesh.visible = true
+      // One of what nobody wears yet, too.
+      if (mesh instanceof InstancedMesh) mesh.count = Math.max(1, count)
+      this.renderer.render(this.scene, this.cameras.close)
+      if (mesh instanceof InstancedMesh) mesh.count = count
+      mesh.visible = false
+      await new Promise((rest) => setTimeout(rest))
+    }
+    for (const { mesh, seen } of things) mesh.visible = seen
+  }
+
   show(shot: Shot) {
     const now = performance.now()
     const part = shot.ball ? `${shot.ball.innings}-${shot.ball.seq}-${shot.contacted}` : ''
@@ -158,6 +208,7 @@ export class Stage {
     if (shot.phase === 'settled' && (part !== this.partKey || this.shot?.phase !== 'settled')) this.settledAt = now
     this.partKey = part
     if (shot.view !== this.shot?.view) this.light(shot.view)
+    if (!this.shot || (Object.keys(shot) as (keyof Shot)[]).some((k) => shot[k] !== this.shot![k])) this.stirred = now
     this.shot = shot
     this.sendFielders(shot, now)
     this.wake()
@@ -191,11 +242,30 @@ export class Stage {
   }
 
   /** Someone on the field, with a patch of shade under them when shadows aren't cast. */
-  private person(player: Player) {
-    drawPlayer(this.batch, player)
+  private person(id: string, { near, ...someone }: Omit<Player, 'detail'> & { near?: boolean }, now: number, waits: boolean) {
+    const ms = Math.min(200, Math.max(0, now - this.drawnAt))
+    let mind = this.minds.get(id)
+    if (!mind) this.minds.set(id, (mind = { head: AHEAD, amount: 0 }))
+    const { head } = mind
+    // Still again at once for a ball, and back to it slowly.
+    const to = waits ? this.lively : 0
+    mind.amount += (to - mind.amount) * (1 - Math.exp(-ms / (to < mind.amount ? 60 : 400)))
+    if (!waits && mind.amount < 0.01) mind.amount = 0
+    const { at, scale } = someone
+    // Out of the picture, and so is their shadow.
+    this.room.center.set(at.x, at.y + scale, at.z)
+    this.room.radius = 2.4 * scale
+    if (!this.inView.intersectsSphere(this.room)) return
+    drawPlayer(this.batch, this.people, {
+      ...someone,
+      waiting: quality < 2 ? { life: lifeOf(id, now), amount: mind.amount * (near ? 1 : FROM_AFAR) } : undefined,
+      head: (want) => (mind.head = follow(head, want, ms)),
+      // Faces and fingers only for those the close view is about, on a device that can draw them.
+      detail: this.view === 'field' ? 'tiny' : near && quality < 2 ? 'near' : 'far',
+    })
     if (quality < 2) return
-    const wide = 0.42 * player.scale
-    this.batch.shape('ball', { ...player.at, y: 0.025 }, new Vector3(wide, 0, 0), new Vector3(0, 0.02, 0), new Vector3(0, 0, wide), '#2b4a2c')
+    const wide = 0.42 * scale
+    this.batch.shape('ball', { ...at, y: 0.025 }, new Vector3(wide, 0, 0), new Vector3(0, 0.02, 0), new Vector3(0, 0, wide), '#2b4a2c')
   }
 
   private walkAt(z: FieldZone, now: number): P3 {
@@ -208,6 +278,8 @@ export class Stage {
   }
 
   private wake() {
+    clearTimeout(this.idle)
+    this.idle = 0
     if (this.ready && !this.raf && this.shot) this.raf = requestAnimationFrame(this.frame)
   }
 
@@ -233,12 +305,15 @@ export class Stage {
       this.resize(this.canvas.clientWidth)
     }
     if (moving) this.wake()
+    else if (quality < 2 && (this.lively > 0 || now - this.stirred < REST_MS)) this.idle = window.setTimeout(() => this.wake(), IDLE_MS)
   }
 
   /** One picture. True while there is more to come. */
   private draw(shot: Shot, now: number, render = true): boolean {
     const { batch } = this
     const { ball, view, left } = shot
+    const rests = now - this.stirred > REST_MS
+    this.lively = Math.min(1, Math.max(0, this.lively + ((rests ? -1 : 1) * Math.min(200, Math.max(0, now - this.drawnAt))) / 1500))
     const { scale } = CAMERAS[view]
     const scene = ball ? ballScene(ball) : null
     const spots = fieldSpots(shot.plan, shot.powerplay, left)
@@ -253,8 +328,14 @@ export class Stage {
     const spin = shot.bowler?.bowlType === 'spin'
     const pose = spin ? 'spin' : 'pace'
 
+    this.view = view
+    const camera = this.cameras[view]
+    this.inView.setFromProjectionMatrix(this.lens.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
     batch.begin()
+    this.people.begin()
+    const near = view === 'close'
     const { batter, nonStriker } = PLACES(left)
+    const looks = { batter: looksOf(shot.batter, 'batter'), bowler: looksOf(shot.bowler, 'bowler'), keeper: looksOf(shot.keeper, 'keeper') }
     const middle: P3 = { x: 0, y: 0, z: -9 }
 
     // How long the result has counted, as at 1x; null until it does, and nobody acts on it before.
@@ -266,6 +347,11 @@ export class Stage {
       const ms = out && counted !== null ? counted - after : 0
       return ms > 0 && ms < 1100 ? { ...at, y: Math.abs(Math.sin((ms / 550) * Math.PI)) * 0.16 * scale } : at
     }
+    const ballAt = scene && this.path(scene, ball!, spots, shot, pose)
+    // Everyone's eyes are on the ball while it matters; then they look about.
+    const watched = ballAt && (counted === null || counted < WATCHED_MS) ? ballAt(p) : null
+    const sees = (id: string) => watched ?? (rests ? AHEAD : glance(id, now))
+    const playing = !!scene && (counted === null || counted < 600)
     /** Where the ball is once somebody has it. */
     let held: P3 | null = null
 
@@ -274,6 +360,10 @@ export class Stage {
       const q = walk.ms ? clamp((now - walk.start) / walk.ms) : 1
       const at = this.walkAt(z, now)
       const chasing = !!scene && shot.contacted && scene.to === z
+      // The keeper stays all innings, so the side behind them does too.
+      const id = `${shot.keeper?.id ?? ''}-${z}`
+      const look = lookOf(id)
+      const size = scale * look.height
       const after = 160 + i * 45
       let who: Pose = STANDING.ready
       let turn = facing(at, middle)
@@ -291,9 +381,9 @@ export class Stage {
         turn = turned(turn, facing(walk.from, walk.to), running)
       }
       const spot = chasing && scene.end !== 'caught' ? at : hop(at, after)
-      this.person({ pose: who, at: spot, turn, scale, kit: FIELDING, dim: shot.hidden ? 0.55 : 0 })
+      this.person(id, { pose: who, at: spot, turn, scale, kit: FIELDING, look, dim: shot.hidden ? 0.55 : 0, sees: sees(id) }, now, !chasing && !running)
       if (chasing && counted !== null && (scene.end === 'caught' || scene.end === 'stopped' || scene.end === 'runs')) {
-        const hand = mix(handsAt(who, spot, turn, scale), rightHandAt(who, spot, turn, scale), ease(clamp(counted / 300)))
+        const hand = mix(handsAt(who, spot, turn, size), rightHandAt(who, spot, turn, size), ease(clamp(counted / 300)))
         held = mix(flightAt({ scene, runs: ball!.runs, spots, left, scale }, 1), hand, ease(clamp(counted / 200)))
       }
     })
@@ -301,15 +391,15 @@ export class Stage {
     const taking = keeperMove(scene, left, spin, clock, out === 'stumped' ? counted : null, scale)
     const takes = joy(taking.pose, out === 'stumped' ? 420 : 220)
     const keeperSpot = hop(taking.at, out === 'stumped' ? 420 : 220)
-    this.person({ pose: takes, at: keeperSpot, turn: UP_PITCH, scale, kit: kitOf(shot.keeper) })
+    this.person('keeper', { pose: takes, at: keeperSpot, turn: UP_PITCH, scale, kit: kitOf(shot.keeper), look: looks.keeper, near, sees: sees('keeper') }, now, !scene)
     const bowling = !ball ? { pose: STANDING.ready, at: { ...bowlerAt, z: bowlerAt.z + RUN_LENGTH[pose] * scale } }
       : scene!.contact === 'return' && shot.contacted ? bowlerCatch(pose, clock, scale) : bowlerMove(pose, clock, scale)
     const bowls = joy(bowling.pose, 120)
     const bowlerSpot = hop(bowling.at, 120)
-    this.person({ pose: bowls, at: bowlerSpot, turn: DOWN_PITCH, scale, kit: kitOf(shot.bowler) })
+    this.person('bowler', { pose: bowls, at: bowlerSpot, turn: DOWN_PITCH, scale, kit: kitOf(shot.bowler), look: looks.bowler, near, sees: scene && !shot.contacted && p < RUN_UP ? batter : sees('bowler') }, now, !playing && scene?.contact !== 'return')
     if (scene && p === 1 && shot.contacted) {
-      if (scene.contact === 'return') held = handsAt(bowls, bowlerSpot, DOWN_PITCH, scale)
-      else if (['gloves', 'leave', 'stumped', 'wide'].includes(scene.contact)) held = handsAt(takes, keeperSpot, UP_PITCH, scale)
+      if (scene.contact === 'return') held = handsAt(bowls, bowlerSpot, DOWN_PITCH, scale * looks.bowler.height)
+      else if (['gloves', 'leave', 'stumped', 'wide'].includes(scene.contact)) held = handsAt(takes, keeperSpot, UP_PITCH, scale * looks.keeper.height)
     }
 
     // The batters cross once for each run, once the shot is played.
@@ -327,15 +417,14 @@ export class Stage {
     const dim = out && counted !== null ? 0.35 * clamp((counted - 400) / 300) : 0
     const played = scene ? strokePose(strokeFor(scene), clock) : strokePose('defend', 0)
     const strikes: Pose = runs ?? (crossings && run === 1 ? { ...STANDING.backingUp, headLean: out ? 40 : STANDING.backingUp.headLean } : out && counted !== null ? slump(played, counted - 200) : played)
-    this.person({ pose: strikes, at: mix(batter, { ...batter, z: nonStriker.z }, across), turn: UP_PITCH + Math.PI * halfTurns, scale, kit: kitOf(shot.batter), left, dim })
-    this.person({ pose: runs ?? STANDING.backingUp, at: mix(nonStriker, { ...nonStriker, z: batter.z }, across), turn: DOWN_PITCH + Math.PI * halfTurns, scale, kit: kitOf(shot.batter) })
+    this.person('batter', { pose: strikes, at: mix(batter, { ...batter, z: nonStriker.z }, across), turn: UP_PITCH + Math.PI * halfTurns, scale, kit: kitOf(shot.batter), look: looks.batter, left, dim, near, sees: dim ? undefined : sees('batter') }, now, !playing && !out)
+    this.person('partner', { pose: runs ?? STANDING.backingUp, at: mix(nonStriker, { ...nonStriker, z: batter.z }, across), turn: DOWN_PITCH + Math.PI * halfTurns, scale, kit: kitOf(shot.batter), look: lookOf(`${shot.batter?.id ?? ''}-partner`), near, sees: sees('partner') }, now, !runs)
 
     const bowled = shot.contacted && scene?.contact === 'bowled' ? (shot.moving ? clamp(p * 1.6) : 1) : 0
     const stumped = out === 'stumped' && counted !== null ? clamp((counted - STUMPING_MS + 60) / 140) : 0
     this.stumps(-STUMPS_Z, scale, Math.max(bowled, stumped))
     this.stumps(STUMPS_Z, scale, out === 'run_out' && counted !== null ? clamp(counted / 140) : 0)
 
-    const ballAt = scene && this.path(scene, ball!, spots, shot, pose)
     if (ballAt) this.placeBall(ballAt, p, shot, scene, partMs, color, since, held)
     for (const mesh of this.balls) if (!ballAt) mesh.visible = false
     if (settled && ballAt && scene) this.result(ballAt, scene, ball!, color)
@@ -346,7 +435,9 @@ export class Stage {
     const big = shot.moving && (boundary || !!out)
     this.ground.cheer(big ? ease(clamp(since / 150)) * (1 - ease(clamp((since - 1100) / 700))) * (0.75 + 0.25 * Math.sin(since / 55)) : 0)
     batch.end()
-    if (render) this.renderer.render(this.scene, this.cameras[view])
+    this.people.end()
+    this.drawnAt = now
+    if (render) this.renderer.render(this.scene, camera)
 
     const walking = [...this.walks.values()].some((w) => w.ms && now - w.start < w.ms)
     return walking || (!!ball && shot.moving && (p < 1 || clock < BOWLED_BY || (settled && since < (big ? 1900 : 800))))
@@ -356,7 +447,21 @@ export class Stage {
   private path(scene: BallScene, ball: BallEvent, spots: Record<FieldZone, Spot>, shot: Shot, pose: 'pace' | 'spin'): (p: number) => P3 {
     const { scale } = CAMERAS[shot.view]
     if (shot.contacted) return (p) => flightAt({ scene, runs: ball.runs, spots, left: shot.left, scale, up: pose === 'spin', bowler: pose }, p)
-    return (p) => (p <= RUN_UP ? bowlerMove(pose, p * DELIVERY_MS, scale).ball : deliveryAt({ scene, left: shot.left, pose, scale }, (p - RUN_UP) / (1 - RUN_UP)))
+    // From this bowler's own hand, taller or shorter than most, and as usual by the time it pitches.
+    const { height } = looksOf(shot.bowler, 'bowler')
+    return (p) => {
+      const { pose: arm, at, ball: usual } = bowlerMove(pose, Math.min(p, RUN_UP) * DELIVERY_MS, scale)
+      const flown = clamp((p - RUN_UP) / (1 - RUN_UP))
+      const ball = flown ? deliveryAt({ scene, left: shot.left, pose, scale }, flown) : usual
+      const by = (height - 1) * (1 - clamp(flown / BOUNCE))
+      // Until it goes, it moves with the wrist too; that is straight by then.
+      const [f, u, s] = flown ? [0, 0, 0] : handShift(bonesFor(arm, false)).map((v) => v * scale * height)
+      return {
+        x: ball.x + (usual.x - at.x) * by + f * Math.cos(DOWN_PITCH) + s * Math.sin(DOWN_PITCH),
+        y: ball.y + (usual.y - at.y) * by + u,
+        z: ball.z + (usual.z - at.z) * by - f * Math.sin(DOWN_PITCH) + s * Math.cos(DOWN_PITCH),
+      }
+    }
   }
 
   private placeBall(at: (p: number) => P3, p: number, shot: Shot, scene: BallScene, partMs: number, color: string, since: number, held: P3 | null) {
@@ -415,9 +520,11 @@ export class Stage {
 
   dispose() {
     cancelAnimationFrame(this.raf)
+    clearTimeout(this.idle)
     this.shot = null
     this.canvas.removeEventListener('webglcontextlost', this.onLost)
     this.batch.dispose()
+    this.people.dispose()
     this.ground.dispose()
     this.balls[0].geometry.dispose()
     for (const b of this.balls) b.material.dispose()

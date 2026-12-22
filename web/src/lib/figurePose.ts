@@ -58,6 +58,10 @@ export interface Pose {
   side?: number
   /** Degrees the chest has turned to face the bowler. */
   twist?: number
+  /** In the match only. Degrees the right hand is bent on past the forearm, the way a bowling arm swings; laid back is below 0. */
+  wrist?: number
+  /** In the match only. Degrees the wrists have rolled: the palm of a hand that lets go of the ball towards where it goes, or the face of a bat to the leg side. */
+  roll?: number
   gloves?: 'batting' | 'keeping'
   pads?: boolean
   ball?: boolean
