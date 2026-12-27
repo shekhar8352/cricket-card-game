@@ -81,31 +81,52 @@ type User struct {
 	BestTrophies int        `json:"bestTrophies"`
 	BestAt       *time.Time `json:"bestAt,omitempty"`
 	CreatedAt    time.Time  `json:"createdAt"`
+
+	// Only the lookups of a single user fill these in.
+	RecoveryHash *string `json:"-"` // nil until the player has a recovery code
+	TokenVersion int     `json:"-"` // goes up with every password change
+}
+
+const userCols = `id, username, password_hash, trophies, arena, created_at, best_trophies, best_at, recovery_hash, token_version`
+
+func scanUser(row pgx.Row) (User, error) {
+	var u User
+	err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Trophies, &u.Arena, &u.CreatedAt, &u.BestTrophies, &u.BestAt, &u.RecoveryHash, &u.TokenVersion)
+	return u, err
 }
 
 func (s *Store) CreateUser(ctx context.Context, username, hash string) (User, error) {
-	var u User
-	err := s.Pool.QueryRow(ctx, `
-		INSERT INTO users (username, password_hash) VALUES ($1,$2)
-		RETURNING id, username, password_hash, trophies, arena, created_at, best_trophies, best_at
-	`, username, hash).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Trophies, &u.Arena, &u.CreatedAt, &u.BestTrophies, &u.BestAt)
-	return u, err
+	return scanUser(s.Pool.QueryRow(ctx, `INSERT INTO users (username, password_hash) VALUES ($1,$2) RETURNING `+userCols, username, hash))
 }
 
 func (s *Store) UserByName(ctx context.Context, username string) (User, error) {
-	var u User
-	err := s.Pool.QueryRow(ctx, `
-		SELECT id, username, password_hash, trophies, arena, created_at, best_trophies, best_at FROM users WHERE username=$1
-	`, username).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Trophies, &u.Arena, &u.CreatedAt, &u.BestTrophies, &u.BestAt)
-	return u, err
+	return scanUser(s.Pool.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE username=$1`, username))
 }
 
 func (s *Store) UserByID(ctx context.Context, id uuid.UUID) (User, error) {
-	var u User
-	err := s.Pool.QueryRow(ctx, `
-		SELECT id, username, password_hash, trophies, arena, created_at, best_trophies, best_at FROM users WHERE id=$1
-	`, id).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Trophies, &u.Arena, &u.CreatedAt, &u.BestTrophies, &u.BestAt)
-	return u, err
+	return scanUser(s.Pool.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE id=$1`, id))
+}
+
+// SetRecoveryHash saves the scrambled copy of a new recovery code, which
+// replaces any earlier one.
+func (s *Store) SetRecoveryHash(ctx context.Context, id uuid.UUID, hash string) error {
+	_, err := s.Pool.Exec(ctx, `UPDATE users SET recovery_hash=$2 WHERE id=$1`, id, hash)
+	return err
+}
+
+// ChangePassword sets a new password and ends every sign-in. It returns
+// pgx.ErrNoRows when the password is no longer oldHash.
+func (s *Store) ChangePassword(ctx context.Context, id uuid.UUID, oldHash, newHash string) (User, error) {
+	return scanUser(s.Pool.QueryRow(ctx, `UPDATE users SET password_hash=$3, token_version=token_version+1
+		WHERE id=$1 AND password_hash=$2 RETURNING `+userCols, id, oldHash, newHash))
+}
+
+// RecoverPassword swaps a recovery code for a new password and a fresh code,
+// and ends every sign-in. It returns pgx.ErrNoRows when the code is no longer
+// the player's, so one code can't be used twice.
+func (s *Store) RecoverPassword(ctx context.Context, id uuid.UUID, codeHash, newHash, newCodeHash string) (User, error) {
+	return scanUser(s.Pool.QueryRow(ctx, `UPDATE users SET password_hash=$3, recovery_hash=$4, token_version=token_version+1
+		WHERE id=$1 AND recovery_hash=$2 RETURNING `+userCols, id, codeHash, newHash, newCodeHash))
 }
 
 // TrophyState is the part of a user a trophy change touches.
