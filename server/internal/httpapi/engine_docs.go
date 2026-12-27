@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"sync"
 
+	"github.com/sudhanshushekhar/cricket-card-game/internal/bot"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/cards"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/engine"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/match"
@@ -44,6 +45,10 @@ func (s *Server) engineModel(w http.ResponseWriter, r *http.Request) {
 	sacrificeXP := map[string]any{
 		"base": cards.SacrificeBase, "from": cards.SacrificeFrom, "growth": cards.SacrificeGrowth,
 		"min": cards.SacrificeMinXP, "sameMult": cards.SacrificeSameMult, "affinity": affinity,
+	}
+	arenaBoost := map[string]float64{}
+	for _, a := range trophy.Arenas {
+		arenaBoost[a.Name] = bot.ArenaBoost(a.Name)
 	}
 	levelCaps := map[string]int{}
 	for _, r := range []engine.Rarity{engine.RarityBronze, engine.RaritySilver, engine.RarityGold, engine.RarityLegend} {
@@ -87,7 +92,8 @@ func (s *Server) engineModel(w http.ResponseWriter, r *http.Request) {
 			"reviewGraceSeconds": int(match.ReviewGrace.Seconds()), "reviewAppealSeconds": int(match.AppealSeconds),
 			"botIdleMinutes": int(match.BotIdle.Minutes()),
 		},
-		"arenas": trophy.Arenas,
+		"arenas":     trophy.Arenas,
+		"arenaBoost": arenaBoost,
 		"trophyRules": map[string]any{
 			"buffer": trophy.Buffer, "divisions": trophy.Divisions, "road": trophy.Road(),
 			"milestoneFloor": func() map[string]string {
@@ -103,7 +109,8 @@ func (s *Server) engineModel(w http.ResponseWriter, r *http.Request) {
 			"rewardOdds":        rewardOdds,
 			"lossXP":            cards.LossXP(),
 			"xpPerLevel":        cards.XPToNext(1), // XP to next level = level x this
-			"levelBonus":        engine.LevelBonus(2),
+			"growthShare":       engine.GrowthShare,
+			"winTrainingXP":     cards.WinTrainingXP,
 			"levelCaps":         levelCaps,
 			"performanceXP": map[string]float64{
 				"min": cards.PerfXPMin, "perPoint": cards.PerfXPPerPoint, "fromRating": cards.PerfXPFromRating,

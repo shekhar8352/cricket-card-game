@@ -1,4 +1,7 @@
 import type { Attributes, PlayerCard } from '../types/engine'
+import { countryName } from './countries'
+import { ROLE_LABEL } from './labels'
+import { formText } from './ratings'
 
 export interface CardStat {
   key: string // 3-letter label shown on the card
@@ -49,6 +52,13 @@ const DEFS: Record<PlayerCard['role'], Def[]> = {
 export function cardStats(card: PlayerCard): CardStat[] {
   const a = card.effective ?? card.attrs
   return DEFS[card.role].map(([key, label, fn]) => ({ key, label, value: fn(a) }))
+}
+
+/** The whole card in words, for screen readers. */
+export function cardLabel(card: PlayerCard) {
+  return `${card.name}, ${countryName(card.country)}, ${ROLE_LABEL[card.role]}, overall ${card.overall}, ${card.rarity}, level ${card.level}${card.fullyTrained ? ', Fully Trained' : ''}. ` +
+    (card.form ? `${formText(card.form)}. ` : '') +
+    cardStats(card).map((st) => `${st.label} ${st.value}`).join(', ')
 }
 
 export const ROLE_SHORT: Record<PlayerCard['role'], string> = { BAT: 'BAT', WK: 'WK', AR: 'AR', BOWL: 'BWL' }

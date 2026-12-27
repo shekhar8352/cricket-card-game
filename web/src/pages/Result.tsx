@@ -5,10 +5,10 @@ import { PlayerCard } from '../components/card/PlayerCard'
 import { Button } from '../components/ui/button'
 import { Panel } from '../components/ui/chrome'
 import { useState } from 'react'
-import { Award, Brain, Crown, Flame, Handshake, Sparkles, Target, Trophy } from 'lucide-react'
+import { Award, Brain, Crown, Flame, Handshake, Sparkles, Target, Trophy, Zap } from 'lucide-react'
 import { cn } from '../lib/cn'
 import { ratingBand } from '../lib/ratings'
-import { STAGE_LABEL } from '../lib/labels'
+import { boostedCardLabel, STAGE_LABEL } from '../lib/labels'
 import { RatingBadge } from '../components/card/RatingBadge'
 import { PlayerAvatar } from '../components/card/PlayerAvatar'
 import type { PlayerCard as Card, ResultExtras } from '../types/engine'
@@ -68,6 +68,8 @@ export function ResultPage() {
   const strokesUsed = res.innings.flatMap((inn) => (inn.calls ?? []).filter((c) => c.masterstroke && ((c.masterstrokeBy === 'bat' && inn.battingSide === yourSide) || (c.masterstrokeBy === 'bowl' && inn.bowlingSide === yourSide))).map((c) => ({ ...c, innings: inn })))
   const theirStrokes = res.innings.flatMap((inn) => (inn.calls ?? []).filter((c) => c.masterstroke && !((c.masterstrokeBy === 'bat' && inn.battingSide === yourSide) || (c.masterstrokeBy === 'bowl' && inn.bowlingSide === yourSide))))
   const cond = model.data?.conditions.find((c) => c.code === res.conditions)
+  const trainingXp = m.trainingXpEarned ?? 0
+  const newCards = m.rewards ?? []
   const streakBonus = ex?.streakBonus?.[yourSide] ?? 0
 
   function captaincyReport() {
@@ -105,11 +107,11 @@ export function ResultPage() {
             <>
               <p className="font-display text-5xl font-bold tabular mt-1">{ex.streak[yourSide]}<span className="text-xl text-muted ml-2">win{ex.streak[yourSide] === 1 ? '' : 's'} in a row</span></p>
               {streakBonus > 0 && <p className="mt-1 text-success font-semibold">+{streakBonus} bonus trophies included above.</p>}
-              {ex.boosted?.[yourSide] && <p className="text-sm mt-1">Streak reward: one of your new cards was rolled with the next arena’s odds.</p>}
+              {ex.boosted?.[yourSide] && <p className="text-sm mt-1">Streak reward: {boostedCardLabel(trainingXp, newCards.length)} was rolled with the next arena’s odds.</p>}
               <p className="text-sm text-muted mt-2">Win the next one for +{model.data?.streak.bonus[String(Math.min(5, ex.streak[yourSide] + 1))] ?? 0} bonus trophies.</p>
             </>
           ) : (
-            <p className="text-muted mt-1">{tie ? 'A tie keeps nothing going.' : 'Streak reset.'} Win 2 in a row for bonus trophies; 3 in a row also boosts your reward cards.</p>
+            <p className="text-muted mt-1">{tie ? 'A tie keeps nothing going.' : 'Streak reset.'} Win 2 in a row for bonus trophies; 3 in a row also boosts your reward card.</p>
           )}
         </Panel>
         )}
@@ -169,14 +171,27 @@ export function ResultPage() {
         </div>
       </section>
 
-      {m.rewards && m.rewards.length > 0 && (
+      {(newCards.length > 0 || trainingXp > 0) && (
         <section>
-          <h2 className="font-display text-2xl sm:text-3xl font-bold uppercase mb-1">New cards <span className="text-cta">unlocked!</span></h2>
-          <p className="text-muted mb-3 text-sm sm:text-base">Tap a card to reveal it, then train it if you want it to level up.</p>
-          <div className="felt-tray chip-scroll flex gap-3 sm:gap-4 overflow-x-auto sm:flex-wrap">
-            {m.rewards.map((c, i) => (
+          {newCards.length > 0 ? (
+            <>
+              <h2 className="font-display text-2xl sm:text-3xl font-bold uppercase mb-1">New card{newCards.length === 1 ? '' : 's'} <span className="text-cta">unlocked!</span></h2>
+              <p className="text-muted mb-3 text-sm sm:text-base">{newCards.length === 1 ? 'Tap the card' : 'Tap a card'} to reveal it.</p>
+            </>
+          ) : (
+            <h2 className="font-display text-2xl sm:text-3xl font-bold uppercase mb-3">Your reward</h2>
+          )}
+          <div className="felt-tray chip-scroll flex items-center gap-3 sm:gap-4 overflow-x-auto sm:flex-wrap">
+            {newCards.map((c, i) => (
               <PlayerCard key={c.id} card={c} hidden={!flip[i]} placeholder="Tap to reveal" onClick={() => setFlip((f) => ({ ...f, [i]: true }))} />
             ))}
+            {trainingXp > 0 && (
+              <div className="min-w-32 px-1 text-white sm:px-3">
+                <Zap size={28} className="text-[#ffd166]" aria-hidden />
+                <p className="mt-1 font-display font-bold leading-none"><span className="block text-5xl tabular text-[#ffd166]">+{trainingXp}</span> <span className="text-xl uppercase">training XP</span></p>
+                <p className="mt-2 max-w-52 text-sm text-white/85">Spend it on any player.</p>
+              </div>
+            )}
           </div>
           <Button className="mt-4" variant="outline" onClick={() => nav('/training')}>Train a player</Button>
         </section>

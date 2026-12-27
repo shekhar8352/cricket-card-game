@@ -6,9 +6,10 @@ import { EmptyState, Panel } from '../components/ui/chrome'
 import { RankPanel } from '../components/trophy/RankPanel'
 import { PlayerCard } from '../components/card/PlayerCard'
 import { matchPath, statusLabel } from '../lib/labels'
+import { ratingsNoticeDue, skipRatingsNotice } from '../lib/ratingsNotice'
 import { useUI } from '../store/ui'
 import { useState } from 'react'
-import { Flame, Handshake, KeyRound, ListOrdered, Play, Swords, Trophy, Users } from 'lucide-react'
+import { Flame, Handshake, KeyRound, ListOrdered, Play, Star, Swords, Trophy, Users } from 'lucide-react'
 
 export function HomePage() {
   const nav = useNavigate()
@@ -22,6 +23,7 @@ export function HomePage() {
   const [flipped, setFlipped] = useState<Record<number, boolean>>({})
   const [busy, setBusy] = useState<'bot' | 'pvp' | null>(null)
   const [err, setErr] = useState('')
+  const [notice, setNotice] = useState(() => ratingsNoticeDue(localStorage))
   const user = me.data?.user
   const best = (cards.data ?? []).slice().sort((a, b) => b.overall - a.overall).slice(0, 5)
   const recent = (hist.data ?? []).slice(0, 5)
@@ -70,6 +72,17 @@ export function HomePage() {
             <p className="text-muted">If you forget your password, it’s the way back into your club.</p>
           </div>
           <Button variant="outline" className="w-full sm:w-auto" onClick={() => nav('/account', { state: { section: 'security' } })}>Create a code</Button>
+        </Panel>
+      )}
+
+      {notice && (
+        <Panel className="flex flex-wrap items-center gap-x-4 gap-y-3">
+          <Star size={24} className="shrink-0 text-cta" fill="currentColor" aria-hidden />
+          <div className="min-w-0 flex-1 basis-56">
+            <h2 className="font-bold text-lg leading-tight">Card ratings have changed</h2>
+            <p className="text-muted">Your cards can now reach 94 at most, so your best ones show lower numbers. Opponents changed too. You keep every card and level, and your fully trained cards now carry a badge. Each win now pays one new card and 150 training XP to spend on any player.</p>
+          </div>
+          <Button variant="outline" className="w-full sm:w-auto" onClick={() => { skipRatingsNotice(localStorage); setNotice(false) }}>Got it</Button>
         </Panel>
       )}
 

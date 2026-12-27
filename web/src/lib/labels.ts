@@ -49,6 +49,12 @@ export function matchPath(m: { id: string; status: string }) {
   return `/match/${m.id}/live`
 }
 
+/** Names the card a win streak boosted, out of the cards still owned from that
+ *  win. Wins from before training XP always paid more than one. */
+export function boostedCardLabel(trainingXp: number, cards: number) {
+  return trainingXp > 0 && cards < 2 ? 'your new card' : 'one of your new cards'
+}
+
 export function tournamentStatusLabel(status: string) {
   if (status === 'LOBBY') return 'Waiting for players'
   if (status === 'LEAGUE') return 'League stage'

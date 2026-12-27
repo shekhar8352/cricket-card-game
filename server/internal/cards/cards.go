@@ -134,7 +134,12 @@ func MilestoneRarity(rng *rand.Rand, arena string) engine.Rarity {
 	return r
 }
 
-func LossXP() int { return 18 }
+// WinTrainingXP is the training XP a win pays into the player's balance.
+const WinTrainingXP = 150
+
+// LossXP is the extra XP each card that played gets for a loss or tie. Even the
+// best loss must pay less than the worst win (TestWinAlwaysBeatsLoss).
+func LossXP() int { return 6 }
 
 func ArenaOf(trophies int) string { return trophy.ArenaFor(trophies).Name }
 
@@ -152,6 +157,15 @@ func PerformanceXP(rating float64) int {
 		return PerfXPMin
 	}
 	return xp
+}
+
+// XPToCap is how much more XP a card can use before its rarity's level cap.
+func XPToCap(level, xp int, rarity engine.Rarity) int {
+	need := -xp
+	for l := level; l < engine.LevelCap(rarity); l++ {
+		need += XPToNext(l)
+	}
+	return max(0, need)
 }
 
 // ApplyXP adds gain to a card, levelling up until the rarity's cap. XP that

@@ -351,6 +351,9 @@ func TestLiveTwoMissedCallsHandOver(t *testing.T) {
 		if side == "home" {
 			n++
 			if n%2 == 0 {
+				if l.Pending.Kind == engine.DecisionReview {
+					return reviewAnswer(side, false)
+				}
 				return Answer{Side: side, Source: "player", Call: nil}
 			}
 			return Answer{Side: side, Source: "timeout"}

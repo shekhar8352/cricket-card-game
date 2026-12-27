@@ -6,6 +6,7 @@ import { RecoveryCode } from '../components/account/RecoveryCode'
 import { Button } from '../components/ui/button'
 import { Brand, controlClass } from '../components/ui/chrome'
 import { ArrowLeft, Gift, Trophy, Zap } from 'lucide-react'
+import { skipRatingsNotice } from '../lib/ratingsNotice'
 import { useUI } from '../store/ui'
 import { cn } from '../lib/cn'
 
@@ -66,6 +67,7 @@ export function AuthPage() {
       if (tab === 'register') {
         const r = await api.register(username, password)
         setStarter(r.starterPack)
+        skipRatingsNotice(localStorage)
         enter(r.token, r.recoveryCode)
       } else if (tab === 'recover') {
         const r = await api.recover(username, code, password)

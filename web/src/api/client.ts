@@ -56,7 +56,7 @@ export const api = {
     req<{ token: string; user: User; recoveryCode: string }>('/auth/recover', {
       method: 'POST', body: JSON.stringify({ username, code, password }),
     }),
-  me: () => req<{ user: User; streak?: Streak; hasRecoveryCode?: boolean }>('/me'),
+  me: () => req<{ user: User; streak?: Streak; hasRecoveryCode?: boolean; trainingXp?: number }>('/me'),
   /** Signs out every other device. This one carries on with the token that comes back. */
   changePassword: (current: string, password: string) =>
     req<{ token: string }>('/me/password', { method: 'POST', body: JSON.stringify({ current, password }) }),
@@ -73,13 +73,14 @@ export const api = {
   engineModel: () => req<EngineModel>('/engine/model'),
   engineOdds: (body: OddsRequest) => req<OddsResult>('/engine/odds', { method: 'POST', body: JSON.stringify(body) }),
   cards: () => req<PlayerCard[]>('/cards'),
-  train: (id: string, sacrificeIds: string[]) =>
+  /** Spends up to `trainingXp` of the balance: only what the card can use is charged. */
+  train: (id: string, sacrificeIds: string[], trainingXp: number) =>
     req<{ card: PlayerCard; result: TrainResult; xpGained: number }>(`/cards/${id}/train`, {
-      method: 'POST', body: JSON.stringify({ sacrificeIds }),
+      method: 'POST', body: JSON.stringify({ sacrificeIds, trainingXp }),
     }),
-  previewTraining: (id: string, sacrificeIds: string[]) =>
+  previewTraining: (id: string, sacrificeIds: string[], trainingXp: number) =>
     req<{ result: TrainResult; xpGained: number }>(`/cards/${id}/train`, {
-      method: 'POST', body: JSON.stringify({ sacrificeIds, dryRun: true }),
+      method: 'POST', body: JSON.stringify({ sacrificeIds, trainingXp, dryRun: true }),
     }),
   squad: () => req<SavedDefault>('/squad'),
   saveSquad: (body: LineupBody) =>

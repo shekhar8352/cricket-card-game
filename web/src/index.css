@@ -298,6 +298,22 @@ button.game-card:not(:disabled):active .game-card-lift {
     linear-gradient(150deg, #2a1360 0%, #120826 55%, #3b1d78 100%);
 }
 
+/* Fully Trained: a bright gold band between two dark lines, so it also shows on Gold and Legend frames. */
+.pc.is-trained {
+  box-shadow: inset 0 0 0 0.14em #2a1c00, inset 0 0 0 0.52em #ffc21a, inset 0 0 0 0.66em #2a1c00;
+}
+.pc-medal {
+  position: absolute;
+  z-index: 16;
+  right: 1.05em;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: linear-gradient(145deg, #fff0a8, #ffc21a 45%, #d98e00);
+  color: #2a1c00;
+  box-shadow: 0 0 0 0.16em #2a1c00, 0 0.15em 0.4em 0.1em rgba(0, 0, 0, 0.45);
+}
+
 .game-card-front.rarity-Legend .pc-name { text-shadow: 0 0.06em 0.12em rgba(0, 0, 0, 0.7); }
 
 /* Weaker than the selected and focus rings, which replace it. */

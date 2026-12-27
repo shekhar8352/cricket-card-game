@@ -50,6 +50,8 @@ export interface PlayerCard {
   captaincy?: Captaincy
   captainRep?: number
   partners?: string[] | null
+  /** The Fully Trained badge: this card was at its level limit when ratings changed. */
+  fullyTrained?: boolean
 }
 
 export interface Captaincy {
@@ -355,6 +357,8 @@ export interface MatchDTO {
   trophyDeltaHome?: number
   trophyDeltaAway?: number
   rewards?: PlayerCard[]
+  /** Training XP this match paid you; 0 for a loss and for wins from before training XP. */
+  trainingXpEarned?: number
   youAreHome: boolean
   homeUserId: string
   awayUserId?: string
@@ -613,13 +617,18 @@ export interface EngineModel {
   matchup: { weakBelow: number; strongAtLeast: number; weakEffect: WeightDelta; strongEffect: WeightDelta }
   traits: { code: string; name: string; description: string }[]
   arenas: { name: string; minTrophy: number }[]
+  /** Bots' skills are multiplied by this in each arena. */
+  arenaBoost: Record<string, number>
   trophyRules: { buffer: number; divisions: number; road: TrophyStep[]; milestoneFloor: Record<string, string> }
   progression: {
     rewardCardsPerWin: number
     rewardOdds: Record<string, { Bronze: number; Silver: number; Gold: number; Legend: number }>
     lossXP: number
     xpPerLevel: number
-    levelBonus: number
+    /** Percent of the gap to 99 that a fully trained card has closed. */
+    growthShare: number
+    /** Training XP a win pays. */
+    winTrainingXP: number
     levelCaps: Record<Rarity, number>
     performanceXP: { min: number; perPoint: number; fromRating: number }
     /** Sacrifice XP: base x growth^(overall - from) x affinity[sacrificed role][target role], at least min; copies use sameMult instead of affinity. */
@@ -722,6 +731,9 @@ export interface TrainResult {
   overallBefore: number
   overallAfter: number
   levelCap: number
+  /** Training XP spent, part of xpGained, and what is left of the balance. */
+  trainingXpUsed: number
+  trainingXpLeft: number
 }
 
 export interface OddsRequest {

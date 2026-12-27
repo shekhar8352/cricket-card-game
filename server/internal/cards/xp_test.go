@@ -28,3 +28,32 @@ func TestApplyXP(t *testing.T) {
 		t.Errorf("at cap: got level %d xp %d wasted %d", l, x, w)
 	}
 }
+
+// Losing must never pay more XP than winning, or losing on purpose pays off:
+// the worst possible win against the best possible loss, seven cards each.
+func TestWinAlwaysBeatsLoss(t *testing.T) {
+	win, loss := WinTrainingXP+7*PerformanceXP(3.0), 7*(PerformanceXP(10.0)+LossXP())
+	if win <= loss {
+		t.Errorf("the worst win pays %d XP, the best loss %d", win, loss)
+	}
+}
+
+func TestXPToCap(t *testing.T) {
+	for _, c := range []struct {
+		level, xp int
+		rarity    engine.Rarity
+		want      int
+	}{
+		{1, 0, engine.RarityGold, 2880}, {1, 0, engine.RarityLegend, 3600},
+		{4, 300, engine.RarityBronze, 20}, {5, 0, engine.RarityBronze, 0},
+	} {
+		got := XPToCap(c.level, c.xp, c.rarity)
+		if got != c.want {
+			t.Errorf("XPToCap(%d, %d, %s) = %d, want %d", c.level, c.xp, c.rarity, got, c.want)
+		}
+		// Exactly that much XP fills the card and wastes nothing.
+		if l, _, wasted := ApplyXP(c.level, c.xp, c.rarity, got); l != engine.LevelCap(c.rarity) || wasted != 0 {
+			t.Errorf("%s level %d + %d XP: level %d with %d wasted", c.rarity, c.level, got, l, wasted)
+		}
+	}
+}

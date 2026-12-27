@@ -9,7 +9,7 @@ import { Button } from '../components/ui/button'
 import { EmptyState, PageHeader, Panel } from '../components/ui/chrome'
 import { cn } from '../lib/cn'
 import { ROLE_LABEL } from '../lib/labels'
-import { applyXP, byFodderValue, roleFit, capOf, isPrecious, LEVEL_ATTRS, sacXP, smartPick, xpNeeded, type Progression } from '../lib/training'
+import { applyXP, byFodderValue, roleFit, capOf, isPrecious, nextLevelXP, sacXP, skillRises, sliderSteps, smartPick, stepXP, xpNeeded, xpToCap, type Progression } from '../lib/training'
 import type { PlayerCard as Card } from '../types/engine'
 
 type Done = { name: string; from: number; to: number; ovFrom: number; ovTo: number; xp: number; maxed: boolean }
@@ -18,6 +18,7 @@ export function TrainingPage() {
   const [sp, setSp] = useSearchParams()
   const cards = useQuery({ queryKey: ['cards'], queryFn: api.cards })
   const squad = useQuery({ queryKey: ['squad'], queryFn: api.squad })
+  const me = useQuery({ queryKey: ['me'], queryFn: api.me })
   const model = useQuery({ queryKey: ['engine-model'], queryFn: api.engineModel, staleTime: Infinity })
   const target = sp.get('target') ?? ''
   const setTarget = (id: string) => {
@@ -28,10 +29,11 @@ export function TrainingPage() {
   const all = useMemo(() => cards.data ?? [], [cards.data])
   const inSquad = useMemo(() => new Set(squad.data?.cardIds ?? []), [squad.data])
   const prog = model.data?.progression
+  const balance = me.data?.trainingXp // undefined until it loads
   const t = all.find((c) => c.id === target)
 
-  if (t) return <Workbench key={t.id} target={t} all={all} inSquad={inSquad} prog={prog} onBack={() => setTarget('')} />
-  return <TargetPicker all={all} loading={cards.isPending} inSquad={inSquad} prog={prog} onPick={setTarget} />
+  if (t) return <Workbench key={t.id} target={t} all={all} inSquad={inSquad} prog={prog} balance={balance} onBack={() => setTarget('')} />
+  return <TargetPicker all={all} loading={cards.isPending} inSquad={inSquad} prog={prog} balance={balance} onPick={setTarget} />
 }
 
 /** Spare cards a target could use: not itself, not in the squad, not precious. */
@@ -41,18 +43,18 @@ function sparePool(all: Card[], target: Card, inSquad: Set<string>) {
 
 // ─── Step 1: who to train ──────────────────────────────────────────────────
 
-function TargetPicker({ all, loading, inSquad, prog, onPick }: { all: Card[]; loading: boolean; inSquad: Set<string>; prog?: Progression; onPick: (id: string) => void }) {
+function TargetPicker({ all, loading, inSquad, prog, balance = 0, onPick }: { all: Card[]; loading: boolean; inSquad: Set<string>; prog?: Progression; balance?: number; onPick: (id: string) => void }) {
   const [showAll, setShowAll] = useState(false)
   const rows = useMemo(() => {
     return all.map((c) => {
       const maxed = c.level >= capOf(c, prog)
       const pool = maxed ? [] : sparePool(all, c, inSquad)
-      const spare = pool.reduce((s, x) => s + sacXP(x, c, prog), 0)
-      const ready = !maxed && spare > 0 && spare >= xpNeeded(c, c.level + 1, prog)
+      const fuel = balance + pool.reduce((s, x) => s + sacXP(x, c, prog), 0)
+      const ready = !maxed && fuel > 0 && fuel >= xpNeeded(c, c.level + 1, prog)
       const copies = pool.filter((x) => x.playerId === c.playerId).length
       return { c, maxed, ready, copies, squad: inSquad.has(c.id) }
     })
-  }, [all, inSquad, prog])
+  }, [all, inSquad, prog, balance])
   const rank = (r: (typeof rows)[number]) => (r.maxed ? 2 : r.ready ? 0 : 1)
   const sortRows = (list: typeof rows) => list.sort((a, b) => rank(a) - rank(b) || b.c.overall - a.c.overall)
   const squadRows = sortRows(rows.filter((r) => r.squad))
@@ -81,10 +83,11 @@ function TargetPicker({ all, loading, inSquad, prog, onPick }: { all: Card[]; lo
         title="Training"
         lede={
           <>
-            Pick a player, then feed them spare cards to level up.{' '}
-            <span className="hidden sm:inline">Each level adds +{prog?.levelBonus ?? 2} to the stats that matter for their role, higher-rated cards and cards of the same role give more XP, and copies of the same player give the most.</span>
+            Pick a player, then use training XP or spare cards to level up. Each level closes part of the gap to 99.{' '}
+            <span className="hidden sm:inline">Higher-rated cards and cards of the same role give more XP, and copies of the same player give the most.</span>
           </>
         }
+        action={balance > 0 && <p className="inline-flex items-center gap-1.5 rounded-full bg-cta/15 px-3 py-1.5 text-sm font-semibold"><Zap size={16} className="text-cta" aria-hidden /> {balance} training XP to spend</p>}
       />
       {all.length === 0 && !loading ? (
         <EmptyState title="No cards to train" body="Earn cards from matches, then come back to level them up." />
@@ -93,7 +96,7 @@ function TargetPicker({ all, loading, inSquad, prog, onPick }: { all: Card[]; lo
           {squadRows.length > 0 && (
             <section>
               <h2 className="font-display text-xl sm:text-2xl font-bold uppercase">Your squad</h2>
-              <p className="text-sm text-muted mb-3">{readyCount > 0 ? `${readyCount} marked Ready can level up now with your spare cards.` : 'The players you actually field. Train these first.'}</p>
+              <p className="text-sm text-muted mb-3">{readyCount > 0 ? `${readyCount} marked Ready can level up now with your training XP and spare cards.` : 'The players you actually field. Train these first.'}</p>
               {grid(squadRows)}
             </section>
           )}
@@ -125,9 +128,10 @@ function Chip({ tone, children }: { tone?: 'good' | 'cta' | 'warn'; children: Re
 
 // ─── Step 2: the workbench ────────────────────────────────────────────────
 
-function Workbench({ target: t, all, inSquad, prog, onBack }: { target: Card; all: Card[]; inSquad: Set<string>; prog?: Progression; onBack: () => void }) {
+function Workbench({ target: t, all, inSquad, prog, balance, onBack }: { target: Card; all: Card[]; inSquad: Set<string>; prog?: Progression; balance?: number; onBack: () => void }) {
   const qc = useQueryClient()
   const [sac, setSac] = useState<string[]>([])
+  const [wantXP, setWantXP] = useState(0)
   const [showValuable, setShowValuable] = useState(false)
   const [ask, setAsk] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -146,8 +150,13 @@ function Workbench({ target: t, all, inSquad, prog, onBack }: { target: Card; al
   const spareXP = spare.reduce((s, c) => s + sacXP(c, t, prog), 0)
 
   const chosen = sac.map((id) => byId[id]).filter(Boolean)
-  const gain = chosen.reduce((s, c) => s + sacXP(c, t, prog), 0)
+  const cardGain = chosen.reduce((s, c) => s + sacXP(c, t, prog), 0)
+  // Cards count first; training XP can only fill what they leave, as on the server.
+  const maxXP = Math.min(balance ?? 0, Math.max(0, xpToCap(t, prog) - cardGain))
+  const spendXP = Math.min(wantXP, maxXP)
+  const gain = cardGain + spendXP
   const after = applyXP(t, gain, prog)
+  const using = [sac.length > 0 && `${sac.length} card${sac.length === 1 ? '' : 's'}`, spendXP > 0 && `${spendXP} training XP`].filter(Boolean).join(' and ')
   const precious = chosen.filter(isPrecious)
 
   // Quick picks, worked out from spare cards only.
@@ -156,15 +165,17 @@ function Workbench({ target: t, all, inSquad, prog, onBack }: { target: Card; al
   const levelWith = (ids: string[]) => applyXP(t, ids.reduce((s, id) => s + sacXP(byId[id], t, prog), 0), prog).level
   const nextOK = nextPick.length > 0 && levelWith(nextPick) > t.level
 
-  // The server confirms the overall rating (and any rule we don't mirror).
+  const levelsGained = after.level - t.level
+  // The server works out the overall. It depends only on the level reached, so
+  // dragging the XP slider asks once per level, not once per step.
   const preview = useQuery({
-    queryKey: ['train-preview', t.id, sac],
-    queryFn: () => api.previewTraining(t.id, sac),
-    enabled: sac.length > 0 && !maxed,
+    queryKey: ['train-preview', t.id, after.level],
+    queryFn: () => api.previewTraining(t.id, sac, spendXP),
+    enabled: levelsGained > 0 && !maxed,
     placeholderData: keepPreviousData,
     retry: false,
   })
-  const ovrAfter = sac.length && preview.data && !preview.isPlaceholderData ? preview.data.result.overallAfter : null
+  const ovrAfter = levelsGained > 0 && preview.data && !preview.isPlaceholderData ? preview.data.result.overallAfter : null
 
   useEffect(() => {
     if (!ask) return
@@ -178,6 +189,16 @@ function Workbench({ target: t, all, inSquad, prog, onBack }: { target: Card; al
     setDone(null)
     setSac(ids.slice(0, maxSac))
   }
+  function chooseXP(xp: number) {
+    setErr('')
+    setDone(null)
+    setWantXP(xp)
+  }
+  /** Quick picks name the level their cards reach, so they start without training XP. */
+  function quickPick(ids: string[]) {
+    select(ids)
+    setWantXP(0)
+  }
   function toggle(c: Card) {
     if (inSquad.has(c.id)) return
     select(sac.includes(c.id) ? sac.filter((x) => x !== c.id) : sac.length >= maxSac ? sac : [...sac, c.id])
@@ -187,24 +208,24 @@ function Workbench({ target: t, all, inSquad, prog, onBack }: { target: Card; al
     setBusy(true)
     setErr('')
     try {
-      const r = await api.train(t.id, sac)
+      const r = await api.train(t.id, sac, spendXP)
       setDone({ name: t.name, from: r.result.levelBefore, to: r.result.levelAfter, ovFrom: r.result.overallBefore, ovTo: r.result.overallAfter, xp: r.result.xpGained, maxed: r.result.levelAfter >= r.result.levelCap })
       setSac([])
+      setWantXP(0)
       setAsk(false)
       window.scrollTo({ top: 0, behavior: 'smooth' })
-      await qc.invalidateQueries({ queryKey: ['cards'] })
-      qc.invalidateQueries({ queryKey: ['me', 'stats'] })
     } catch (e) {
       setErr((e as Error).message)
       setAsk(false)
     } finally {
+      // Also after a refusal: the balance may have been spent on another device.
+      await Promise.all([qc.invalidateQueries({ queryKey: ['cards'] }), qc.invalidateQueries({ queryKey: ['me'] })])
       setBusy(false)
     }
   }
 
-  const levelsGained = after.level - t.level
-  const attrs = LEVEL_ATTRS[t.role]
-  const bonus = prog?.levelBonus ?? 2
+  const shownLevel = levelsGained > 0 ? after.level : t.level + 1
+  const rises = maxed ? [] : skillRises(t, shownLevel, prog)
 
   return (
     <div className="pb-28 md:pb-24">
@@ -260,10 +281,19 @@ function Workbench({ target: t, all, inSquad, prog, onBack }: { target: Card; al
                   </>
                 )}
               </div>
-              <p className="text-xs text-muted mt-0.5">
-                {levelsGained > 0 ? <b className="text-success">+{bonus * levelsGained}</b> : `+${bonus} per level`} to {attrs.slice(0, 3).join(', ')}
-                {attrs.length > 3 && <span> and {attrs.length - 3} more</span>}
-              </p>
+              <p className="text-xs font-semibold text-muted mt-1">Skills at Lv {shownLevel}</p>
+              {rises.length > 0 ? (
+                <ul className="mt-0.5 grid grid-cols-2 gap-x-3 text-xs">
+                  {rises.map((s) => (
+                    <li key={s.name} className="flex justify-between gap-1">
+                      <span className="text-muted truncate">{s.name}</span>
+                      <span className="tabular whitespace-nowrap">{s.from} → <b className={levelsGained > 0 ? 'text-success' : undefined}>{s.to}</b></span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-xs text-muted mt-0.5">No skill goes up yet. This level still counts towards the next rise.</p>
+              )}
             </div>
           )}
           {after.wasted > 0 && (
@@ -281,26 +311,30 @@ function Workbench({ target: t, all, inSquad, prog, onBack }: { target: Card; al
             />
           ) : (
             <>
+              {balance !== undefined && (
+                <XPPanel balance={balance} max={maxXP} used={spendXP} next={nextLevelXP(t, cardGain, spendXP, prog)} nextLevel={after.level + 1} winXP={prog?.winTrainingXP ?? 150} onChange={chooseXP} />
+              )}
+
               {/* One tap picks for you */}
               <div className="chip-row flex gap-2 overflow-x-auto pb-1">
                 {nextPick.length > 0 && (
                   <QuickPick
-                    active={same(sac, nextPick)}
-                    onClick={() => select(nextPick)}
+                    active={same(sac, nextPick) && spendXP === 0}
+                    onClick={() => quickPick(nextPick)}
                     title={nextOK ? `Level up → Lv ${levelWith(nextPick)}` : `Use all spare · +${spareXP} XP`}
                     sub={`${nextPick.length} spare card${nextPick.length === 1 ? '' : 's'}`}
                   />
                 )}
                 {maxPick.length > 0 && levelWith(maxPick) > levelWith(nextPick) && (
                   <QuickPick
-                    active={same(sac, maxPick)}
-                    onClick={() => select(maxPick)}
+                    active={same(sac, maxPick) && spendXP === 0}
+                    onClick={() => quickPick(maxPick)}
                     title={levelWith(maxPick) >= cap ? `Max out → Lv ${cap}` : `Best possible → Lv ${levelWith(maxPick)}`}
                     sub={`${maxPick.length} spare cards`}
                   />
                 )}
-                {sac.length > 0 && (
-                  <Button variant="ghost" onClick={() => select([])}><X size={16} aria-hidden /> Clear</Button>
+                {using && (
+                  <Button variant="ghost" onClick={() => quickPick([])}><X size={16} aria-hidden /> Clear</Button>
                 )}
               </div>
               <p className="text-xs text-muted mt-1 mb-3">
@@ -342,19 +376,19 @@ function Workbench({ target: t, all, inSquad, prog, onBack }: { target: Card; al
         <div className="fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom))] md:bottom-0 inset-x-0 md:left-60 z-30 glass border-t border-border">
           <div className="max-w-6xl mx-auto flex items-center gap-3 px-3 sm:px-4 py-2 sm:py-3">
             <div className="min-w-0 flex-1 leading-tight">
-              {sac.length ? (
+              {using ? (
                 <>
                   <p className="font-display text-lg font-bold truncate">
                     {levelsGained > 0 ? <>Lv {t.level} → <span className="text-success">Lv {after.level}</span></> : `+${gain} XP`}
                   </p>
-                  <p className="text-xs text-muted truncate">{sac.length}/{maxSac} cards · +{gain} XP{after.wasted ? ` · ${after.wasted} wasted` : ''}</p>
+                  <p className="text-xs text-muted truncate">{using}{sac.length ? ` · +${gain} XP` : ''}{after.wasted ? ` · ${after.wasted} wasted` : ''}</p>
                 </>
               ) : (
-                <p className="text-sm text-muted">Tap cards to use them, or pick a quick option.</p>
+                <p className="text-sm text-muted">Choose training XP, tap cards, or use a quick pick.</p>
               )}
             </div>
-            <Button className="shrink-0" disabled={!sac.length || busy} onClick={() => setAsk(true)}>
-              Train{sac.length ? ` · ${sac.length}` : ''}
+            <Button className="shrink-0" disabled={!using || busy} onClick={() => setAsk(true)}>
+              Train
             </Button>
           </div>
         </div>
@@ -372,8 +406,9 @@ function Workbench({ target: t, all, inSquad, prog, onBack }: { target: Card; al
             <h3 id="train-title" className="font-display text-2xl font-bold uppercase">
               {levelsGained > 0 ? `Train ${t.name.split(' ').slice(-1)[0]} to Lv ${after.level}?` : `Give ${t.name.split(' ').slice(-1)[0]} +${gain} XP?`}
             </h3>
-            <p className="text-sm text-muted mt-1">These {sac.length} card{sac.length === 1 ? '' : 's'} will be used up for good:</p>
-            <div className="chip-scroll flex gap-2 overflow-x-auto mt-2 pb-1">
+            {spendXP > 0 && <p className="text-sm text-muted mt-1">This spends <b className="text-fg">{spendXP} training XP</b> and leaves you {(balance ?? 0) - spendXP}.</p>}
+            {sac.length > 0 && <p className="text-sm text-muted mt-1">{sac.length === 1 ? 'This card' : `These ${sac.length} cards`} will be used up for good:</p>}
+            {sac.length > 0 && <div className="chip-scroll flex gap-2 overflow-x-auto mt-2 pb-1">
               {chosen.map((c) => (
                 <span key={c.id} className="flex flex-col items-center w-14">
                   <span className="relative">
@@ -383,7 +418,7 @@ function Workbench({ target: t, all, inSquad, prog, onBack }: { target: Card; al
                   <span className="text-[11px] font-semibold mt-0.5 w-full text-center truncate">{c.name.split(' ').slice(-1)[0]}</span>
                 </span>
               ))}
-            </div>
+            </div>}
             {precious.length > 0 && (
               <p className="text-sm text-wicket mt-2 flex gap-1.5"><AlertTriangle size={16} className="shrink-0 mt-0.5" aria-hidden />Includes {precious.length} valuable card{precious.length === 1 ? '' : 's'}: {precious.map((c) => `${c.name} (${c.rarity}, Lv ${c.level})`).join(', ')}.</p>
             )}
@@ -400,6 +435,45 @@ function Workbench({ target: t, all, inSquad, prog, onBack }: { target: Card; al
 }
 
 const same = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x))
+
+/** Training XP: the balance, and how much of it this session spends. */
+function XPPanel({ balance, max, used, next, nextLevel, winXP, onChange }: { balance: number; max: number; used: number; next: number | null; nextLevel: number; winXP: number; onChange: (xp: number) => void }) {
+  const steps = sliderSteps(max)
+  return (
+    <Panel className="mb-4 !p-3 sm:!p-4">
+      <div className="flex items-baseline justify-between gap-3">
+        <h2 className="font-display text-lg font-bold uppercase">Training XP</h2>
+        <p className="text-sm text-muted tabular"><b className="text-fg">{balance - used}</b> {used > 0 ? 'left after this' : 'to spend'}</p>
+      </div>
+      {balance === 0 ? (
+        <p className="text-sm text-muted mt-1">Win a match to earn {winXP} training XP.</p>
+      ) : max === 0 ? (
+        <p className="text-sm text-muted mt-1">The cards you chose already take this player to max level.</p>
+      ) : (
+        <>
+          <div className="flex items-center gap-3 mt-1">
+            <input
+              type="range"
+              aria-label="Training XP to spend"
+              aria-valuetext={`${used} XP`}
+              min={0}
+              max={steps}
+              value={used === max ? steps : Math.min(steps, Math.round(used / 10))}
+              onChange={(e) => onChange(stepXP(Number(e.target.value), max))}
+              className="w-full min-h-11 accent-[var(--accent)] cursor-pointer"
+            />
+            <b className="font-display text-xl tabular whitespace-nowrap min-w-20 text-right">{used} XP</b>
+          </div>
+          <div className="grid grid-cols-2 sm:flex gap-2 mt-1">
+            <Button variant="outline" disabled={next === null || next > max} onClick={() => next !== null && onChange(next)}>Next level</Button>
+            <Button variant="outline" disabled={used === max} onClick={() => onChange(max)}>Use the most</Button>
+          </div>
+          {next !== null && next > max && <p className="text-xs text-muted mt-2">Lv {nextLevel} would take {next} training XP in total. You can still bank what you have.</p>}
+        </>
+      )}
+    </Panel>
+  )
+}
 
 function QuickPick({ title, sub, active, onClick }: { title: string; sub: string; active: boolean; onClick: () => void }) {
   return (
