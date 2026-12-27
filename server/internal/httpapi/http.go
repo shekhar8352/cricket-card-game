@@ -70,6 +70,7 @@ func (s *Server) Router() http.Handler {
 	})
 	r.Post("/auth/register", s.register)
 	r.Post("/auth/login", s.login)
+	r.Post("/auth/recover", s.recover)
 	// Public, read-only: how the match engine works.
 	r.Get("/engine/model", s.engineModel)
 	r.Post("/engine/odds", s.engineOdds)
@@ -77,6 +78,8 @@ func (s *Server) Router() http.Handler {
 	r.Group(func(r chi.Router) {
 		r.Use(s.auth)
 		r.Get("/me", s.me)
+		r.Post("/me/password", s.changePassword)
+		r.Post("/me/recovery-code", s.createRecoveryCode)
 		r.Get("/me/stats", s.myStats)
 		r.Get("/me/trophies", s.myTrophies)
 		r.Get("/cards", s.listCards)
@@ -135,6 +138,12 @@ func (s *Server) auth(next http.Handler) http.Handler {
 			http.Error(w, "unauthorized", 401)
 			return
 		}
+		// A password change ends older sign-ins. Tokens from before versions
+		// existed have none, which counts as 0.
+		if v, _ := claims["v"].(float64); int(v) != u.TokenVersion {
+			http.Error(w, "unauthorized", 401)
+			return
+		}
 		ctx := context.WithValue(r.Context(), ctxUser{}, u)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
@@ -147,6 +156,7 @@ func userFrom(r *http.Request) store.User { return r.Context().Value(ctxUser{}).
 func (s *Server) token(u store.User) (string, error) {
 	t := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
 		"sub": u.ID.String(),
+		"v":   u.TokenVersion,
 		"exp": time.Now().Add(30 * 24 * time.Hour).Unix(),
 	})
 	return t.SignedString(s.Secret)
@@ -182,6 +192,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 201, map[string]any{
 		"token": tok, "user": publicUser(u), "starterPack": mapCards(starter),
+		"recoveryCode": s.firstRecoveryCode(r, u),
 	})
 }
 
@@ -214,6 +225,7 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"user":      publicUser(u),
 		"nextArena": next,
+		"hasRecoveryCode": u.RecoveryHash != nil,
 		"streak": map[string]any{
 			"current": streak, "nextWinBonus": trophy.StreakBonus(streak + 1),
 			"boostAt": trophy.StreakBoostAt, "nextWinBoosted": streak+1 >= trophy.StreakBoostAt,
