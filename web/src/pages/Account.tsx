@@ -1,7 +1,7 @@
 import { MobileTabs } from '../components/ui/MobileTabs'
-import { useQuery } from '@tanstack/react-query'
-import { useNavigate } from 'react-router-dom'
-import { useState, type ReactNode } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Award, CalendarDays, Crown, Flame, Hand, LogOut, Medal, Target, TrendingUp, Trophy, Zap } from 'lucide-react'
 import { ArenaBadge } from '../components/trophy/ArenaBadge'
 import { RankPanel } from '../components/trophy/RankPanel'
@@ -10,7 +10,8 @@ import { TrophyHistoryChart } from '../components/trophy/TrophyHistoryChart'
 import type { ArenaRank } from '../types/engine'
 import { api, setToken } from '../api/client'
 import { Button } from '../components/ui/button'
-import { Choice, EmptyState, Panel } from '../components/ui/chrome'
+import { Choice, controlClass, EmptyState, Panel } from '../components/ui/chrome'
+import { RecoveryCode } from '../components/account/RecoveryCode'
 import { PlayerCard } from '../components/card/PlayerCard'
 import { PlayerAvatar } from '../components/card/PlayerAvatar'
 import { RatingBadge } from '../components/card/RatingBadge'
@@ -26,8 +27,16 @@ const date = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day:
 export function AccountPage() {
   const nav = useNavigate()
   const q = useQuery({ queryKey: ['me', 'stats'], queryFn: api.myStats })
-  const [section, setSection] = useState<'trophies' | 'career' | 'collection'>('trophies')
+  // The reminder on the home page opens straight at sign-in and security.
+  const toSecurity = (useLocation().state as { section?: string } | null)?.section === 'security'
+  const [section, setSection] = useState<'trophies' | 'career' | 'collection' | 'security'>(toSecurity ? 'security' : 'trophies')
+  const loaded = !!q.data
   const only = (k: typeof section) => (section === k ? '' : 'hidden lg:block')
+
+  useEffect(() => {
+    // On wide screens every section is on the page, so go down to this one.
+    if (toSecurity && loaded && window.matchMedia('(min-width: 1024px)').matches) document.getElementById('security-h')?.scrollIntoView({ block: 'center' })
+  }, [toSecurity, loaded])
 
   function logout() {
     setToken(null)
@@ -73,6 +82,7 @@ export function AccountPage() {
           { key: 'trophies', label: 'Trophies' },
           { key: 'career', label: 'Career' },
           { key: 'collection', label: 'Collection' },
+          { key: 'security', label: 'Security' },
         ]}
       />
 
@@ -96,10 +106,112 @@ export function AccountPage() {
         <CollectionSummary collection={collection} onView={() => nav('/collection')} />
       </div>
 
-      <div className={cn('flex justify-end', section !== 'collection' && 'hidden lg:flex')}>
+      <div className={only('security')}>
+        <SecuritySection username={a.username} />
+      </div>
+
+      <div className={cn('flex justify-end', section !== 'security' && 'hidden lg:flex')}>
         <Button variant="outline" onClick={logout}><LogOut size={16} aria-hidden /> Log out</Button>
       </div>
     </div>
+  )
+}
+
+/** Changing the password, and making the code that gets a player back in without it. */
+function SecuritySection({ username }: { username: string }) {
+  const qc = useQueryClient()
+  const me = useQuery({ queryKey: ['me'], queryFn: api.me })
+  const hasCode = me.data?.hasRecoveryCode
+  const [code, setCode] = useState('')
+  const [codePass, setCodePass] = useState('')
+  const [current, setCurrent] = useState('')
+  const [password, setPassword] = useState('')
+  const [changed, setChanged] = useState(false)
+  const [busy, setBusy] = useState<'code' | 'password' | null>(null)
+  const [err, setErr] = useState<{ code?: string; password?: string }>({})
+
+  async function makeCode(e: FormEvent) {
+    e.preventDefault()
+    setBusy('code')
+    setErr({})
+    try {
+      setCode((await api.newRecoveryCode(codePass)).recoveryCode)
+      setCodePass('')
+      await qc.invalidateQueries({ queryKey: ['me'] })
+    } catch (e) {
+      setErr({ code: (e as Error).message })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function changePassword(e: FormEvent) {
+    e.preventDefault()
+    setBusy('password')
+    setErr({})
+    setChanged(false)
+    try {
+      setToken((await api.changePassword(current, password)).token)
+      setCurrent('')
+      setPassword('')
+      setChanged(true)
+    } catch (e) {
+      setErr({ password: (e as Error).message })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  return (
+    <section aria-labelledby="security-h">
+      <SectionTitle id="security-h">Sign-in and security</SectionTitle>
+      <div className="grid lg:grid-cols-2 gap-3 items-start">
+        <Panel>
+          <h3 className="font-bold text-lg">Recovery code</h3>
+          {code ? (
+            <>
+              <p className="text-muted mt-1 mb-4">Put this somewhere safe. It’s only shown now, and any earlier code has stopped working.</p>
+              <RecoveryCode code={code} />
+            </>
+          ) : (
+            <form onSubmit={makeCode}>
+              <p className="text-muted mt-1">
+                {hasCode ? 'You have a code. If you’ve lost it, make a new one and the old one stops working.' : 'If you forget your password, a recovery code is the way back into your club.'}
+              </p>
+              <input type="text" name="username" autoComplete="username" value={username} readOnly hidden />
+              <PasswordField id="code-password" label="Current password" autoComplete="current-password" value={codePass} onChange={setCodePass} />
+              {err.code && <p className="text-wicket mt-3" role="alert">{err.code}</p>}
+              <Button type="submit" variant={hasCode ? 'outline' : 'pitch'} className="w-full mt-4" disabled={busy !== null || me.isPending}>
+                {busy === 'code' ? 'Please wait…' : hasCode ? 'Make a new code' : 'Create a code'}
+              </Button>
+            </form>
+          )}
+        </Panel>
+        <Panel>
+          <h3 className="font-bold text-lg">Change password</h3>
+          <form onSubmit={changePassword}>
+            <p className="text-muted mt-1">This signs you out on every other device.</p>
+            <input type="text" name="username" autoComplete="username" value={username} readOnly hidden />
+            <PasswordField id="current-password" label="Current password" autoComplete="current-password" value={current} onChange={setCurrent} />
+            <PasswordField id="new-password" label="New password" autoComplete="new-password" minLength={4} value={password} onChange={setPassword} />
+            {err.password && <p className="text-wicket mt-3" role="alert">{err.password}</p>}
+            {changed && <p className="mt-3 font-semibold" role="status">Password changed.</p>}
+            <Button type="submit" variant="outline" className="w-full mt-4" disabled={busy !== null}>
+              {busy === 'password' ? 'Please wait…' : 'Change password'}
+            </Button>
+          </form>
+        </Panel>
+      </div>
+    </section>
+  )
+}
+
+function PasswordField({ id, label, value, onChange, autoComplete, minLength }: { id: string; label: string; value: string; onChange: (v: string) => void; autoComplete: string; minLength?: number }) {
+  return (
+    <>
+      <label className="block font-medium mt-4" htmlFor={id}>{label}</label>
+      <input id={id} type="password" autoComplete={autoComplete} minLength={minLength} required value={value} onChange={(e) => onChange(e.target.value)} className={cn(controlClass, 'w-full mt-1')} />
+    </>
   )
 }
 

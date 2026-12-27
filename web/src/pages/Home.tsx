@@ -8,7 +8,7 @@ import { PlayerCard } from '../components/card/PlayerCard'
 import { matchPath, statusLabel } from '../lib/labels'
 import { useUI } from '../store/ui'
 import { useState } from 'react'
-import { Flame, Handshake, ListOrdered, Play, Swords, Trophy, Users } from 'lucide-react'
+import { Flame, Handshake, KeyRound, ListOrdered, Play, Swords, Trophy, Users } from 'lucide-react'
 
 export function HomePage() {
   const nav = useNavigate()
@@ -59,6 +59,17 @@ export function HomePage() {
             <Button variant="outline" onClick={() => setFlipped(Object.fromEntries(starter.map((_, i) => [i, true])))}>Reveal all</Button>
             <Button onClick={() => setStarter(null)}>Continue</Button>
           </div>
+        </Panel>
+      )}
+
+      {me.data?.hasRecoveryCode === false && (
+        <Panel className="flex flex-wrap items-center gap-x-4 gap-y-3">
+          <KeyRound size={24} className="shrink-0 text-cta" aria-hidden />
+          <div className="min-w-0 flex-1 basis-56">
+            <h2 className="font-bold text-lg leading-tight">Save a recovery code</h2>
+            <p className="text-muted">If you forget your password, it’s the way back into your club.</p>
+          </div>
+          <Button variant="outline" className="w-full sm:w-auto" onClick={() => nav('/account', { state: { section: 'security' } })}>Create a code</Button>
         </Panel>
       )}
 
