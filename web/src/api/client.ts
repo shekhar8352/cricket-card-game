@@ -44,14 +44,25 @@ async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const api = {
   register: (username: string, password: string) =>
-    req<{ token: string; user: User; starterPack: PlayerCard[] }>('/auth/register', {
+    req<{ token: string; user: User; starterPack: PlayerCard[]; recoveryCode: string }>('/auth/register', {
       method: 'POST', body: JSON.stringify({ username, password }),
     }),
   login: (username: string, password: string) =>
     req<{ token: string; user: User }>('/auth/login', {
       method: 'POST', body: JSON.stringify({ username, password }),
     }),
-  me: () => req<{ user: User; streak?: Streak }>('/me'),
+  /** Sets a new password with a recovery code. The code is used up and a fresh one comes back. */
+  recover: (username: string, code: string, password: string) =>
+    req<{ token: string; user: User; recoveryCode: string }>('/auth/recover', {
+      method: 'POST', body: JSON.stringify({ username, code, password }),
+    }),
+  me: () => req<{ user: User; streak?: Streak; hasRecoveryCode?: boolean }>('/me'),
+  /** Signs out every other device. This one carries on with the token that comes back. */
+  changePassword: (current: string, password: string) =>
+    req<{ token: string }>('/me/password', { method: 'POST', body: JSON.stringify({ current, password }) }),
+  /** Replaces the recovery code. The new one can only be shown now. */
+  newRecoveryCode: (password: string) =>
+    req<{ recoveryCode: string }>('/me/recovery-code', { method: 'POST', body: JSON.stringify({ password }) }),
   myTrophies: () => req<TrophyProgress>('/me/trophies'),
   submitBreak: (id: string, body: { call: string; battingOrder?: string[]; bowlingPlan?: string[] }) =>
     req<MatchDTO>(`/matches/${id}/break`, { method: 'POST', body: JSON.stringify(body) }),
