@@ -55,7 +55,8 @@ func avg(l engine.Lineup) float64 {
 // better cards should win clearly more often as the gap grows, while upsets
 // still happen. Tiers are real catalog players picked by percentile per role.
 // The bands are centred on Phase 3's flatter skill curve (SkillCurveScale 17,
-// where calls decide more matches): measured 58.5, 69.3 and 80.2%.
+// where calls decide more matches). With the 222 cricketers of 2026-12-28 it
+// measured 62.1, 71.0 and 83.0%.
 func TestRatingGapDecidesMatches(t *testing.T) {
 	if testing.Short() {
 		t.Skip()

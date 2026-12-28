@@ -1,5 +1,6 @@
 import { useState, type MouseEvent, type ReactNode } from 'react'
 import { ChevronDown, Crown } from 'lucide-react'
+import { shortName } from '../../lib/cardStats'
 import { cn } from '../../lib/cn'
 import { APPROACH, FIELD } from '../../lib/strategy'
 import { counterNote, handView, oddsRow, opponentHolds } from '../../lib/tactics'
@@ -15,9 +16,13 @@ import { useSend } from './useSend'
 export function OverCall({ m, cards, model, youBat, opponent, tendency, onDone, onPick, onSent }: CallPanelProps) {
   const p = m.pending!
   const { busy, err, send } = useSend(m, onDone, () => onSent?.(null))
-  const last = (id?: string) => (id ? cards.get(id)?.name.split(' ').at(-1) ?? 'A player' : '')
   const cap = p.captainCall ?? {}
   const bowlers = p.nextBowlers ?? []
+  const attack = [p.bowler, ...bowlers].map((id) => (id && cards.get(id)?.name) || '')
+  const last = (id?: string) => {
+    const name = id && cards.get(id)?.name
+    return name ? shortName(name, attack) : id ? 'A player' : ''
+  }
   const [approach, setApproach] = useState<Approach>()
   const [field, setField] = useState<FieldPlan>()
   const [nextBowler, setNextBowler] = useState(cap.nextBowler && bowlers.includes(cap.nextBowler) ? cap.nextBowler : bowlers[0])

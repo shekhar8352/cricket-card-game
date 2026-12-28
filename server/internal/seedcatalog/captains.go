@@ -53,6 +53,13 @@ var captains = map[string]engine.Captaincy{
 	"mushfiqur-rahim":       {Aggression: 48, Tactics: 70, Calm: 60, Flair: 45, Masterstroke: "trap_set"},
 	"rashid-khan":           {Aggression: 72, Tactics: 82, Calm: 80, Flair: 80, Masterstroke: "spin_web"},
 	"mohammad-nabi":         {Aggression: 55, Tactics: 80, Calm: 85, Flair: 55, Masterstroke: "spin_web"},
+	"rajat-patidar":         {Aggression: 74, Tactics: 78, Calm: 84, Flair: 50, Masterstroke: "trap_set"},
+	"riyan-parag":           {Aggression: 80, Tactics: 62, Calm: 60, Flair: 78, Masterstroke: "wildcard"},
+	"krunal-pandya":         {Aggression: 62, Tactics: 74, Calm: 78, Flair: 50, Masterstroke: "spin_web"},
+	"rovman-powell":         {Aggression: 84, Tactics: 68, Calm: 74, Flair: 62, Masterstroke: "all_out_attack"},
+	"michael-bracewell":     {Aggression: 58, Tactics: 74, Calm: 80, Flair: 48, Masterstroke: "spin_web"},
+	"jacob-bethell":         {Aggression: 74, Tactics: 66, Calm: 72, Flair: 62, Masterstroke: "all_out_attack"},
+	"gulbadin-naib":         {Aggression: 72, Tactics: 62, Calm: 60, Flair: 82, Masterstroke: "wildcard"},
 	"ibrahim-zadran":        {Aggression: 50, Tactics: 62, Calm: 75, Flair: 40, Masterstroke: "steady_hands"},
 }
 
@@ -77,8 +84,12 @@ var partnerships = [][2]string{
 	{"shai-hope", "nicholas-pooran"},
 	{"brandon-king", "shai-hope"},
 	{"litton-das", "najmul-hossain-shanto"},
-	{"litton-das", "soumya-sarkar"},
 	{"rahmanullah-gurbaz", "ibrahim-zadran"},
+	{"rahmanullah-gurbaz", "sediqullah-atal"},
+	{"shubman-gill", "sai-sudharsan"},
+	{"priyansh-arya", "prabhsimran-singh"},
+	{"virat-kohli", "rajat-patidar"},
+	{"shashank-singh", "ashutosh-sharma"},
 }
 
 var partnerIndex = func() map[string][]string {

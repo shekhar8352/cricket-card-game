@@ -115,18 +115,6 @@ const FLAGS: Record<string, { name: string; art: ReactNode }> = {
       </>
     ),
   },
-  PAK: {
-    name: 'Pakistan',
-    art: (
-      <>
-        <rect width="30" height="20" fill="#01411c" />
-        <rect width="7.5" height="20" fill="#fff" />
-        <circle cx="19" cy="10" r="5" fill="#fff" />
-        <circle cx="20.4" cy="8.8" r="4.3" fill="#01411c" />
-        <Star x={22} y={7} r={1.3} fill="#fff" />
-      </>
-    ),
-  },
 }
 
 function Star({ x, y, r, fill }: { x: number; y: number; r: number; fill: string }) {

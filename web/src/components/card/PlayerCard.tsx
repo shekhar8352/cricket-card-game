@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, Star } from 'lucide-react'
 import { cn } from '../../lib/cn'
-import { cardLabel, cardStats, ROLE_SHORT, styleLines } from '../../lib/cardStats'
+import { cardLabel, cardStats, nameSize, ROLE_SHORT, styleLines } from '../../lib/cardStats'
 import { Flag } from './Flag'
 import { formText, ratingBand } from '../../lib/ratings'
 import { ActingFigure } from './ActingFigure'
@@ -24,7 +24,7 @@ const widths = {
 function Front({ card, size, status, play }: { card: Card; size: keyof typeof widths; status?: string; play: number }) {
   const compact = size === 'sm'
   const stats = cardStats(card)
-  const surname = card.name.split(' ').slice(-1)[0]
+  const name = compact ? card.name.split(' ').slice(-1)[0] : card.name
   const xpPct = Math.min(100, ((card.xp ?? 0) / (card.xpToNext || 80)) * 100)
 
   return (
@@ -66,8 +66,8 @@ function Front({ card, size, status, play }: { card: Card; size: keyof typeof wi
 
       {/* name */}
       <span className={cn('absolute inset-x-[0.8em] z-10 text-center', compact ? 'bottom-[1.5em]' : 'top-[12.1em]')} aria-hidden>
-        <span className={cn('pc-name block font-display font-bold uppercase truncate', compact ? 'text-[2.5em]' : 'text-[1.75em]', 'leading-[1.15]')}>
-          {compact ? surname : card.name}
+        <span className="pc-name block font-display font-bold uppercase truncate leading-[1.15]" style={{ fontSize: `${nameSize(name, compact ? 2.5 : 1.75)}em` }}>
+          {name}
         </span>
       </span>
 

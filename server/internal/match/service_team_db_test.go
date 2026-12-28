@@ -159,6 +159,26 @@ func TestMatchUnderWayWithRepeatFinishes(t *testing.T) {
 		t.Fatal(err)
 	}
 	changed := false
+	playOut(t, s, ctx, u, m, func(chasing bool) (req BreakReq) {
+		changed = true
+		if chasing {
+			req.BattingOrder = strs(row.BattingOrder)
+			slices.Reverse(req.BattingOrder)
+		} else {
+			req.BowlingPlan = strs(row.BowlingPlan)
+			slices.Reverse(req.BowlingPlan)
+		}
+		return req
+	})
+	if !changed {
+		t.Error("the match had no innings break")
+	}
+}
+
+// playOut leaves every call to u's captain until the match is over. atBreak
+// says what u changes at the innings break; nil changes nothing.
+func playOut(t *testing.T, s *Service, ctx context.Context, u store.User, m store.MatchRow, atBreak func(chasing bool) BreakReq) {
+	t.Helper()
 	for range 400 {
 		m = reload(t, s, m.ID)
 		var err error
@@ -170,21 +190,14 @@ func TestMatchUnderWayWithRepeatFinishes(t *testing.T) {
 			if ferr != nil {
 				t.Fatal(ferr)
 			}
-			req := BreakReq{}
-			if fi.RoleOf(SideOf(m, u.ID)) == "chase" {
-				req.BattingOrder = strs(row.BattingOrder)
-				slices.Reverse(req.BattingOrder)
-			} else {
-				req.BowlingPlan = strs(row.BowlingPlan)
-				slices.Reverse(req.BowlingPlan)
+			var req BreakReq
+			if atBreak != nil {
+				req = atBreak(fi.RoleOf(SideOf(m, u.ID)) == "chase")
 			}
-			err, changed = s.SubmitBreak(ctx, u, m.ID, req), true
+			err = s.SubmitBreak(ctx, u, m.ID, req)
 		case StatusSuperOver:
 			err = s.SubmitSuperOver(ctx, u, m.ID, engine.SuperOverPicks{})
 		case StatusComplete:
-			if !changed {
-				t.Error("the match had no innings break")
-			}
 			return
 		}
 		if err != nil {

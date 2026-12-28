@@ -11,7 +11,6 @@ export const KITS: Record<string, Kit> = {
   WI: { shirt: '#7b1630', trim: '#f2c200', helmet: '#4a0d1d', trousers: '#5c1024' },
   BAN: { shirt: '#0a6b3d', trim: '#d6262c', helmet: '#063f24', trousers: '#07522f' },
   AFG: { shirt: '#1956c6', trim: '#d6262c', helmet: '#0d2b6b', trousers: '#12419a' },
-  PAK: { shirt: '#0f7a3a', trim: '#ffffff', helmet: '#064d25', trousers: '#0b5c2c' },
 }
 export const DEFAULT_KIT: Kit = { shirt: '#475569', trim: '#e2e8f0', helmet: '#1e293b', trousers: '#334155' }
 

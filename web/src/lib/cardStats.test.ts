@@ -1,4 +1,4 @@
-import { cardLabel, styleLines } from './cardStats'
+import { cardLabel, nameSize, shortName, styleLines } from './cardStats'
 import type { Attributes, PlayerCard } from '../types/engine'
 
 function eq(actual: unknown, expected: unknown, what: string) {
@@ -19,5 +19,29 @@ const batter: PlayerCard = {
 const said = 'Technique 91, Power 92, Timing 93, vs Pace 94, vs Spin 95, Running 96'
 eq(cardLabel(batter), `Test Batter, India, Batter, overall 90, Gold, level 9. ${said}`, 'card')
 eq(cardLabel({ ...batter, fullyTrained: true }), `Test Batter, India, Batter, overall 90, Gold, level 9, Fully Trained. ${said}`, 'card with the badge')
+
+// Long names are set smaller so they fit the card, instead of being cut short.
+eq(nameSize('Virat Kohli', 1.75), 1.75, 'a name that fits keeps its size')
+eq(nameSize('Kohli', 2.5), 2.5, 'a surname that fits keeps its size')
+// Name, usual size, and how wide it is at font size 1, measured in the browser with the card's font.
+const WIDTHS: [string, number, number][] = [
+  ['Vaibhav Sooryavanshi', 1.75, 8.376], ['Sadeera Samarawickrama', 1.75, 10.133], ['Najmul Hossain Shanto', 1.75, 9.211],
+  ['Angkrish Raghuvanshi', 1.75, 8.707], ['Lhuan-dre Pretorius', 1.75, 8.203], ["William O'Rourke", 1.75, 6.697],
+  ['Samarawickrama', 2.5, 6.7], ['Naveen-ul-Haq', 2.5, 5.769], ['Sooryavanshi', 2.5, 5.207],
+]
+for (const [name, size, wide] of WIDTHS) {
+  const at = nameSize(name, size)
+  if (at * wide > 14.4) throw new Error(`${name} is ${(at * wide).toFixed(2)} wide, and the card has room for 14.4`)
+  // Pairs like AV sit closer than their letters' own widths add up to, so a little room is left over.
+  if (at < size && at * wide < 13.4) throw new Error(`${name} is smaller than it has to be: ${at}`)
+}
+
+// Where only a surname fits, cricketers who share one must still be told apart.
+const attack = ['Alzarri Joseph', 'Shamar Joseph', 'Mustafizur Rahman', 'Mujeeb Ur Rahman', 'Jasprit Bumrah']
+eq(shortName('Jasprit Bumrah', attack), 'Bumrah', 'the only one with the surname')
+eq(shortName('Alzarri Joseph', attack), 'A. Joseph', 'a shared surname')
+eq(shortName('Shamar Joseph', attack), 'S. Joseph', 'the other one')
+eq(shortName('Mustafizur Rahman', attack), 'Mustafizur Rahman', 'a shared surname and initial')
+eq(shortName('Shamar Joseph', ['Shamar Joseph', 'Shamar Joseph']), 'Joseph', 'two copies of one cricketer')
 
 console.log('cardStats ok')

@@ -7,6 +7,7 @@ import { PlayerCard } from '../components/card/PlayerCard'
 import { PlayerAvatar } from '../components/card/PlayerAvatar'
 import { Button } from '../components/ui/button'
 import { EmptyState, PageHeader, Panel } from '../components/ui/chrome'
+import { shortName } from '../lib/cardStats'
 import { cn } from '../lib/cn'
 import { ROLE_LABEL } from '../lib/labels'
 import { applyXP, byFodderValue, roleFit, capOf, isPrecious, nextLevelXP, sacXP, skillRises, sliderSteps, smartPick, stepXP, teamCards, xpNeeded, xpToCap, type Progression } from '../lib/training'
@@ -416,12 +417,12 @@ function Workbench({ target: t, all, inSquad, prog, balance, onBack }: { target:
             {sac.length > 0 && <p className="text-sm text-muted mt-1">{sac.length === 1 ? 'This card' : `These ${sac.length} cards`} will be used up for good:</p>}
             {sac.length > 0 && <div className="chip-scroll flex gap-2 overflow-x-auto mt-2 pb-1">
               {chosen.map((c) => (
-                <span key={c.id} className="flex flex-col items-center w-14">
+                <span key={c.id} className="flex flex-col items-center min-w-14 shrink-0">
                   <span className="relative">
                     <PlayerAvatar name={c.name} rarity={c.rarity} />
                     {isPrecious(c) && <AlertTriangle size={14} className="absolute -top-1 -right-1 text-cta fill-[var(--card-bg)]" aria-label="Valuable" />}
                   </span>
-                  <span className="text-[11px] font-semibold mt-0.5 w-full text-center truncate">{c.name.split(' ').slice(-1)[0]}</span>
+                  <span className="font-display text-xs font-semibold mt-0.5 whitespace-nowrap">{shortName(c.name, chosen.map((x) => x.name))}</span>
                 </span>
               ))}
             </div>}
