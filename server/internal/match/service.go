@@ -1,11 +1,10 @@
 package match
 
 import (
-	"sort"
-	"log"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"math/rand"
 	"time"
 
@@ -59,7 +58,7 @@ func (s *Service) CreateBotMatch(ctx context.Context, user store.User) (store.Ma
 		MatchID: m.ID, UserID: "bot",
 		CardIDs: parseIDs(ids), BattingOrder: parseIDs(deck.Lineup.BattingOrder),
 		BowlingPlan: parseIDs(deck.Lineup.BowlingPlan),
-		LockedAt: &now, Snapshot: snap, CaptainID: idPtr(deck.Lineup.CaptainID),
+		LockedAt:    &now, Snapshot: snap, CaptainID: idPtr(deck.Lineup.CaptainID),
 	})
 	return m, nil
 }
@@ -154,7 +153,7 @@ func (s *Service) LockStaleLineup(ctx context.Context, m store.MatchRow) error {
 		if err != nil {
 			return err
 		}
-		req, err := s.DefaultLineup(ctx, u)
+		req, err := s.DefaultLineup(ctx, u, engine.PitchForSeed(m.Seed))
 		if err != nil {
 			return err
 		}
@@ -164,49 +163,19 @@ func (s *Service) LockStaleLineup(ctx context.Context, m store.MatchRow) error {
 	return nil
 }
 
-// DefaultLineup is the user's saved team and strategy if it is still valid
-// (every card still owned, rules still met); otherwise their best cards by
-// overall with balanced tactics.
-func (s *Service) DefaultLineup(ctx context.Context, user store.User) (LineupReq, error) {
+// DefaultLineup is the user's saved team and strategy, repaired if need be (see
+// SavedTeam); otherwise their best cards for the pitch with balanced tactics.
+func (s *Service) DefaultLineup(ctx context.Context, user store.User, pitch engine.Pitch) (LineupReq, error) {
 	owned, err := s.Store.CardsForUser(ctx, user.ID)
 	if err != nil {
 		return LineupReq{}, err
 	}
-	byID := map[string]store.CardRow{}
-	for _, c := range owned {
-		byID[c.ID.String()] = c
+	all := engineCards(owned)
+	if req, _, ok, err := s.savedTeam(ctx, user, all); err != nil || ok {
+		return req, err
 	}
-	if sq, err := s.Store.Squad(ctx, user.ID); err == nil && len(sq.CardIDs) == 7 {
-		req := LineupReq{CardIDs: strs(sq.CardIDs), BattingOrder: strs(sq.BattingOrder), BowlingPlan: strs(sq.BowlingPlan), BatPlan: sq.BatPlan, BowlPlan: sq.BowlPlan}
-		if req.validatePlans() != nil {
-			req.BatPlan, req.BowlPlan = "", ""
-		}
-		if sq.CaptainID != nil {
-			req.CaptainID = sq.CaptainID.String()
-		}
-		if lu, ok := toLineup(user, req, byID); ok {
-			if req.CaptainID == "" {
-				req.CaptainID = engine.CaptainOf(lu).ID
-				lu.CaptainID = req.CaptainID
-			}
-			if engine.ValidateLineup(lu) == nil {
-				return req, nil
-			}
-		}
-	}
-	byRole := map[engine.Role][]store.CardRow{}
-	for _, c := range owned {
-		byRole[c.Player.Role] = append(byRole[c.Player.Role], c)
-	}
-	var pick []engine.Card
-	for role, n := range map[engine.Role]int{engine.RoleBAT: 3, engine.RoleWK: 1, engine.RoleAR: 1, engine.RoleBOWL: 2} {
-		cs := byRole[role]
-		sort.Slice(cs, func(i, j int) bool { return engine.Overall(cs[i].ToEngine()) > engine.Overall(cs[j].ToEngine()) })
-		for i := 0; i < n && i < len(cs); i++ {
-			pick = append(pick, cs[i].ToEngine())
-		}
-	}
-	if len(pick) != 7 {
+	pick, ok := engine.AutoPick(all, pitch)
+	if !ok {
 		return LineupReq{}, fmt.Errorf("not enough cards to field a team")
 	}
 	return LineupReq{
@@ -230,6 +199,9 @@ func (s *Service) SaveDefault(ctx context.Context, user store.User, req LineupRe
 		return fmt.Errorf("every card in the squad must be one you own")
 	}
 	if err := engine.ValidateLineup(lu); err != nil {
+		return err
+	}
+	if err := oneOfEach(lu.Cards); err != nil {
 		return err
 	}
 	if err := req.validatePlans(); err != nil {
@@ -303,7 +275,7 @@ func (s *Service) FallbackBotIfNeeded(ctx context.Context, m store.MatchRow, use
 		MatchID: m.ID, UserID: "bot",
 		CardIDs: parseIDs(ids), BattingOrder: parseIDs(deck.Lineup.BattingOrder),
 		BowlingPlan: parseIDs(deck.Lineup.BowlingPlan),
-		LockedAt: &now, Snapshot: snap, CaptainID: idPtr(deck.Lineup.CaptainID),
+		LockedAt:    &now, Snapshot: snap, CaptainID: idPtr(deck.Lineup.CaptainID),
 	})
 	return m, nil
 }
@@ -362,6 +334,9 @@ func (s *Service) LockLineup(ctx context.Context, user store.User, matchID uuid.
 	if err := engine.ValidateLineup(lu); err != nil {
 		return err
 	}
+	if err := oneOfEach(lu.Cards); err != nil {
+		return err
+	}
 	if err := req.validatePlans(); err != nil {
 		return err
 	}
@@ -371,7 +346,7 @@ func (s *Service) LockLineup(ctx context.Context, user store.User, matchID uuid.
 		MatchID: matchID, UserID: user.ID.String(),
 		CardIDs: parseIDs(req.CardIDs), BattingOrder: parseIDs(req.BattingOrder),
 		BowlingPlan: parseIDs(req.BowlingPlan),
-		LockedAt: &now, Snapshot: snap, CaptainID: idPtr(req.CaptainID),
+		LockedAt:    &now, Snapshot: snap, CaptainID: idPtr(req.CaptainID),
 		BatPlan: req.BatPlan, BowlPlan: req.BowlPlan,
 	}); err != nil {
 		return err
@@ -531,17 +506,32 @@ func (s *Service) checkSacrifices(ctx context.Context, user store.User, targetID
 		}
 		seen[id] = true
 	}
-	squad, err := s.Store.Squad(ctx, user.ID)
+	rows, err := s.Store.CardsForUser(ctx, user.ID)
 	if err != nil {
 		return err
 	}
-	for _, id := range squad.CardIDs {
-		if seen[id] {
-			c, _ := s.Store.CardByID(ctx, id)
-			return fmt.Errorf("%s is in your saved squad. Swap them out of the squad first", c.Player.Name)
+	owned := engineCards(rows)
+	team, _, ok, err := s.savedTeam(ctx, user, owned)
+	if err != nil {
+		return err
+	}
+	if !ok { // nothing saved, or beyond repair: guard what is stored
+		sq, err := s.Store.Squad(ctx, user.ID)
+		if err != nil {
+			return err
+		}
+		team.CardIDs = strs(sq.CardIDs)
+	}
+	gone := map[string]bool{}
+	for id := range seen {
+		gone[id.String()] = true
+	}
+	for _, id := range team.CardIDs {
+		if c := engine.CardByID(owned, id); c != nil && gone[id] {
+			return fmt.Errorf("%s is in your saved squad. Swap them out of the squad first", c.Name)
 		}
 	}
-	return nil
+	return keepsATeam(owned, gone)
 }
 
 // PreviewTraining computes the result of a training session without changing anything.

@@ -9,7 +9,7 @@ import { Button } from '../components/ui/button'
 import { EmptyState, PageHeader, Panel } from '../components/ui/chrome'
 import { cn } from '../lib/cn'
 import { ROLE_LABEL } from '../lib/labels'
-import { applyXP, byFodderValue, roleFit, capOf, isPrecious, nextLevelXP, sacXP, skillRises, sliderSteps, smartPick, stepXP, xpNeeded, xpToCap, type Progression } from '../lib/training'
+import { applyXP, byFodderValue, roleFit, capOf, isPrecious, nextLevelXP, sacXP, skillRises, sliderSteps, smartPick, stepXP, teamCards, xpNeeded, xpToCap, type Progression } from '../lib/training'
 import type { PlayerCard as Card } from '../types/engine'
 
 type Done = { name: string; from: number; to: number; ovFrom: number; ovTo: number; xp: number; maxed: boolean }
@@ -36,9 +36,9 @@ export function TrainingPage() {
   return <TargetPicker all={all} loading={cards.isPending} inSquad={inSquad} prog={prog} balance={balance} onPick={setTarget} />
 }
 
-/** Spare cards a target could use: not itself, not in the squad, not precious. */
-function sparePool(all: Card[], target: Card, inSquad: Set<string>) {
-  return all.filter((c) => c.id !== target.id && !inSquad.has(c.id) && !isPrecious(c))
+/** Spare cards quick picks could use on a target: not itself, not needed for the team, not precious. */
+function sparePool(all: Card[], target: Card, team: Set<string>) {
+  return all.filter((c) => c.id !== target.id && !team.has(c.id) && !isPrecious(c))
 }
 
 // ─── Step 1: who to train ──────────────────────────────────────────────────
@@ -46,9 +46,10 @@ function sparePool(all: Card[], target: Card, inSquad: Set<string>) {
 function TargetPicker({ all, loading, inSquad, prog, balance = 0, onPick }: { all: Card[]; loading: boolean; inSquad: Set<string>; prog?: Progression; balance?: number; onPick: (id: string) => void }) {
   const [showAll, setShowAll] = useState(false)
   const rows = useMemo(() => {
+    const team = teamCards(all, inSquad)
     return all.map((c) => {
       const maxed = c.level >= capOf(c, prog)
-      const pool = maxed ? [] : sparePool(all, c, inSquad)
+      const pool = maxed ? [] : sparePool(all, c, team)
       const fuel = balance + pool.reduce((s, x) => s + sacXP(x, c, prog), 0)
       const ready = !maxed && fuel > 0 && fuel >= xpNeeded(c, c.level + 1, prog)
       const copies = pool.filter((x) => x.playerId === c.playerId).length
@@ -147,7 +148,9 @@ function Workbench({ target: t, all, inSquad, prog, balance, onBack }: { target:
   const spare = others.filter((c) => !inSquad.has(c.id) && !isPrecious(c))
   const valuable = others.filter((c) => !inSquad.has(c.id) && isPrecious(c))
   const lockedCount = others.length - spare.length - valuable.length
-  const spareXP = spare.reduce((s, c) => s + sacXP(c, t, prog), 0)
+  // Without a saved team the best seven show as spare, but only a tap uses them.
+  const quick = useMemo(() => sparePool(all, t, teamCards(all, inSquad)), [all, t, inSquad])
+  const spareXP = quick.reduce((s, c) => s + sacXP(c, t, prog), 0)
 
   const chosen = sac.map((id) => byId[id]).filter(Boolean)
   const cardGain = chosen.reduce((s, c) => s + sacXP(c, t, prog), 0)
@@ -160,8 +163,8 @@ function Workbench({ target: t, all, inSquad, prog, balance, onBack }: { target:
   const precious = chosen.filter(isPrecious)
 
   // Quick picks, worked out from spare cards only.
-  const nextPick = useMemo(() => (maxed ? [] : smartPick(t, spare, t.level + 1, prog)), [t, spare, prog, maxed])
-  const maxPick = useMemo(() => (maxed ? [] : smartPick(t, spare, cap, prog)), [t, spare, prog, cap, maxed])
+  const nextPick = useMemo(() => (maxed ? [] : smartPick(t, quick, t.level + 1, prog)), [t, quick, prog, maxed])
+  const maxPick = useMemo(() => (maxed ? [] : smartPick(t, quick, cap, prog)), [t, quick, prog, cap, maxed])
   const levelWith = (ids: string[]) => applyXP(t, ids.reduce((s, id) => s + sacXP(byId[id], t, prog), 0), prog).level
   const nextOK = nextPick.length > 0 && levelWith(nextPick) > t.level
 
@@ -219,7 +222,8 @@ function Workbench({ target: t, all, inSquad, prog, balance, onBack }: { target:
       setAsk(false)
     } finally {
       // Also after a refusal: the balance may have been spent on another device.
-      await Promise.all([qc.invalidateQueries({ queryKey: ['cards'] }), qc.invalidateQueries({ queryKey: ['me'] })])
+      // The squad too: which card stands in for a repeated one depends on ratings.
+      await Promise.all(['cards', 'me', 'squad'].map((key) => qc.invalidateQueries({ queryKey: [key] })))
       setBusy(false)
     }
   }
@@ -340,9 +344,11 @@ function Workbench({ target: t, all, inSquad, prog, balance, onBack }: { target:
               <p className="text-xs text-muted mt-1 mb-3">
                 {spare.length === 0
                   ? 'No spare cards yet. Win matches to earn more, or use a valuable card below.'
-                  : !nextOK
-                    ? `Your ${spare.length} spare cards give ${spareXP} XP: not enough for the next level yet, but you can still bank it.`
-                    : `Quick picks use spare cards only: copies first, then other ${ROLE_LABEL[t.role].toLowerCase()}s, then the cheapest to lose. Your squad and valuable cards are never picked.`}
+                  : quick.length === 0
+                    ? 'Your best seven need these cards, so quick picks leave them alone.'
+                    : !nextOK
+                      ? `Your ${quick.length} spare cards give ${spareXP} XP: not enough for the next level yet, but you can still bank it.`
+                      : `Quick picks use spare cards only: copies first, then other ${ROLE_LABEL[t.role].toLowerCase()}s, then the cheapest to lose. Your squad and valuable cards are never picked.`}
               </p>
 
               <FodderGrid title="Spare cards" note={`${spare.length}`} cards={spare} t={t} prog={prog} sac={sac} full={sac.length >= maxSac} onToggle={toggle} />

@@ -79,7 +79,7 @@ func (s *Service) AutoPlay(ctx context.Context, matchID uuid.UUID) error {
 				if l != nil && l.LockedAt != nil {
 					continue
 				}
-				req, err := s.DefaultLineup(ctx, u)
+				req, err := s.DefaultLineup(ctx, u, engine.PitchForSeed(m.Seed))
 				if err != nil {
 					return fmt.Errorf("%s can't field a team: %w", u.Username, err)
 				}

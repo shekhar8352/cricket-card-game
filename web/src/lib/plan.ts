@@ -13,6 +13,12 @@ export interface MatchPlan {
   bowlPlan: string // game plan if we bowl first
 }
 
+/** A change the server made to a saved team so it can be played. */
+export interface Swap {
+  out: string // '' when the card is no longer owned
+  in: string
+}
+
 export interface SavedDefault {
   cardIds: string[] | null
   battingOrder: string[] | null
@@ -20,6 +26,7 @@ export interface SavedDefault {
   captainId?: string | null
   batPlan?: string | null
   bowlPlan?: string | null
+  swaps?: Swap[]
 }
 
 export function emptyPlan(): MatchPlan {
@@ -50,9 +57,37 @@ export function withTeam(plan: MatchPlan, picked: string[], byId: Record<string,
   }
 }
 
+/** The best seven by rank, each cricketer once. */
 export function bestTeam(all: PlayerCard[], rank: (a: PlayerCard, b: PlayerCard) => number): PlayerCard[] {
-  const take = (role: Role, n: number) => all.filter((c) => c.role === role).sort(rank).slice(0, n)
+  const take = (role: Role, n: number) => {
+    const used = new Set<string>()
+    return all
+      .filter((c) => c.role === role)
+      .sort(rank)
+      .filter((c) => !used.has(c.playerId) && used.add(c.playerId))
+      .slice(0, n)
+  }
   return [...take('BAT', 3), ...take('WK', 1), ...take('AR', 1), ...take('BOWL', 2)]
+}
+
+/**
+ * Puts a card in the place of another card of the same cricketer, keeping the
+ * orders and the captain. Null if the team has no other copy.
+ */
+export function swapIn(plan: MatchPlan, card: PlayerCard, byId: Record<string, PlayerCard>): MatchPlan | null {
+  const copy = plan.picked.find((x) => byId[x]?.playerId === card.playerId)
+  if (!copy || plan.picked.includes(card.id)) return null
+  const put = (x: string) => (x === copy ? card.id : x)
+  return { ...plan, picked: plan.picked.map(put), order: plan.order.map(put), bowling: plan.bowling.map(put), captainId: put(plan.captainId) }
+}
+
+/** Tells the player what was swapped in their saved team, or null if nothing was. */
+export function swapNote(swaps: Swap[] | undefined, byId: Record<string, PlayerCard>): string | null {
+  if (!swaps?.length) return null
+  const name = (id: string) => byId[id]?.name ?? 'another player'
+  const each = swaps.map((s) => `${name(s.in)} for ${s.out ? `your second ${name(s.out)}` : 'a card you no longer have'}`)
+  const list = each.length < 3 ? each.join(' and ') : `${each.slice(0, -1).join(', ')}, and ${each[each.length - 1]}`
+  return swaps.some((s) => s.out) ? `A team can have each cricketer once, so we swapped in ${list}.` : `We swapped in ${list}.`
 }
 
 /**

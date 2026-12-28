@@ -71,6 +71,13 @@ func main() {
 	} else if n > 0 {
 		log.Printf("normalize ranks: updated %d players", n)
 	}
+	n, err := api.Match.TopUpTeams(ctx)
+	if err != nil {
+		log.Printf("top up teams: %v", err)
+	}
+	if n > 0 {
+		log.Printf("top up teams: gave %d cards to players short of a team", n)
+	}
 	dueDone := every(ctx, 2*time.Second, func(ctx context.Context) { resolveDue(ctx, st, api.Match) })
 	srv := &http.Server{Addr: addr, Handler: api.Router()}
 	go func() {

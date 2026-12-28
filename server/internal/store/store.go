@@ -618,6 +618,41 @@ func (s *Store) Squad(ctx context.Context, userID uuid.UUID) (SquadRow, error) {
 	return sq, err
 }
 
+// ShortOfTeam lists the players who don't own enough different cricketers for a
+// team, with the role of each missing place.
+func (s *Store) ShortOfTeam(ctx context.Context) (map[uuid.UUID][]engine.Role, error) {
+	rows, err := s.Pool.Query(ctx, `
+		SELECT u.id, coalesce(p.role, ''), count(DISTINCT c.player_id)
+		FROM users u LEFT JOIN cards c ON c.user_id = u.id LEFT JOIN players p ON p.id = c.player_id
+		GROUP BY 1, 2`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	have := map[uuid.UUID]map[engine.Role]int{}
+	for rows.Next() {
+		var id uuid.UUID
+		var role string
+		var n int
+		if err := rows.Scan(&id, &role, &n); err != nil {
+			return nil, err
+		}
+		if have[id] == nil {
+			have[id] = map[engine.Role]int{}
+		}
+		have[id][engine.Role(role)] = n
+	}
+	short := map[uuid.UUID][]engine.Role{}
+	for id, n := range have {
+		for _, place := range engine.TeamShape {
+			for i := n[place.Role]; i < place.Count; i++ {
+				short[id] = append(short[id], place.Role)
+			}
+		}
+	}
+	return short, rows.Err()
+}
+
 func (s *Store) Leaderboard(ctx context.Context, arena string, limit int) ([]User, error) {
 	q := `SELECT id, username, password_hash, trophies, arena, created_at, best_trophies, best_at FROM users`
 	args := []any{}

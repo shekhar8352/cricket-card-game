@@ -68,6 +68,16 @@ export function pitchBonus(p: PitchDef, type: BowlType): { first: number; second
   return { first: p.spinBonus, second: p.spinBonus + p.spinWearBonus }
 }
 
+/**
+ * Ranks a card for a team on this pitch: its overall, plus what the surface does
+ * for its type of bowling. 200 is one overall point. Mirrors engine.PickValue.
+ */
+export function pickValue(c: PlayerCard, p: PitchDef | undefined): number {
+  const weight = c.role === 'BOWL' ? 70 : c.role === 'AR' ? 40 : 0
+  const b = p ? pitchBonus(p, c.bowlType) : { first: 0, second: 0 }
+  return 200 * c.overall + weight * (b.first + b.second)
+}
+
 export function pitchFit(p: PitchDef | undefined, type: BowlType): 'suits' | 'against' | null {
   if (!p) return null
   const b = pitchBonus(p, type)

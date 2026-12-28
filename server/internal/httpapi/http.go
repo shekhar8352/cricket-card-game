@@ -296,7 +296,21 @@ func (s *Server) train(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"card": mapCard(c), "result": res, "xpGained": res.XPGained})
 }
 
+// getSquad returns the user's saved team. If it can't be played as saved, it
+// comes back repaired, with the changes in swaps; saving it is up to them.
 func (s *Server) getSquad(w http.ResponseWriter, r *http.Request) {
+	team, swaps, ok, err := s.Match.SavedTeam(r.Context(), userFrom(r))
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	if ok && len(swaps) > 0 {
+		writeJSON(w, 200, map[string]any{
+			"cardIds": team.CardIDs, "battingOrder": team.BattingOrder, "bowlingPlan": team.BowlingPlan,
+			"captainId": team.CaptainID, "batPlan": team.BatPlan, "bowlPlan": team.BowlPlan, "swaps": swaps,
+		})
+		return
+	}
 	sq, err := s.Store.Squad(r.Context(), userFrom(r).ID)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
@@ -305,6 +319,7 @@ func (s *Server) getSquad(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"cardIds": sq.CardIDs, "battingOrder": sq.BattingOrder, "bowlingPlan": sq.BowlingPlan,
 		"captainId": sq.CaptainID, "batPlan": sq.BatPlan, "bowlPlan": sq.BowlPlan,
+		"swaps": []match.Swap{},
 	})
 }
 

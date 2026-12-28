@@ -19,4 +19,7 @@ if (validateBowlingPlan(squad, plan)) throw new Error(validateBowlingPlan(squad,
 if (!validateBowlingPlan(squad, [plan[0], plan[0], plan[2], plan[3], plan[4]])) {
   throw new Error('consecutive overs should fail')
 }
+const twice = squad.map((c) => (c.id === 'b2' ? { ...c, playerId: 'b1', rarity: 'Gold' as const, name: 'Virat Kohli' } : c))
+const err = validateSquad(twice)
+if (err !== 'Virat Kohli is in your team twice. Pick each cricketer once.') throw new Error(`repeated cricketer: ${err}`)
 console.log('rules ok')

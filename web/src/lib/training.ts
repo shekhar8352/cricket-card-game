@@ -1,3 +1,4 @@
+import { bestTeam } from './plan'
 import type { Attributes, EngineModel, PlayerCard as Card, Rarity, Role } from '../types/engine'
 
 /**
@@ -102,6 +103,11 @@ export function applyXP(target: Card, gain: number, p?: Progression) {
 
 /** Cards worth keeping: never picked automatically, and flagged on confirm. */
 export const isPrecious = (c: Card) => c.rarity === 'Gold' || c.rarity === 'Legend' || c.level > 1 || (c.form?.avg ?? 0) >= 7
+
+/** Cards quick picks must leave alone: the saved team or, without one, the best seven a player could field. */
+export function teamCards(all: Card[], inSquad: Set<string>): Set<string> {
+  return inSquad.size > 0 ? inSquad : new Set(bestTeam(all, (a, b) => b.overall - a.overall).map((c) => c.id))
+}
 
 const FIT_RANK = { same: 0, related: 1, off: 2 }
 

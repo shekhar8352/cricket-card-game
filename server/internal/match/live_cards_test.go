@@ -31,8 +31,8 @@ func sideCall(l *LiveState, side, card string) *engine.SideCall {
 // every ball of the over, and it has left the hand. Not naming one plays none.
 func TestLiveCardCall(t *testing.T) {
 	for _, name := range []bool{true, false} {
-		home, away := testSides(9)
-		l, _, err := NewLive(9, home, away, "")
+		home, away := testSides(10)
+		l, _, err := NewLive(10, home, away, "")
 		if err != nil {
 			t.Fatal(err)
 		}

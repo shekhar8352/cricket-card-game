@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/sudhanshushekhar/cricket-card-game/internal/engine"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/store"
 )
 
@@ -91,7 +92,7 @@ func botMatchAtCall(t *testing.T, s *Service, ctx context.Context, u store.User)
 	if err != nil {
 		t.Fatal(err)
 	}
-	req, err := s.DefaultLineup(ctx, u)
+	req, err := s.DefaultLineup(ctx, u, engine.PitchBalanced)
 	if err != nil {
 		t.Fatal(err)
 	}

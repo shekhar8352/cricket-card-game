@@ -21,6 +21,19 @@ type Deck struct {
 	Lineup  engine.Lineup
 }
 
+// pitchRedraws is how often a bot draws again when the pitch is against a
+// bowler's type. It doesn't always find one that suits, so bots still vary.
+// Bronze bots draw again once: new players have few bowlers to choose from.
+func pitchRedraws(arena string) int {
+	if arena == "Bronze" {
+		return 1
+	}
+	return 3
+}
+
+func bowls(r engine.Role) bool { return r == engine.RoleBOWL || r == engine.RoleAR }
+
+// Generate makes a bot and its team for the match with this seed.
 func Generate(seed int64, userTrophies int, catalog []engine.Card) Deck {
 	rng := rand.New(rand.NewSource(seed))
 	arena := trophy.ArenaFor(userTrophies)
@@ -34,6 +47,7 @@ func Generate(seed int64, userTrophies int, catalog []engine.Card) Deck {
 		Arena:    arena.Name,
 	}
 
+	pitch := engine.PitchForSeed(seed)
 	byRole := map[engine.Role][]engine.Card{}
 	for _, c := range catalog {
 		if rarityOK(c.Rarity, arena.Name) {
@@ -58,6 +72,13 @@ func Generate(seed int64, userTrophies int, catalog []engine.Card) Deck {
 		c := pool[rng.Intn(len(pool))]
 		for used[c.PlayerID] && len(pool) > 1 {
 			c = pool[rng.Intn(len(pool))]
+		}
+		// Bots pick bowlers for the pitch, as players can. The redraw ignores
+		// ratings, so it changes the kind of bowler, not how good they are.
+		for i := 0; i < pitchRedraws(arena.Name) && bowls(role) && engine.WrongBowling(pitch, c.BowlType); i++ {
+			if d := pool[rng.Intn(len(pool))]; !used[d.PlayerID] {
+				c = d
+			}
 		}
 		used[c.PlayerID] = true
 		c.ID = uuid.NewString()

@@ -87,3 +87,77 @@ func TestArenaBoost(t *testing.T) {
 		}
 	}
 }
+
+// seedsOn returns the first n match seeds that give each pitch.
+func seedsOn(n int) map[engine.Pitch][]int64 {
+	out := map[engine.Pitch][]int64{}
+	for seed := int64(1); len(out[engine.PitchGreen]) < n || len(out[engine.PitchDusty]) < n || len(out[engine.PitchFlat]) < n; seed++ {
+		if p := engine.PitchForSeed(seed); len(out[p]) < n {
+			out[p] = append(out[p], seed)
+		}
+	}
+	return out
+}
+
+func TestBotsPickForThePitch(t *testing.T) {
+	cat := seedcatalog.All()
+	spin := map[engine.Pitch]float64{} // share of the three bowling places
+	for pitch, seeds := range seedsOn(2000) {
+		n := 0
+		for _, seed := range seeds {
+			for _, c := range Generate(seed, 1000, cat).Lineup.Cards {
+				if (c.Role == engine.RoleBOWL || c.Role == engine.RoleAR) && c.BowlType == engine.BowlSpin {
+					n++
+				}
+			}
+		}
+		spin[pitch] = float64(n) / float64(3*len(seeds))
+	}
+	if got := 1 - spin[engine.PitchGreen]; got < 0.85 {
+		t.Errorf("green: %.0f%% pace, want at least 85%%", 100*got)
+	}
+	if got := spin[engine.PitchDusty]; got < 0.60 {
+		t.Errorf("dusty: %.0f%% spin, want at least 60%%", 100*got)
+	}
+	for _, p := range []engine.Pitch{engine.PitchBalanced, engine.PitchFlat} {
+		if got := spin[p]; got < 0.25 || got > 0.45 {
+			t.Errorf("%s: %.0f%% spin, want the catalogue's mix", p, 100*got)
+		}
+	}
+}
+
+// Bronze is where new players start, with few bowlers to choose from, so its
+// bots follow the pitch less.
+func TestBronzeBotsPickLessForThePitch(t *testing.T) {
+	cat, seeds := seedcatalog.All(), seedsOn(2000)[engine.PitchDusty]
+	n := 0
+	for _, seed := range seeds {
+		for _, c := range Generate(seed, 100, cat).Lineup.Cards {
+			if bowls(c.Role) && c.BowlType == engine.BowlSpin {
+				n++
+			}
+		}
+	}
+	if got := float64(n) / float64(3*len(seeds)); got < 0.45 || got > 0.60 {
+		t.Errorf("dusty: %.0f%% spin in Bronze, want 45%% to 60%%", 100*got)
+	}
+}
+
+func TestBotsNeverRepeat(t *testing.T) {
+	cat := seedcatalog.All()
+	for _, a := range trophy.Arenas {
+		for seed := int64(1); seed <= 2000; seed++ {
+			d := Generate(seed, a.MinTrophy+100, cat)
+			names := map[string]bool{}
+			for _, c := range d.Lineup.Cards {
+				names[c.PlayerID] = true
+			}
+			if len(names) != 7 {
+				t.Fatalf("%s, seed %d: %d different cricketers, want 7", a.Name, seed, len(names))
+			}
+			if err := engine.ValidateLineup(d.Lineup); err != nil {
+				t.Fatalf("%s, seed %d: %v", a.Name, seed, err)
+			}
+		}
+	}
+}

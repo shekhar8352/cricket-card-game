@@ -50,7 +50,7 @@ func saveAsBefore(t *testing.T, s *Service, ctx context.Context, matchID uuid.UU
 
 func lockDefault(t *testing.T, s *Service, ctx context.Context, u store.User, matchID uuid.UUID) {
 	t.Helper()
-	req, err := s.DefaultLineup(ctx, u)
+	req, err := s.DefaultLineup(ctx, u, engine.PitchBalanced)
 	if err != nil {
 		t.Fatal(err)
 	}

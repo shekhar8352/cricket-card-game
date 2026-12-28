@@ -1,4 +1,4 @@
-import { grown, nextLevelXP, skillRises, sliderSteps, stepXP, xpToCap } from './training'
+import { grown, nextLevelXP, skillRises, sliderSteps, stepXP, xpToCap, teamCards } from './training'
 import type { Attributes, PlayerCard, Rarity, Role } from '../types/engine'
 
 function eq(actual: unknown, expected: unknown, what: string) {
@@ -39,4 +39,10 @@ eq(skillRises(bowler, 10), [
 eq(skillRises({ ...bowler, level: 5 }, 10)[0], { name: 'Accuracy', from: 83, to: 88 }, 'from the current level')
 const best = { accuracy: 95, variation: 95, wicket_taking: 95, movement: 95, death_bowling: 95 }
 eq(skillRises(card('Legend', 1, 0, best), 2), [], 'a level can raise nothing')
+// Without a saved team, quick picks leave the best seven different cricketers alone.
+const own = (id: string, role: Role, overall: number, playerId = id) => ({ ...card('Bronze', 1, 0, {}, role), id, playerId, overall })
+const club = [own('b1', 'BAT', 80), own('b1-copy', 'BAT', 78, 'b1'), own('b2', 'BAT', 70), own('b3', 'BAT', 60), own('b4', 'BAT', 55),
+  own('wk', 'WK', 60), own('ar', 'AR', 60), own('p1', 'BOWL', 60), own('p2', 'BOWL', 59), own('p3', 'BOWL', 58)]
+eq([...teamCards(club, new Set())].sort(), ['ar', 'b1', 'b2', 'b3', 'p1', 'p2', 'wk'], 'no team saved')
+eq([...teamCards(club, new Set(['b4']))], ['b4'], 'a saved team is what is kept')
 console.log('training ok')

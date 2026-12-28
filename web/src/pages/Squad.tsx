@@ -5,6 +5,7 @@ import { api } from '../api/client'
 import { Button } from '../components/ui/button'
 import { PageHeader } from '../components/ui/chrome'
 import { PlanEditor, type PlanSection } from '../components/match/PlanEditor'
+import { SwapNotice } from '../components/match/SwapNotice'
 import { MobileTabs } from '../components/ui/MobileTabs'
 import { compareForm } from '../lib/ratings'
 import { bestTeam, emptyPlan, placeInSlots, planErrors, planFromDefault, samePlan, toRequest, withTeam, type MatchPlan } from '../lib/plan'
@@ -23,13 +24,14 @@ export function SquadPage() {
   const all = useMemo(() => cards.data ?? [], [cards.data])
   const byId = useMemo(() => Object.fromEntries(all.map((c) => [c.id, c])), [all])
   const saved = useMemo(() => (cards.isSuccess && savedQ.isSuccess ? planFromDefault(savedQ.data, byId) : null), [cards.isSuccess, savedQ.isSuccess, savedQ.data, byId])
-  const lostCards = savedQ.isSuccess && (savedQ.data?.cardIds?.length ?? 0) > 0 && cards.isSuccess && !saved
+  const lostCards = savedQ.isSuccess && (savedQ.data?.cardIds?.length ?? 0) > 0 && cards.isSuccess && !cards.isFetching && !saved
 
   // Until the user edits, the plan is simply the saved default.
   const ready = cards.isSuccess && savedQ.isSuccess
   const current = plan ?? saved ?? emptyPlan()
   const { squadErr, bowlErr, ok } = planErrors(current, byId)
-  const unsaved = !saved || !samePlan(current, saved)
+  const swaps = savedQ.data?.swaps ?? []
+  const unsaved = !saved || swaps.length > 0 || !samePlan(current, saved)
 
   function fill(by: 'overall' | 'form') {
     const rank = by === 'form' ? compareForm : (a: PlayerCard, b: PlayerCard) => b.overall - a.overall
@@ -79,6 +81,7 @@ export function SquadPage() {
       {lostCards && (
         <p className="rounded-xl border border-wicket/50 bg-wicket/10 px-4 py-3 text-sm">Some players in your saved default are no longer in your collection. Pick replacements and save again.</p>
       )}
+      {ready && !plan && <SwapNotice swaps={swaps} byId={byId} />}
       {ready ? (
         <PlanEditor cards={all} plan={current} onChange={(p) => { setPlan(p); setMsg('') }} section={tab} teamTools={fillTools} />
       ) : (
