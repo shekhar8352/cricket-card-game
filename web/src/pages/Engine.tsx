@@ -303,7 +303,7 @@ function OneBall({ m }: { m: EngineModel }) {
         )}
       </Step>
       <Step n={2} title="Traits adjust attributes">
-        <p>Traits that apply to this ball (see <a className="underline" href="#traits">Player traits</a>) change the batter’s or bowler’s attributes for this delivery only. Card levels have already added <b>+{m.progression.levelBonus}</b> per level above 1 to the attributes of that card’s role.</p>
+        <p>Traits that apply to this ball (see <a className="underline" href="#traits">Player traits</a>) change the batter’s or bowler’s attributes for this delivery only. Card levels have already closed part of the gap between 99 and each attribute that matters for that card’s role.</p>
       </Step>
       <Step n={3} title="Rate the batter and the bowler">
         <Formula>{`Batter skill = 0.5 × Technique + 0.3 × Power + 0.2 × (vs Pace or vs Spin)  + pitch batter bonus
@@ -701,7 +701,7 @@ function BreakAndSuperOver({ m }: { m: EngineModel }) {
       <Panel>
         <h3 className="font-bold">Win streaks and captain reputation</h3>
         <p className="text-sm text-muted mt-1">
-          Win streaks add bonus trophies: {Object.entries(m.streak.bonus).map(([n, b]) => `${n} wins +${b}`).join(', ')} (5 or more stays at +{m.streak.bonus['5']}). From {m.streak.boostAt} wins in a row, one reward card is rolled with the next arena’s odds.
+          Win streaks add bonus trophies: {Object.entries(m.streak.bonus).map(([n, b]) => `${n} wins +${b}`).join(', ')} (5 or more stays at +{m.streak.bonus['5']}). From {m.streak.boostAt} wins in a row, the reward card is rolled with the next arena’s odds.
           Captains gain {m.reputation.perMatch} reputation per match, +{m.reputation.perWin} for a win and +1 for every {m.reputation.readsPerPoint} good reads (up to {m.reputation.max}); every {m.reputation.perTactics} points is +1 Tactics, up to +{m.reputation.maxTactics}.
         </p>
       </Panel>
@@ -803,11 +803,14 @@ kept between 20 and 40, added on a win, taken on a loss, 0 on a tie`}</Formula>
           <p className="text-sm text-muted mt-2">
             <b className="text-fg">Milestone cards.</b> The first time you reach an arena (above your personal best) you get one extra card, at least of the rarity shown. Your personal best is kept forever.
           </p>
-          <p className="text-sm text-muted mt-2">Matchmaking and bot strength follow your trophy count, not the buffer, so a protected player still meets opponents at their level. Above Legend, bots field only Gold and Legend cards, at their level caps, with +3% (Titan), +5% (Mythic) or +7% (Hall of Fame) strength.</p>
+          <p className="text-sm text-muted mt-2">Matchmaking and bot strength follow your trophy count, not the buffer, so a protected player still meets opponents at their level. Above Legend, bots field only Gold and Legend cards, at their level caps. Bots’ skills are also adjusted by arena: {m.arenas.filter((a) => m.arenaBoost[a.name] !== 1).map((a) => {
+            const change = Math.round((m.arenaBoost[a.name] - 1) * 100)
+            return `${a.name} ${change > 0 ? '+' : '−'}${Math.abs(change)}%`
+          }).join(', ')}. In every other arena they play at full strength.</p>
         </Panel>
         <Panel>
           <h3 className="font-bold">Rewards</h3>
-          <p className="text-sm text-muted mt-1">A win earns {p.rewardCardsPerWin} new cards. Each card’s rarity is rolled with your arena’s odds:</p>
+          <p className="text-sm text-muted mt-1">A win earns {p.rewardCardsPerWin} new card{p.rewardCardsPerWin === 1 ? '' : 's'} and {p.winTrainingXP} training XP. The card’s rarity is rolled with your arena’s odds:</p>
           <div className="overflow-x-auto mt-2">
             <table className="text-sm w-full">
               <thead><tr className="text-xs uppercase text-muted"><th className="text-left py-1">Arena</th>{rarities.map((r) => <th key={r} className="text-right py-1 px-1">{r}</th>)}</tr></thead>
@@ -825,9 +828,17 @@ kept between 20 and 40, added on a win, taken on a loss, 0 on a tie`}</Formula>
         <Panel>
           <h3 className="font-bold">Experience and levels</h3>
           <p className="text-sm text-muted mt-1">
-            Every card that plays earns performance XP from its match rating (see <a className="underline" href="#ratings">Match ratings &amp; XP</a>). A loss or tie adds +{p.lossXP} XP on top. Training gives XP by sacrificing cards. The amount follows the sacrificed card’s overall rating on a steep curve ({p.sacrificeXP.base} XP at {p.sacrificeXP.from}, +{Math.round((p.sacrificeXP.growth - 1) * 100)}% per point, at least {p.sacrificeXP.min}), then its role: a card of the same role gives {p.sacrificeXP.affinity.BAT.BAT}×, a related role (batter and keeper, or an all-rounder with either) {p.sacrificeXP.affinity.BAT.WK}×, an unrelated one {p.sacrificeXP.affinity.BAT.BOWL}×. So a batter rated 65 feeds a batter {sacrificeXP(65, 'BAT', 'BAT', false, p)} XP, a bowler rated 65 only {sacrificeXP(65, 'BOWL', 'BAT', false, p)}, and an 85-rated batter {sacrificeXP(85, 'BAT', 'BAT', false, p)}. A copy of the same player gives {p.sacrificeXP.sameMult}× instead. up to {p.maxSacrifices} cards at a time. Cards in your saved squad can’t be sacrificed.
-            Reaching the next level takes level × {p.xpPerLevel} XP, and each level adds +{p.levelBonus} to the attributes that matter for that card’s role.
+            Every card that plays earns performance XP from its match rating (see <a className="underline" href="#ratings">Match ratings &amp; XP</a>). A loss or tie adds +{p.lossXP} XP on top.
+          </p>
+          <p className="text-sm text-muted mt-2">
+            In Training you give a card more XP by spending the training XP you won, by sacrificing up to {p.maxSacrifices} cards at a time, or both. Training XP counts one for one, and only what the card can use is charged. For a sacrifice, the amount follows the sacrificed card’s overall rating on a steep curve ({p.sacrificeXP.base} XP at {p.sacrificeXP.from}, +{Math.round((p.sacrificeXP.growth - 1) * 100)}% per point, at least {p.sacrificeXP.min}), then its role: a card of the same role gives {p.sacrificeXP.affinity.BAT.BAT}×, a related role (batter and keeper, or an all-rounder with either) {p.sacrificeXP.affinity.BAT.WK}×, an unrelated one {p.sacrificeXP.affinity.BAT.BOWL}×. So a batter rated 65 feeds a batter {sacrificeXP(65, 'BAT', 'BAT', false, p)} XP, a bowler rated 65 only {sacrificeXP(65, 'BOWL', 'BAT', false, p)}, and an 85-rated batter {sacrificeXP(85, 'BAT', 'BAT', false, p)}. A copy of the same player gives {p.sacrificeXP.sameMult}× instead. Cards in your saved squad can’t be sacrificed.
+          </p>
+          <p className="text-sm text-muted mt-2">
+            Reaching the next level takes level × {p.xpPerLevel} XP. Each level closes part of the gap between a skill and 99, for the skills that matter for that card’s role. A fully trained card has closed {p.growthShare}% of it.
             Level caps: {rarities.map((r) => `${r} ${p.levelCaps[r]}`).join(', ')}. XP past the cap is not kept; training shows how much would be wasted before you confirm.
+          </p>
+          <p className="text-sm text-muted mt-2">
+            <b className="text-fg">Fully Trained badge.</b> A gold edge and a star mark the cards that were already at their level cap when ratings changed. The badge has no effect in matches.
           </p>
         </Panel>
       </div>

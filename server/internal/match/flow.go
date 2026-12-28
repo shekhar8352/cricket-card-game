@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -175,6 +176,45 @@ func (s *Service) rivals(ctx context.Context, userID uuid.UUID, mine, theirs eng
 	return out
 }
 
+// renewOldTeam gives a team saved before the 2026-12 ratings change the current
+// skills and growth, so a match never starts with old strengths on one side
+// only. The players, levels, orders and captain stay. It must run only before
+// the first ball: matches under way keep what they started with.
+func (s *Service) renewOldTeam(ctx context.Context, m store.MatchRow, l *store.LineupRow) error {
+	var cards []engine.Card
+	if err := json.Unmarshal(l.Snapshot, &cards); err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(cards, func(c engine.Card) bool { return c.Growth == 0 }) {
+		return nil
+	}
+	players, err := s.Store.Players(ctx)
+	if err != nil {
+		return err
+	}
+	base := make(map[string]engine.Attributes, len(players))
+	for _, p := range players {
+		base[p.PlayerID] = p.Attrs
+	}
+	var prof bot.Profile
+	if l.UserID == "bot" {
+		if err := json.Unmarshal(m.BotProfile, &prof); err != nil {
+			return err
+		}
+	}
+	for i := range cards {
+		if a, ok := base[cards[i].PlayerID]; ok {
+			cards[i].Attrs = a
+			if l.UserID == "bot" {
+				cards[i].Attrs = bot.Boost(a, prof.Arena)
+			}
+		}
+		cards[i].Growth = engine.GrowthGap
+	}
+	l.Snapshot = mustJSON(cards)
+	return s.Store.UpsertLineup(ctx, *l)
+}
+
 // trySimulate starts the match once both lineups are locked: it plays the
 // first innings and pauses at the break. A match played on calls (flow 2)
 // instead stops at its first call.
@@ -193,6 +233,12 @@ func (s *Service) trySimulate(ctx context.Context, matchID uuid.UUID) error {
 		return err
 	}
 	ctx = context.WithoutCancel(ctx) // once locked, finish even if the caller goes away
+	for _, l := range []*store.LineupRow{homeL, awayL} {
+		if err := s.renewOldTeam(ctx, m, l); err != nil {
+			s.release(ctx, m.ID, StatusLineup)
+			return err
+		}
+	}
 	home, away, err := s.lineups(ctx, m, homeL, awayL, nil)
 	if err != nil {
 		return err

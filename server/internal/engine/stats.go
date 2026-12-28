@@ -15,6 +15,27 @@ func LevelCap(r Rarity) int {
 	}
 }
 
+// GrowthShare is how much of the gap between a skill and 99 a fully trained
+// card has closed, in percent.
+const GrowthShare = 40
+
+// GrowthGap marks a card that grows by closing the gap to 99 (Card.Growth).
+// Cards saved in older matches have no mark and keep the old growth, +2 a
+// level, so those matches read and finish with the strengths they started with.
+const GrowthGap = 1
+
+// Grown is skill v at a level under the GrowthGap rule. Whole numbers only, so
+// every processor agrees.
+func Grown(v, level, cap int) int {
+	level = clamp(level, 1, cap)
+	if level == 1 {
+		return v
+	}
+	d := 100 * (cap - 1)
+	return v + (2*(99-v)*GrowthShare*(level-1)+d)/(2*d)
+}
+
+// LevelBonus is what the old growth adds to each main skill.
 func LevelBonus(level int) int {
 	if level < 1 {
 		return 0
@@ -32,44 +53,47 @@ func clamp(v, lo, hi int) int {
 	return v
 }
 
-func applyLevel(base Attributes, role Role, level int) Attributes {
-	b := LevelBonus(level)
-	a := base
-	switch role {
+func applyLevel(c Card) Attributes {
+	up := func(v int) int { return clamp(v+LevelBonus(c.Level), 1, 99) }
+	if c.Growth == GrowthGap {
+		up = func(v int) int { return Grown(v, c.Level, LevelCap(c.Rarity)) }
+	}
+	a := c.Attrs
+	switch c.Role {
 	case RoleBAT:
-		a.Technique = clamp(a.Technique+b, 1, 99)
-		a.Power = clamp(a.Power+b, 1, 99)
-		a.Timing = clamp(a.Timing+b, 1, 99)
-		a.VsPace = clamp(a.VsPace+b, 1, 99)
-		a.VsSpin = clamp(a.VsSpin+b, 1, 99)
-		a.Temperament = clamp(a.Temperament+b, 1, 99)
-		a.Running = clamp(a.Running+b, 1, 99)
+		a.Technique = up(a.Technique)
+		a.Power = up(a.Power)
+		a.Timing = up(a.Timing)
+		a.VsPace = up(a.VsPace)
+		a.VsSpin = up(a.VsSpin)
+		a.Temperament = up(a.Temperament)
+		a.Running = up(a.Running)
 	case RoleWK:
-		a.Technique = clamp(a.Technique+b, 1, 99)
-		a.Power = clamp(a.Power+b, 1, 99)
-		a.Timing = clamp(a.Timing+b, 1, 99)
-		a.Temperament = clamp(a.Temperament+b, 1, 99)
-		a.Keeping = clamp(a.Keeping+b, 1, 99)
-		a.Stumping = clamp(a.Stumping+b, 1, 99)
-		a.Reflexes = clamp(a.Reflexes+b, 1, 99)
+		a.Technique = up(a.Technique)
+		a.Power = up(a.Power)
+		a.Timing = up(a.Timing)
+		a.Temperament = up(a.Temperament)
+		a.Keeping = up(a.Keeping)
+		a.Stumping = up(a.Stumping)
+		a.Reflexes = up(a.Reflexes)
 	case RoleAR:
-		a.Technique = clamp(a.Technique+b, 1, 99)
-		a.Power = clamp(a.Power+b, 1, 99)
-		a.Accuracy = clamp(a.Accuracy+b, 1, 99)
-		a.Variation = clamp(a.Variation+b, 1, 99)
-		a.WicketTaking = clamp(a.WicketTaking+b, 1, 99)
+		a.Technique = up(a.Technique)
+		a.Power = up(a.Power)
+		a.Accuracy = up(a.Accuracy)
+		a.Variation = up(a.Variation)
+		a.WicketTaking = up(a.WicketTaking)
 	case RoleBOWL:
-		a.Accuracy = clamp(a.Accuracy+b, 1, 99)
-		a.Variation = clamp(a.Variation+b, 1, 99)
-		a.WicketTaking = clamp(a.WicketTaking+b, 1, 99)
-		a.Movement = clamp(a.Movement+b, 1, 99)
-		a.DeathBowling = clamp(a.DeathBowling+b, 1, 99)
+		a.Accuracy = up(a.Accuracy)
+		a.Variation = up(a.Variation)
+		a.WicketTaking = up(a.WicketTaking)
+		a.Movement = up(a.Movement)
+		a.DeathBowling = up(a.DeathBowling)
 	}
 	return a
 }
 
 func Effective(c Card) Attributes {
-	return applyLevel(c.Attrs, c.Role, c.Level)
+	return applyLevel(c)
 }
 
 func Overall(c Card) int {

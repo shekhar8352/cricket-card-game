@@ -61,6 +61,7 @@ func Generate(seed int64, userTrophies int, catalog []engine.Card) Deck {
 		}
 		used[c.PlayerID] = true
 		c.ID = uuid.NewString()
+		c.Growth = engine.GrowthGap
 		c.Level = min(levelForArena(arena.Name, rng), engine.LevelCap(c.Rarity)) // same caps as players' cards
 		// ±5% strength jitter, on top of the arena's strength boost.
 		jitter := ArenaBoost(arena.Name) + (rng.Float64()*0.10 - 0.05)
@@ -121,18 +122,28 @@ func bowlingPlan(cards []engine.Card, rng *rand.Rand) []string {
 	return []string{other.ID, death.ID, other.ID, ar.ID, death.ID}
 }
 
-// ArenaBoost scales bot attributes in the arenas above Legend, where card
-// levels are already at their caps: +3% Titan, +5% Mythic, +7% Hall of Fame.
+// ArenaBoost scales bot attributes by arena. The values are measured: they keep
+// each arena about as hard as it was before the 2026-12 ratings rework. Above
+// Legend, card levels are at their caps, so the boost is what makes bots harder.
 func ArenaBoost(arena string) float64 {
 	switch arena {
+	case "Silver":
+		return 0.98
+	case "Gold", "Champion":
+		return 0.99
 	case "Titan":
-		return 1.03
+		return 1.02
 	case "Mythic":
-		return 1.05
+		return 1.04
 	case "Hall of Fame":
-		return 1.07
+		return 1.05
 	}
 	return 1
+}
+
+// Boost scales a cricketer's skills to a bot's arena, without the random jitter.
+func Boost(a engine.Attributes, arena string) engine.Attributes {
+	return scaleAttrs(a, ArenaBoost(arena))
 }
 
 func rarityOK(r engine.Rarity, arena string) bool {

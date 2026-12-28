@@ -85,13 +85,14 @@ type User struct {
 	// Only the lookups of a single user fill these in.
 	RecoveryHash *string `json:"-"` // nil until the player has a recovery code
 	TokenVersion int     `json:"-"` // goes up with every password change
+	TrainingXP   int     `json:"-"` // unspent training XP, shown only to the player
 }
 
-const userCols = `id, username, password_hash, trophies, arena, created_at, best_trophies, best_at, recovery_hash, token_version`
+const userCols = `id, username, password_hash, trophies, arena, created_at, best_trophies, best_at, recovery_hash, token_version, training_xp`
 
 func scanUser(row pgx.Row) (User, error) {
 	var u User
-	err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Trophies, &u.Arena, &u.CreatedAt, &u.BestTrophies, &u.BestAt, &u.RecoveryHash, &u.TokenVersion)
+	err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Trophies, &u.Arena, &u.CreatedAt, &u.BestTrophies, &u.BestAt, &u.RecoveryHash, &u.TokenVersion, &u.TrainingXP)
 	return u, err
 }
 
@@ -256,7 +257,10 @@ type CardRow struct {
 	XP        int
 	CreatedAt  time.Time
 	CaptainRep int
-	Player     engine.Card
+	// FullyTrained is the badge for a card that was at its level limit when
+	// card growth changed (migration 013). It is never given later.
+	FullyTrained bool
+	Player       engine.Card
 }
 
 func (c CardRow) ToEngine() engine.Card {
@@ -267,6 +271,7 @@ func (c CardRow) ToEngine() engine.Card {
 	e.Level = c.Level
 	e.XP = c.XP
 	e.CaptainRep = c.CaptainRep
+	e.Growth = engine.GrowthGap
 	return e
 }
 
@@ -275,7 +280,7 @@ func scanCard(row pgx.Row) (CardRow, error) {
 	var attrs []byte
 	var traits []string
 	var rarity string
-	err := row.Scan(&c.ID, &c.UserID, &c.PlayerID, &rarity, &c.Level, &c.XP, &c.CreatedAt, &c.CaptainRep,
+	err := row.Scan(&c.ID, &c.UserID, &c.PlayerID, &rarity, &c.Level, &c.XP, &c.CreatedAt, &c.CaptainRep, &c.FullyTrained,
 		&c.Player.Name, &c.Player.Country, &c.Player.Role, &c.Player.BatHand, &c.Player.BowlType, &attrs, &traits)
 	if err != nil {
 		return c, err
@@ -289,7 +294,7 @@ func scanCard(row pgx.Row) (CardRow, error) {
 }
 
 const cardSelect = `
-	SELECT c.id, c.user_id, c.player_id, c.rarity, c.level, c.xp, c.created_at, c.captain_rep,
+	SELECT c.id, c.user_id, c.player_id, c.rarity, c.level, c.xp, c.created_at, c.captain_rep, c.fully_trained,
 		p.name, p.country, p.role, p.bat_hand, p.bowl_type, p.attrs, p.traits
 	FROM cards c JOIN players p ON p.id = c.player_id`
 
@@ -533,18 +538,39 @@ func (s *Store) Lineups(ctx context.Context, matchID uuid.UUID) ([]LineupRow, er
 	return out, rows.Err()
 }
 
-func (s *Store) InsertReward(ctx context.Context, userID, matchID uuid.UUID, cardIDs []uuid.UUID) error {
-	_, err := s.Pool.Exec(ctx, `INSERT INTO reward_grants (user_id, match_id, card_ids) VALUES ($1,$2,$3)`, userID, matchID, cardIDs)
-	return err
+// Reward is what a match paid a player.
+type Reward struct {
+	CardIDs    []uuid.UUID
+	TrainingXP int
 }
 
-func (s *Store) RewardsForMatch(ctx context.Context, userID, matchID uuid.UUID) ([]uuid.UUID, error) {
-	var ids []uuid.UUID
-	err := s.Pool.QueryRow(ctx, `SELECT card_ids FROM reward_grants WHERE user_id=$1 AND match_id=$2`, userID, matchID).Scan(&ids)
-	if err == pgx.ErrNoRows {
-		return nil, nil
+// InsertReward records a match's reward and adds its training XP to the
+// player's balance, both or neither. The cards themselves already exist.
+func (s *Store) InsertReward(ctx context.Context, userID, matchID uuid.UUID, r Reward) error {
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return err
 	}
-	return ids, err
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `INSERT INTO reward_grants (user_id, match_id, card_ids, training_xp) VALUES ($1,$2,$3,$4)`,
+		userID, matchID, r.CardIDs, r.TrainingXP); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE users SET training_xp = training_xp + $2 WHERE id = $1`, userID, r.TrainingXP); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// RewardsForMatch is what the match paid the player: nothing for a loss.
+func (s *Store) RewardsForMatch(ctx context.Context, userID, matchID uuid.UUID) (Reward, error) {
+	var r Reward
+	err := s.Pool.QueryRow(ctx, `SELECT card_ids, training_xp FROM reward_grants WHERE user_id=$1 AND match_id=$2`, userID, matchID).
+		Scan(&r.CardIDs, &r.TrainingXP)
+	if err == pgx.ErrNoRows {
+		return Reward{}, nil
+	}
+	return r, err
 }
 
 func (s *Store) InsertTraining(ctx context.Context, userID, target uuid.UUID, sac []uuid.UUID, xp, level int) error {

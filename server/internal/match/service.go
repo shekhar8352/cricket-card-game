@@ -380,11 +380,11 @@ func (s *Service) LockLineup(ctx context.Context, user store.User, matchID uuid.
 }
 
 // RewardCardsPerWin is how many new cards a win earns.
-const RewardCardsPerWin = 3
+const RewardCardsPerWin = 1
 
-// grantRewards gives the win's cards. With boosted, the first card is rolled
-// with the next arena's odds (a win-streak reward). Each arena reached for the
-// first time adds a milestone card of at least that arena's guaranteed rarity.
+// grantRewards gives the win's card and training XP. With boosted, the card is
+// rolled with the next arena's odds (a win-streak reward). Each arena reached for
+// the first time adds a milestone card of at least that arena's guaranteed rarity.
 func (s *Service) grantRewards(ctx context.Context, user store.User, matchID uuid.UUID, boosted bool, milestones []trophy.Arena) error {
 	catalog, err := s.Store.Players(ctx)
 	if err != nil {
@@ -428,7 +428,7 @@ func (s *Service) grantRewards(ctx context.Context, user store.User, matchID uui
 		}
 		ids = append(ids, c.ID)
 	}
-	return s.Store.InsertReward(ctx, user.ID, matchID, ids)
+	return s.Store.InsertReward(ctx, user.ID, matchID, store.Reward{CardIDs: ids, TrainingXP: cards.WinTrainingXP})
 }
 
 // grantMatchXP rates each of the user's cards and pays performance XP (plus
@@ -440,10 +440,6 @@ func (s *Service) grantMatchXP(ctx context.Context, user store.User, matchID uui
 		if err != nil {
 			continue
 		}
-		row, err := s.Store.CardByID(ctx, id)
-		if err != nil || row.UserID != user.ID {
-			continue // sacrificed since the match, or not this user's
-		}
 		rating, ok := ratings[c.ID]
 		if !ok {
 			rating = engine.Ratings.Base
@@ -452,10 +448,15 @@ func (s *Service) grantMatchXP(ctx context.Context, user store.User, matchID uui
 		if lost {
 			gain += cards.LossXP()
 		}
-		lvl, xp, _ := cards.ApplyXP(row.Level, row.XP, row.Rarity, gain)
-		entries = append(entries, store.MatchXPEntry{CardID: id, Rating: rating, XP: gain, NewLevel: lvl, NewXP: xp})
+		entries = append(entries, store.MatchXPEntry{CardID: id, Rating: rating, XP: gain})
 	}
-	return s.Store.RecordMatchXP(ctx, matchID, user.ID, entries)
+	// Cards sacrificed since the match, or not this user's, are skipped there.
+	return s.Store.RecordMatchXP(ctx, matchID, user.ID, entries, applyMatchXP)
+}
+
+func applyMatchXP(level, xp int, r engine.Rarity, gain int) (int, int) {
+	level, xp, _ = cards.ApplyXP(level, xp, r, gain)
+	return level, xp
 }
 
 // MaxSacrifices caps one training session.
@@ -472,9 +473,24 @@ type TrainResult struct {
 	OverallBefore int `json:"overallBefore"`
 	OverallAfter  int `json:"overallAfter"`
 	LevelCap      int `json:"levelCap"`
+
+	TrainingXPUsed int `json:"trainingXpUsed"` // part of XPGained
+	TrainingXPLeft int `json:"trainingXpLeft"`
 }
 
-func planTraining(target store.CardRow, sacs []store.CardRow) (TrainResult, error) {
+// planTraining works out a session. The sacrificed cards count first; up to
+// trainingXP of the player's balance then fills the card towards its level cap,
+// and only what it can use is charged.
+func planTraining(target store.CardRow, sacs []store.CardRow, trainingXP, balance int) (TrainResult, error) {
+	if trainingXP < 0 {
+		return TrainResult{}, fmt.Errorf("training XP can't be negative")
+	}
+	if trainingXP > balance {
+		return TrainResult{}, fmt.Errorf("you have %d training XP", balance)
+	}
+	if len(sacs) == 0 && trainingXP == 0 {
+		return TrainResult{}, fmt.Errorf("choose cards or training XP to use")
+	}
 	cap := engine.LevelCap(target.Rarity)
 	if target.Level >= cap {
 		return TrainResult{}, fmt.Errorf("%s is already at the level cap (%d)", target.Player.Name, cap)
@@ -483,6 +499,8 @@ func planTraining(target store.CardRow, sacs []store.CardRow) (TrainResult, erro
 	for _, c := range sacs {
 		gain += cards.XPForSacrifice(engine.Overall(c.ToEngine()), c.Player.Role, target.Player.Role, c.PlayerID == target.PlayerID)
 	}
+	used := min(trainingXP, max(0, cards.XPToCap(target.Level, target.XP, target.Rarity)-gain))
+	gain += used
 	lvl, xp, wasted := cards.ApplyXP(target.Level, target.XP, target.Rarity, gain)
 	before := target.ToEngine()
 	after := before
@@ -490,6 +508,7 @@ func planTraining(target store.CardRow, sacs []store.CardRow) (TrainResult, erro
 	return TrainResult{
 		XPGained: gain, LevelBefore: target.Level, LevelAfter: lvl, XPAfter: xp, XPToNext: cards.XPToNext(lvl),
 		Wasted: wasted, OverallBefore: engine.Overall(before), OverallAfter: engine.Overall(after), LevelCap: cap,
+		TrainingXPUsed: used, TrainingXPLeft: balance - used,
 	}, nil
 }
 
@@ -497,7 +516,7 @@ func planTraining(target store.CardRow, sacs []store.CardRow) (TrainResult, erro
 // and cards in the user's saved squad.
 func (s *Service) checkSacrifices(ctx context.Context, user store.User, targetID uuid.UUID, sacIDs []uuid.UUID) error {
 	if len(sacIDs) == 0 {
-		return fmt.Errorf("choose at least one card to sacrifice")
+		return nil // training XP alone
 	}
 	if len(sacIDs) > MaxSacrifices {
 		return fmt.Errorf("sacrifice at most %d cards at a time", MaxSacrifices)
@@ -526,7 +545,7 @@ func (s *Service) checkSacrifices(ctx context.Context, user store.User, targetID
 }
 
 // PreviewTraining computes the result of a training session without changing anything.
-func (s *Service) PreviewTraining(ctx context.Context, user store.User, targetID uuid.UUID, sacIDs []uuid.UUID) (TrainResult, error) {
+func (s *Service) PreviewTraining(ctx context.Context, user store.User, targetID uuid.UUID, sacIDs []uuid.UUID, trainingXP int) (TrainResult, error) {
 	if err := s.checkSacrifices(ctx, user, targetID, sacIDs); err != nil {
 		return TrainResult{}, err
 	}
@@ -542,22 +561,27 @@ func (s *Service) PreviewTraining(ctx context.Context, user store.User, targetID
 		}
 		sacs = append(sacs, c)
 	}
-	return planTraining(target, sacs)
+	now, err := s.Store.UserByID(ctx, user.ID)
+	if err != nil {
+		return TrainResult{}, err
+	}
+	return planTraining(target, sacs, trainingXP, now.TrainingXP)
 }
 
-// Train sacrifices cards to level up the target, all in one transaction.
-func (s *Service) Train(ctx context.Context, user store.User, targetID uuid.UUID, sacIDs []uuid.UUID) (store.CardRow, TrainResult, error) {
+// Train levels up the target with sacrificed cards, training XP or both, all in
+// one transaction.
+func (s *Service) Train(ctx context.Context, user store.User, targetID uuid.UUID, sacIDs []uuid.UUID, trainingXP int) (store.CardRow, TrainResult, error) {
 	if err := s.checkSacrifices(ctx, user, targetID, sacIDs); err != nil {
 		return store.CardRow{}, TrainResult{}, err
 	}
 	var result TrainResult
-	_, err := s.Store.Train(ctx, user.ID, targetID, sacIDs, func(target store.CardRow, sacs []store.CardRow) (int, int, int, error) {
-		r, err := planTraining(target, sacs)
+	_, err := s.Store.Train(ctx, user.ID, targetID, sacIDs, func(target store.CardRow, sacs []store.CardRow, balance int) (int, int, int, int, error) {
+		r, err := planTraining(target, sacs, trainingXP, balance)
 		if err != nil {
-			return 0, 0, 0, err
+			return 0, 0, 0, 0, err
 		}
 		result = r
-		return r.LevelAfter, r.XPAfter, r.XPGained, nil
+		return r.LevelAfter, r.XPAfter, r.XPGained, r.TrainingXPUsed, nil
 	})
 	if err != nil {
 		return store.CardRow{}, TrainResult{}, err

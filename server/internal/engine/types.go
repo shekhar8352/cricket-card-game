@@ -129,6 +129,7 @@ type Card struct {
 	Rarity   Rarity     `json:"rarity"`
 	Level    int        `json:"level"`
 	XP       int        `json:"xp"`
+	Growth   int        `json:"growth,omitempty"` // how levels raise skills: GrowthGap, or 0 for cards saved before it
 	Attrs    Attributes `json:"attrs"`
 	Traits   []string   `json:"traits"`
 

@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/sudhanshushekhar/cricket-card-game/internal/engine"
 )
 
 // CardForm summarises a card's match ratings.
@@ -19,21 +20,33 @@ type CardForm struct {
 
 // MatchXPEntry is one card's result from a finished match.
 type MatchXPEntry struct {
-	CardID   uuid.UUID
-	Rating   float64
-	XP       int
-	NewLevel int
-	NewXP    int
+	CardID uuid.UUID
+	Rating float64
+	XP     int
+}
+
+// lockUser locks the player's row and returns their training XP. Anything that
+// changes several of a player's cards takes this lock before any card, so two
+// such changes wait for each other instead of deadlocking.
+func lockUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID) (trainingXP int, err error) {
+	err = tx.QueryRow(ctx, `SELECT training_xp FROM users WHERE id=$1 FOR UPDATE`, userID).Scan(&trainingXP)
+	return trainingXP, err
 }
 
 // RecordMatchXP stores ratings and applies XP for one user's cards in one
 // transaction. It is idempotent per (card, match): a retry never pays twice.
-func (s *Store) RecordMatchXP(ctx context.Context, matchID, userID uuid.UUID, entries []MatchXPEntry) error {
+// apply works out a card's new level and XP from what they are now, so training
+// done since the match ended is kept.
+func (s *Store) RecordMatchXP(ctx context.Context, matchID, userID uuid.UUID, entries []MatchXPEntry,
+	apply func(level, xp int, r engine.Rarity, gain int) (newLevel, newXP int)) error {
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if _, err := lockUser(ctx, tx, userID); err != nil {
+		return err
+	}
 	for _, e := range entries {
 		tag, err := tx.Exec(ctx, `
 			INSERT INTO card_ratings (card_id, match_id, user_id, rating, xp)
@@ -46,7 +59,13 @@ func (s *Store) RecordMatchXP(ctx context.Context, matchID, userID uuid.UUID, en
 		if tag.RowsAffected() == 0 {
 			continue // already recorded, or the card no longer exists
 		}
-		if _, err := tx.Exec(ctx, `UPDATE cards SET xp=$2, level=$3 WHERE id=$1`, e.CardID, e.NewXP, e.NewLevel); err != nil {
+		var level, xp int
+		var rarity string
+		if err := tx.QueryRow(ctx, `SELECT level, xp, rarity FROM cards WHERE id=$1 FOR UPDATE`, e.CardID).Scan(&level, &xp, &rarity); err != nil {
+			return err
+		}
+		level, xp = apply(level, xp, engine.Rarity(rarity), e.XP)
+		if _, err := tx.Exec(ctx, `UPDATE cards SET xp=$2, level=$3 WHERE id=$1`, e.CardID, xp, level); err != nil {
 			return err
 		}
 	}
@@ -118,14 +137,15 @@ func (s *Store) MatchXP(ctx context.Context, matchID, userID uuid.UUID) (map[str
 	return out, rows.Err()
 }
 
-// TrainPlan decides the outcome of a training session from locked card rows.
-type TrainPlan func(target CardRow, sacrifices []CardRow) (newLevel, newXP, gained int, err error)
+// TrainPlan decides the outcome of a training session from locked card rows and
+// the player's training XP balance. spent is how much of the balance it uses.
+type TrainPlan func(target CardRow, sacrifices []CardRow, balance int) (newLevel, newXP, gained, spent int, err error)
 
 var ErrNotOwned = errors.New("not your card")
 
-// Train locks the target and sacrifice cards, applies plan, and commits the
-// XP update, the deletions and the log together, so a failure never leaves
-// XP granted with the sacrificed cards still in place (or the reverse).
+// Train locks the player, the target and the sacrifice cards, applies plan, and
+// commits the XP update, the charge, the deletions and the log together, so a
+// failure never leaves XP granted without its cost (or the reverse).
 func (s *Store) Train(ctx context.Context, userID, targetID uuid.UUID, sacIDs []uuid.UUID, plan TrainPlan) (int, error) {
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
@@ -133,6 +153,10 @@ func (s *Store) Train(ctx context.Context, userID, targetID uuid.UUID, sacIDs []
 	}
 	defer tx.Rollback(ctx)
 
+	balance, err := lockUser(ctx, tx, userID)
+	if err != nil {
+		return 0, err
+	}
 	lock := func(id uuid.UUID) (CardRow, error) {
 		c, err := scanCard(tx.QueryRow(ctx, cardSelect+` WHERE c.id=$1 FOR UPDATE OF c`, id))
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -147,6 +171,9 @@ func (s *Store) Train(ctx context.Context, userID, targetID uuid.UUID, sacIDs []
 	if err != nil {
 		return 0, err
 	}
+	if sacIDs == nil {
+		sacIDs = []uuid.UUID{} // the log's list can't be null
+	}
 	sacs := make([]CardRow, 0, len(sacIDs))
 	for _, id := range sacIDs {
 		c, err := lock(id)
@@ -155,11 +182,14 @@ func (s *Store) Train(ctx context.Context, userID, targetID uuid.UUID, sacIDs []
 		}
 		sacs = append(sacs, c)
 	}
-	lvl, xp, gained, err := plan(target, sacs)
+	lvl, xp, gained, spent, err := plan(target, sacs, balance)
 	if err != nil {
 		return 0, err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE cards SET xp=$2, level=$3 WHERE id=$1`, targetID, xp, lvl); err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE users SET training_xp = training_xp - $2 WHERE id=$1`, userID, spent); err != nil {
 		return 0, err
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM cards WHERE id = ANY($1)`, sacIDs); err != nil {

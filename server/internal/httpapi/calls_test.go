@@ -16,14 +16,21 @@ import (
 	"github.com/sudhanshushekhar/cricket-card-game/internal/match"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/seedcatalog"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/store"
+	"github.com/sudhanshushekhar/cricket-card-game/internal/trophy"
 )
 
 // overDecision is a player-vs-player match at its first over decision,
 // with the toss won so home bats when homeBats is set.
 func overDecision(t *testing.T, homeBats bool) (*match.LiveState, store.MatchRow, store.User, store.User) {
 	t.Helper()
+	return overDecisionFrom(t, 1, homeBats)
+}
+
+// overDecisionFrom is overDecision, trying seeds from first on.
+func overDecisionFrom(t *testing.T, first int64, homeBats bool) (*match.LiveState, store.MatchRow, store.User, store.User) {
+	t.Helper()
 	cat := seedcatalog.All()
-	for seed := int64(1); seed < 100; seed++ {
+	for seed := first; seed < first+99; seed++ {
 		home, away := bot.Generate(seed, 1000, cat).Lineup, bot.Generate(seed+7919, 1000, cat).Lineup
 		live, _, err := match.NewLive(seed, home, away, "")
 		if err != nil {
@@ -211,6 +218,25 @@ func TestEngineModelHasCallRules(t *testing.T) {
 	}
 }
 
+// The rules page shows how strong bots are in each arena from the model.
+func TestEngineModelHasArenaBoost(t *testing.T) {
+	rec := httptest.NewRecorder()
+	(&Server{}).engineModel(rec, httptest.NewRequest("GET", "/engine/model", nil))
+	var body struct {
+		ArenaBoost map[string]float64 `json:"arenaBoost"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]float64{}
+	for _, a := range trophy.Arenas {
+		want[a.Name] = bot.ArenaBoost(a.Name)
+	}
+	if !reflect.DeepEqual(body.ArenaBoost, want) {
+		t.Fatalf("arenaBoost = %v, want %v", body.ArenaBoost, want)
+	}
+}
+
 // Every number behind cards, momentum and reviews is published, so the web
 // never hard-codes one.
 func TestEngineModelHasPhase3bRules(t *testing.T) {
@@ -357,8 +383,9 @@ func TestPendingDTOCards(t *testing.T) {
 // answer, and nothing about the truth or the dice is in either view.
 func TestPendingDTOReview(t *testing.T) {
 	sides := map[string]bool{}
-	for _, homeBats := range []bool{true, false} {
-		live, m, hu, au := overDecision(t, homeBats)
+	// Not every match has a close call for each side, so play several.
+	for i := 0; i < 8; i++ {
+		live, m, hu, au := overDecisionFrom(t, int64(1+100*i), i%2 == 0)
 		for live.Pending != nil {
 			if live.Pending.Kind == engine.DecisionReview {
 				c := live.CloseCall()
@@ -504,9 +531,11 @@ func TestMomentumDTO(t *testing.T) {
 // The odds preview is each viewer's own: a grid with no card, then one for
 // each card they can play, and nothing once their call is made.
 func TestPendingDTOOdds(t *testing.T) {
-	for _, homeBats := range []bool{true, false} {
-		live, m, hu, au := overDecision(t, homeBats)
-		seen := map[engine.DecisionKind]bool{}
+	seen := map[engine.DecisionKind]bool{}
+	// Not every match asks for a next batter, so play several.
+	for i := 0; i < 8; i++ {
+		homeBats := i%2 == 0
+		live, m, hu, au := overDecisionFrom(t, int64(1+100*i), homeBats)
 		overs := 0
 		for live.Pending != nil && (overs < 3 || len(seen) < 2) {
 			p := live.Pending
@@ -567,9 +596,12 @@ func TestPendingDTOOdds(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if overs == 0 || len(seen) < 2 {
-			t.Fatalf("home bats %v: checked %d overs, kinds %v", homeBats, overs, seen)
+		if overs == 0 {
+			t.Fatalf("home bats %v: checked no overs", homeBats)
 		}
+	}
+	if !seen[engine.DecisionNextBatter] {
+		t.Fatalf("no next batter decision checked, only %v", seen)
 	}
 }
 

@@ -1,4 +1,4 @@
-import type { EngineModel, PlayerCard as Card, Rarity, Role } from '../types/engine'
+import type { Attributes, EngineModel, PlayerCard as Card, Rarity, Role } from '../types/engine'
 
 /**
  * Client-side mirror of the server's training rules (cards.ApplyXP,
@@ -9,12 +9,34 @@ export type Progression = EngineModel['progression']
 
 const RARITY_RANK: Record<Rarity, number> = { Bronze: 0, Silver: 1, Gold: 2, Legend: 3 }
 
-/** Attributes that rise with each level, per role (engine.applyLevel). */
-export const LEVEL_ATTRS: Record<Role, string[]> = {
-  BAT: ['Technique', 'Power', 'Timing', 'vs Pace', 'vs Spin', 'Temperament', 'Running'],
-  WK: ['Technique', 'Power', 'Timing', 'Temperament', 'Keeping', 'Stumping', 'Reflexes'],
-  AR: ['Technique', 'Power', 'Accuracy', 'Variation', 'Wicket-taking'],
-  BOWL: ['Accuracy', 'Variation', 'Wicket-taking', 'Movement', 'Death bowling'],
+const SKILL_NAME: Partial<Record<keyof Attributes, string>> = {
+  technique: 'Technique', power: 'Power', timing: 'Timing', vs_pace: 'vs Pace', vs_spin: 'vs Spin', temperament: 'Temperament', running: 'Running',
+  keeping: 'Keeping', stumping: 'Stumping', reflexes: 'Reflexes',
+  accuracy: 'Accuracy', variation: 'Variation', wicket_taking: 'Wicket-taking', movement: 'Movement', death_bowling: 'Death bowling',
+}
+
+/** Skills that rise with a card's level, per role (engine.applyLevel). */
+const LEVEL_SKILLS: Record<Role, (keyof Attributes)[]> = {
+  BAT: ['technique', 'power', 'timing', 'vs_pace', 'vs_spin', 'temperament', 'running'],
+  WK: ['technique', 'power', 'timing', 'temperament', 'keeping', 'stumping', 'reflexes'],
+  AR: ['technique', 'power', 'accuracy', 'variation', 'wicket_taking'],
+  BOWL: ['accuracy', 'variation', 'wicket_taking', 'movement', 'death_bowling'],
+}
+
+/** A skill at a level: training closes `share`% of the gap to 99 by the level cap (engine.Grown). */
+export function grown(v: number, level: number, cap: number, share = 40) {
+  const l = Math.min(Math.max(level, 1), cap)
+  if (l === 1) return v
+  const d = 100 * (cap - 1)
+  return v + Math.floor((2 * (99 - v) * share * (l - 1) + d) / (2 * d))
+}
+
+/** The skills that go up between a card's level now and level `to`. Can be empty for the very best cards. */
+export function skillRises(c: Card, to: number, p?: Progression) {
+  const cap = capOf(c, p)
+  return LEVEL_SKILLS[c.role]
+    .map((k) => ({ name: SKILL_NAME[k] ?? k, from: grown(c.attrs[k], c.level, cap, p?.growthShare), to: grown(c.attrs[k], to, cap, p?.growthShare) }))
+    .filter((s) => s.to > s.from)
 }
 
 export const capOf = (c: Card, p?: Progression) => c.levelCap ?? p?.levelCaps[c.rarity] ?? 5
@@ -45,6 +67,22 @@ export function xpNeeded(target: Card, goal: number, p?: Progression) {
   for (let l = target.level; l < to; l++) need += xpToNext(l, p)
   return Math.max(0, need)
 }
+
+/** How much more XP a card can use before its level cap (cards.XPToCap). */
+export const xpToCap = (target: Card, p?: Progression) => xpNeeded(target, capOf(target, p), p)
+
+/**
+ * Training XP to choose for one more level than the session reaches now, with
+ * `cardGain` from sacrificed cards and `chosen` training XP. Null at the cap.
+ */
+export function nextLevelXP(target: Card, cardGain: number, chosen: number, p?: Progression) {
+  const now = applyXP(target, cardGain + chosen, p)
+  return now.level >= now.cap ? null : xpNeeded(target, now.level + 1, p) - cardGain
+}
+
+/** The XP slider moves in tens. Its last step can be smaller, so all of `max` can be spent. */
+export const sliderSteps = (max: number) => Math.ceil(max / 10)
+export const stepXP = (step: number, max: number) => Math.min(step * 10, max)
 
 export function applyXP(target: Card, gain: number, p?: Progression) {
   const cap = capOf(target, p)

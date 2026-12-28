@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check } from 'lucide-react'
-import { ROLE_LABEL } from '../../lib/labels'
+import { Check, Star } from 'lucide-react'
 import { cn } from '../../lib/cn'
-import { cardStats, ROLE_SHORT, styleLines } from '../../lib/cardStats'
+import { cardLabel, cardStats, ROLE_SHORT, styleLines } from '../../lib/cardStats'
 import { Flag } from './Flag'
-import { countryName } from '../../lib/countries'
 import { formText, ratingBand } from '../../lib/ratings'
 import { ActingFigure } from './ActingFigure'
 import { useCardMotion } from './useCardMotion'
@@ -28,16 +26,20 @@ function Front({ card, size, status, play }: { card: Card; size: keyof typeof wi
   const stats = cardStats(card)
   const surname = card.name.split(' ').slice(-1)[0]
   const xpPct = Math.min(100, ((card.xp ?? 0) / (card.xpToNext || 80)) * 100)
-  const label = `${card.name}, ${countryName(card.country)}, ${ROLE_LABEL[card.role]}, overall ${card.overall}, ${card.rarity}, level ${card.level}. ` +
-    (card.form ? `${formText(card.form)}. ` : '') +
-    stats.map((st) => `${st.label} ${st.value}`).join(', ')
 
   return (
-    <span className={cn('game-card-face game-card-front pc', `rarity-${card.rarity}`)} aria-label={label} role="img">
+    <span className={cn('game-card-face game-card-front pc', `rarity-${card.rarity}`, card.fullyTrained && 'is-trained')} aria-label={cardLabel(card)} role="img">
       {/* The picture, set into the card: the ground this rarity plays on, and the player. */}
       <span className={cn('pc-art', compact && 'pc-art-tall')} aria-hidden>
         <ActingFigure card={card} play={play} className={cn('absolute inset-x-0 bottom-[0.1em] w-full', compact ? 'h-[12.6em]' : 'h-[11em]')} />
       </span>
+
+      {/* Fully Trained: a gold edge (.is-trained) and this star, on the corner of the picture */}
+      {card.fullyTrained && (
+        <span className={cn('pc-medal', compact ? 'top-[13em] h-[3.2em] w-[3.2em]' : 'top-[9.1em] h-[2.4em] w-[2.4em]')} title="Fully Trained" aria-hidden>
+          <Star className="h-[62%] w-[62%]" fill="currentColor" strokeWidth={1.5} />
+        </span>
+      )}
 
       {/* left rail: rating, role, flag */}
       <span className="absolute left-[0.6em] w-[4em] top-[1.1em] z-10 flex flex-col items-center gap-[0.25em]" aria-hidden>
@@ -88,7 +90,7 @@ function Front({ card, size, status, play }: { card: Card; size: keyof typeof wi
 
       {/* footer */}
       {!compact && (
-        <span className="absolute left-[0.9em] right-[0.9em] bottom-[0.45em] z-10 flex items-center gap-[0.4em] text-[0.85em] font-bold" aria-hidden>
+        <span className={cn('absolute z-10 flex items-center gap-[0.4em] text-[0.85em] font-bold', card.fullyTrained ? 'inset-x-[1.3em] bottom-[0.95em]' : 'inset-x-[0.9em] bottom-[0.45em]')} aria-hidden>
           <span className="pc-chip shrink-0">LV {card.level}</span>
           {/* Average match rating */}
           {card.form && (

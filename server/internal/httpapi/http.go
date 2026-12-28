@@ -226,6 +226,7 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 		"user":      publicUser(u),
 		"nextArena": next,
 		"hasRecoveryCode": u.RecoveryHash != nil,
+		"trainingXp":      u.TrainingXP,
 		"streak": map[string]any{
 			"current": streak, "nextWinBonus": trophy.StreakBonus(streak + 1),
 			"boostAt": trophy.StreakBoostAt, "nextWinBoosted": streak+1 >= trophy.StreakBoostAt,
@@ -262,6 +263,7 @@ func (s *Server) train(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		SacrificeIDs []string `json:"sacrificeIds"`
+		TrainingXP   int      `json:"trainingXp"` // from the player's balance; only what the card can use is spent
 		DryRun       bool     `json:"dryRun"` // preview only: nothing is changed
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&body); err != nil {
@@ -278,7 +280,7 @@ func (s *Server) train(w http.ResponseWriter, r *http.Request) {
 		sids = append(sids, uid)
 	}
 	if body.DryRun {
-		res, err := s.Match.PreviewTraining(r.Context(), userFrom(r), id, sids)
+		res, err := s.Match.PreviewTraining(r.Context(), userFrom(r), id, sids, body.TrainingXP)
 		if err != nil {
 			http.Error(w, err.Error(), 400)
 			return
@@ -286,7 +288,7 @@ func (s *Server) train(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"result": res, "xpGained": res.XPGained})
 		return
 	}
-	c, res, err := s.Match.Train(r.Context(), userFrom(r), id, sids)
+	c, res, err := s.Match.Train(r.Context(), userFrom(r), id, sids, body.TrainingXP)
 	if err != nil {
 		http.Error(w, err.Error(), 400)
 		return
@@ -563,11 +565,10 @@ func (s *Server) matchDTO(ctx context.Context, m store.MatchRow, viewer store.Us
 	}
 
 	var rewards []any
-	if ids, _ := s.Store.RewardsForMatch(ctx, viewer.ID, m.ID); len(ids) > 0 {
-		for _, id := range ids {
-			if c, err := s.Store.CardByID(ctx, id); err == nil {
-				rewards = append(rewards, mapCard(c))
-			}
+	paid, _ := s.Store.RewardsForMatch(ctx, viewer.ID, m.ID)
+	for _, id := range paid.CardIDs {
+		if c, err := s.Store.CardByID(ctx, id); err == nil {
+			rewards = append(rewards, mapCard(c))
 		}
 	}
 
@@ -619,7 +620,7 @@ func (s *Server) matchDTO(ctx context.Context, m store.MatchRow, viewer store.Us
 		"pitch": engine.PitchByCode(engine.PitchForSeed(m.Seed)),
 		"opponentCaptain": opponentCaptain(m, homeL, awayL, homeMine),
 		"trophyDeltaHome": m.TrophyDeltaHome, "trophyDeltaAway": m.TrophyDeltaAway,
-		"rewards": rewards, "youAreHome": homeMine,
+		"rewards": rewards, "trainingXpEarned": paid.TrainingXP, "youAreHome": homeMine,
 		"ratings": func() map[string]float64 {
 			if m.Status != match.StatusComplete {
 				return nil
@@ -691,6 +692,7 @@ func mapCard(c store.CardRow) map[string]any {
 		"attrs": e.Attrs, "effective": engine.Effective(e), "overall": engine.Overall(e),
 		"traits": e.Traits, "createdAt": c.CreatedAt,
 		"captaincy": engine.CaptaincyOf(e), "captainRep": c.CaptainRep, "partners": e.Partners,
+		"fullyTrained": c.FullyTrained,
 	}
 }
 
