@@ -47,6 +47,23 @@ cd /root/cricket-card-game && API_IMAGE=ghcr.io/shekhar8352/cricket-card-game-ap
 On the server, **always pass `-f docker-compose.prod.yml`**. Without it, Docker reads the development file next
 to it, which would replace the live database and Redis containers and open both to the internet.
 
+### Going back after Season 1 has started
+**Don't go back to a version from before the season trophies** (`016_season_trophies.sql`) once a player has chosen
+their 14. That version knows nothing of resets. When it starts, it adds the trophies won since the reset on top of
+the ones from before it, and raises personal bests to totals nobody reached. They stay wrong after the newer
+version is back. It also plays by the old trophy rules. The cards and trophies of a reset stay as they are, and
+versions after this one are safe to go back to.
+
+If there is no other way, keep a copy of the personal bests **before** starting the old version:
+```bash
+docker compose -f docker-compose.prod.yml exec postgres psql -U cricket cricket -c "CREATE TABLE kept_bests AS SELECT id, best_trophies, best_at FROM users"
+```
+When the newer version is live again, put them back. A player whose total is above their old best keeps that total:
+```bash
+docker compose -f docker-compose.prod.yml exec postgres psql -U cricket cricket -c "UPDATE users u SET best_trophies = greatest(k.best_trophies, u.trophies), best_at = CASE WHEN u.trophies > k.best_trophies THEN u.best_at ELSE k.best_at END FROM kept_bests k WHERE k.id = u.id AND EXISTS (SELECT 1 FROM user_seasons s WHERE s.user_id = u.id)"
+```
+Then remove the copy with `DROP TABLE kept_bests`.
+
 ## Putting back a card lost in a season reset
 When a player starts a season, the cards they didn't choose are deleted. A copy of every card they had is kept
 in `season_cards` until their next reset. To see a player's lost cards, with the player's name filled in:
@@ -62,6 +79,24 @@ ON CONFLICT (id) DO NOTHING;
 ```
 The card's match ratings are not kept, so its form starts again. The player then has one card more than the
 season allows, which does no harm: the limits apply only when choosing.
+
+## Putting back trophies lost in a season reset
+The same choice cuts a player's trophies. The total they had just before it is kept in `user_seasons`. To see it,
+with the player's name filled in:
+```bash
+docker compose -f docker-compose.prod.yml exec postgres psql -U cricket cricket -c "SELECT s.season, s.trophies_before, s.trophies_start, s.chosen_at FROM user_seasons s JOIN users u ON u.id = s.user_id WHERE u.username = '<name>' ORDER BY s.season"
+```
+This gives back what one reset took and keeps everything won or lost since. Running it twice does no harm:
+```sql
+WITH fixed AS (
+  UPDATE user_seasons s SET trophies_start = s.trophies_before
+  FROM user_seasons old JOIN users u ON u.id = old.user_id
+  WHERE u.username = '<name>' AND old.season = <season> AND s.user_id = old.user_id AND s.season = old.season
+  RETURNING s.user_id, old.trophies_before - old.trophies_start AS back
+)
+UPDATE users SET trophies = trophies + back FROM fixed WHERE id = fixed.user_id;
+```
+Their arena and personal best follow when the API next starts, or after their next ranked match.
 
 ## GitHub secrets (Settings → Secrets and variables → Actions)
 | Name | Value |
