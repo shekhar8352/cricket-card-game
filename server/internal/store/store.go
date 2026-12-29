@@ -3,19 +3,26 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/sudhanshushekhar/cricket-card-game/internal/cards"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/engine"
+	"github.com/sudhanshushekhar/cricket-card-game/internal/season"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/seedcatalog"
+	"github.com/sudhanshushekhar/cricket-card-game/internal/trophy"
 )
 
 type Store struct {
 	Pool *pgxpool.Pool
+	// Season sets how far cards can level up this week. Zero means no seasons.
+	Season season.Calendar
 }
 
 func Connect(ctx context.Context, url string) (*Store, error) {
@@ -55,7 +62,9 @@ func (s *Store) Seed(ctx context.Context) error {
 			return err
 		}
 	}
-	for _, c := range seedcatalog.All() {
+	// Retired legends need a row for the cards of players who earned one. Players
+	// leaves them out, so they are never offered.
+	for _, c := range append(seedcatalog.All(), seedcatalog.Legends()...) {
 		attrs, _ := json.Marshal(c.Attrs)
 		_, err := s.Pool.Exec(ctx, `
 			INSERT INTO players (id, name, country, role, bat_hand, bowl_type, base_rarity, attrs, traits)
@@ -86,13 +95,14 @@ type User struct {
 	RecoveryHash *string `json:"-"` // nil until the player has a recovery code
 	TokenVersion int     `json:"-"` // goes up with every password change
 	TrainingXP   int     `json:"-"` // unspent training XP, shown only to the player
+	Founder      bool    `json:"-"` // reached the Hall of Fame before the seasons
 }
 
-const userCols = `id, username, password_hash, trophies, arena, created_at, best_trophies, best_at, recovery_hash, token_version, training_xp`
+const userCols = `id, username, password_hash, trophies, arena, created_at, best_trophies, best_at, recovery_hash, token_version, training_xp, hof_founder`
 
 func scanUser(row pgx.Row) (User, error) {
 	var u User
-	err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Trophies, &u.Arena, &u.CreatedAt, &u.BestTrophies, &u.BestAt, &u.RecoveryHash, &u.TokenVersion, &u.TrainingXP)
+	err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Trophies, &u.Arena, &u.CreatedAt, &u.BestTrophies, &u.BestAt, &u.RecoveryHash, &u.TokenVersion, &u.TrainingXP, &u.Founder)
 	return u, err
 }
 
@@ -135,13 +145,15 @@ type TrophyState struct {
 	Trophies     int
 	Arena        string
 	BestTrophies int
+	Reset        *SeasonRow // the player's latest season reset, nil for none
 }
 
-// ApplyTrophies changes a user's trophies by delta (never below 0) under a row
-// lock, so concurrent results for the same player can't overwrite each other
-// or both claim the same first-time milestone. resolve picks the arena held
-// after the change. It returns the state before and after.
-func (s *Store) ApplyTrophies(ctx context.Context, id uuid.UUID, delta int, resolve func(arena string, trophies int) string) (before, after TrophyState, err error) {
+// ApplyTrophies changes a user's trophies under a row lock, so concurrent
+// results for the same player can't overwrite each other, both claim the same
+// first-time milestone or both be the same placement match. change gives the new
+// total, and whether the match was a placement, which is then counted. resolve
+// picks the arena held after the change. It returns the state before and after.
+func (s *Store) ApplyTrophies(ctx context.Context, id uuid.UUID, change func(now TrophyState) (total int, placed bool), resolve func(arena string, trophies int) string) (before, after TrophyState, err error) {
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
 		return before, after, err
@@ -151,7 +163,16 @@ func (s *Store) ApplyTrophies(ctx context.Context, id uuid.UUID, delta int, reso
 		Scan(&before.Trophies, &before.Arena, &before.BestTrophies); err != nil {
 		return before, after, err
 	}
-	after.Trophies = max(0, before.Trophies+delta)
+	if before.Reset, err = lastReset(ctx, tx, id); err != nil {
+		return before, after, err
+	}
+	total, placed := change(before)
+	after.Trophies = max(0, total)
+	if placed {
+		if _, err = tx.Exec(ctx, `UPDATE user_seasons SET placed=placed+1 WHERE user_id=$1 AND season=$2`, id, before.Reset.Season); err != nil {
+			return before, after, err
+		}
+	}
 	after.Arena = resolve(before.Arena, after.Trophies)
 	after.BestTrophies = max(before.BestTrophies, after.Trophies)
 	if _, err = tx.Exec(ctx, `UPDATE users SET trophies=$2, arena=$3, best_trophies=$4::int,
@@ -260,6 +281,10 @@ type CardRow struct {
 	// FullyTrained is the badge for a card that was at its level limit when
 	// card growth changed (migration 013). It is never given later.
 	FullyTrained bool
+	Path         string // training path (engine.PathDef.ID), "" for none
+	PathChanged  bool   // the one change of path is used
+	KeptSeason   int    // the last season the card stayed trained in, 0 for never
+	LevelLimit   int    // the level it can reach now: its own maximum, or less early in a season
 	Player       engine.Card
 }
 
@@ -272,20 +297,30 @@ func (c CardRow) ToEngine() engine.Card {
 	e.XP = c.XP
 	e.CaptainRep = c.CaptainRep
 	e.Growth = engine.GrowthGap
+	e.Path = c.Path
+	e.FullyTrained = c.FullyTrained
 	return e
 }
 
-func scanCard(row pgx.Row) (CardRow, error) {
+// scanCard reads a card as it stands now: XP saved while a season held its level
+// down turns into levels once the week allows them.
+func (s *Store) scanCard(row pgx.Row) (CardRow, error) {
 	var c CardRow
 	var attrs []byte
 	var traits []string
 	var rarity string
-	err := row.Scan(&c.ID, &c.UserID, &c.PlayerID, &rarity, &c.Level, &c.XP, &c.CreatedAt, &c.CaptainRep, &c.FullyTrained,
+	var joined time.Time // when the player did
+	var last int         // the last season they chose their cards for
+	err := row.Scan(&c.ID, &c.UserID, &c.PlayerID, &rarity, &c.Level, &c.XP, &c.CreatedAt, &c.CaptainRep, &c.FullyTrained, &c.Path, &c.PathChanged, &c.KeptSeason, &joined, &last,
 		&c.Player.Name, &c.Player.Country, &c.Player.Role, &c.Player.BatHand, &c.Player.BowlType, &attrs, &traits)
 	if err != nil {
 		return c, err
 	}
 	c.Rarity = engine.Rarity(rarity)
+	c.LevelLimit = s.levelLimit(c, joined, last)
+	if c.Level < c.LevelLimit {
+		c.Level, c.XP, _ = cards.ApplyXP(c.Level, c.XP, c.Rarity, 0, c.LevelLimit)
+	}
 	_ = json.Unmarshal(attrs, &c.Player.Attrs)
 	c.Player.Traits = traits
 	c.Player.PlayerID = c.PlayerID
@@ -293,20 +328,37 @@ func scanCard(row pgx.Row) (CardRow, error) {
 	return c, nil
 }
 
+// levelLimit is the level a card can reach now. It is never below the level it
+// has, nor above its own maximum. Cards that stayed trained this season are exempt, and
+// so are players who still have to choose: until then they have last season's cards.
+func (s *Store) levelLimit(c CardRow, joined time.Time, last int) int {
+	most := engine.LevelCap(c.Rarity)
+	now, ok := s.Season.At(time.Now())
+	if !ok || c.KeptSeason == now.Number || OwesSeason(now, joined, last) {
+		return most
+	}
+	return min(most, max(c.Level, now.LevelLimit()))
+}
+
 const cardSelect = `
-	SELECT c.id, c.user_id, c.player_id, c.rarity, c.level, c.xp, c.created_at, c.captain_rep, c.fully_trained,
+	SELECT c.id, c.user_id, c.player_id, c.rarity, c.level, c.xp, c.created_at, c.captain_rep, c.fully_trained, c.path, c.path_changed, c.kept_season,
+		u.created_at, (SELECT coalesce(max(us.season), 0) FROM user_seasons us WHERE us.user_id = c.user_id),
 		p.name, p.country, p.role, p.bat_hand, p.bowl_type, p.attrs, p.traits
-	FROM cards c JOIN players p ON p.id = c.player_id`
+	FROM cards c JOIN players p ON p.id = c.player_id JOIN users u ON u.id = c.user_id`
 
 func (s *Store) CardsForUser(ctx context.Context, userID uuid.UUID) ([]CardRow, error) {
 	rows, err := s.Pool.Query(ctx, cardSelect+` WHERE c.user_id=$1 ORDER BY c.created_at DESC`, userID)
 	if err != nil {
 		return nil, err
 	}
+	return s.scanCards(rows)
+}
+
+func (s *Store) scanCards(rows pgx.Rows) ([]CardRow, error) {
 	defer rows.Close()
 	var out []CardRow
 	for rows.Next() {
-		c, err := scanCard(rows)
+		c, err := s.scanCard(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -316,7 +368,7 @@ func (s *Store) CardsForUser(ctx context.Context, userID uuid.UUID) ([]CardRow, 
 }
 
 func (s *Store) CardByID(ctx context.Context, id uuid.UUID) (CardRow, error) {
-	return scanCard(s.Pool.QueryRow(ctx, cardSelect+` WHERE c.id=$1`, id))
+	return s.scanCard(s.Pool.QueryRow(ctx, cardSelect+` WHERE c.id=$1`, id))
 }
 
 func (s *Store) InsertCard(ctx context.Context, userID uuid.UUID, playerID string, rarity engine.Rarity, level int) (CardRow, error) {
@@ -427,11 +479,22 @@ func matchDest(m *MatchRow) []any {
 		&m.FlowVersion, &m.State, &m.CallDeadline}
 }
 
+// querier is the pool or a transaction.
+type querier interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
 func (s *Store) InsertMatch(ctx context.Context, m MatchRow) (MatchRow, error) {
+	return insertMatch(ctx, s.Pool, m)
+}
+
+func insertMatch(ctx context.Context, q querier, m MatchRow) (MatchRow, error) {
 	if m.Mode == "" {
 		m.Mode = "ranked"
 	}
-	err := s.Pool.QueryRow(ctx, `
+	err := q.QueryRow(ctx, `
 		INSERT INTO matches (home_user_id, away_user_id, is_bot, bot_profile, status, seed, mode, room_code, tournament_id, stage)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
 		RETURNING id, created_at
@@ -505,7 +568,11 @@ type LineupRow struct {
 }
 
 func (s *Store) UpsertLineup(ctx context.Context, l LineupRow) error {
-	_, err := s.Pool.Exec(ctx, `
+	return upsertLineup(ctx, s.Pool, l)
+}
+
+func upsertLineup(ctx context.Context, q querier, l LineupRow) error {
+	_, err := q.Exec(ctx, `
 		INSERT INTO match_lineups (match_id, user_id, card_ids, batting_order, bowling_plan, toss_pref, locked_at, cards_snapshot, tactics, captain_id, bat_plan, bowl_plan)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
 		ON CONFLICT (match_id, user_id) DO UPDATE SET
@@ -618,12 +685,60 @@ func (s *Store) Squad(ctx context.Context, userID uuid.UUID) (SquadRow, error) {
 	return sq, err
 }
 
-func (s *Store) Leaderboard(ctx context.Context, arena string, limit int) ([]User, error) {
-	q := `SELECT id, username, password_hash, trophies, arena, created_at, best_trophies, best_at FROM users`
-	args := []any{}
+// ShortOfTeam lists the players who don't own enough different cricketers for a
+// team, with the role of each missing place.
+func (s *Store) ShortOfTeam(ctx context.Context) (map[uuid.UUID][]engine.Role, error) {
+	rows, err := s.Pool.Query(ctx, `
+		SELECT u.id, coalesce(p.role, ''), count(DISTINCT c.player_id)
+		FROM users u LEFT JOIN cards c ON c.user_id = u.id LEFT JOIN players p ON p.id = c.player_id
+		GROUP BY 1, 2`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	have := map[uuid.UUID]map[engine.Role]int{}
+	for rows.Next() {
+		var id uuid.UUID
+		var role string
+		var n int
+		if err := rows.Scan(&id, &role, &n); err != nil {
+			return nil, err
+		}
+		if have[id] == nil {
+			have[id] = map[engine.Role]int{}
+		}
+		have[id][engine.Role(role)] = n
+	}
+	short := map[uuid.UUID][]engine.Role{}
+	for id, n := range have {
+		for _, place := range engine.TeamShape {
+			for i := n[place.Role]; i < place.Count; i++ {
+				short[id] = append(short[id], place.Role)
+			}
+		}
+	}
+	return short, rows.Err()
+}
+
+// onBoard is who the leaderboard has in a season, as a condition on users: the
+// players who have finished its placement matches, and the accounts made since it
+// started. The others still have last season's trophies. A zero season, for when
+// none is running, has everyone.
+func onBoard(now season.Season) (cond string, args []any) {
+	if now.Number == 0 {
+		return `true`, nil
+	}
+	return `(users.created_at >= $1 OR EXISTS (
+		SELECT 1 FROM user_seasons us WHERE us.user_id = users.id AND us.season = $2 AND us.placed >= $3))`,
+		[]any{now.Start, now.Number, len(trophy.PlacementSteps)}
+}
+
+func (s *Store) Leaderboard(ctx context.Context, now season.Season, arena string, limit int) ([]User, error) {
+	cond, args := onBoard(now)
+	q := `SELECT id, username, password_hash, trophies, arena, created_at, best_trophies, best_at FROM users WHERE ` + cond
 	if arena != "" {
-		q += ` WHERE arena=$1`
 		args = append(args, arena)
+		q += fmt.Sprintf(` AND arena=$%d`, len(args))
 	}
 	q += ` ORDER BY trophies DESC, created_at ASC LIMIT ` + fmt.Sprintf("%d", limit)
 	rows, err := s.Pool.Query(ctx, q, args...)
@@ -643,7 +758,7 @@ func (s *Store) Leaderboard(ctx context.Context, arena string, limit int) ([]Use
 }
 
 func (s *Store) AllUsers(ctx context.Context) ([]User, error) {
-	return s.Leaderboard(ctx, "", 10000)
+	return s.Leaderboard(ctx, season.Season{}, "", 10000)
 }
 
 // CompletedMatch is the slim view of a finished match used for career stats
@@ -689,16 +804,24 @@ func (s *Store) CompletedMatchesWithLineup(ctx context.Context, userID uuid.UUID
 	return out, rows.Err()
 }
 
-// Rank is the user's 1-based position on the global trophy leaderboard.
-func (s *Store) Rank(ctx context.Context, trophies int) (int, error) {
-	var n int
-	err := s.Pool.QueryRow(ctx, `SELECT count(*) + 1 FROM users WHERE trophies > $1`, trophies).Scan(&n)
+// Rank is a player's 1-based position on the leaderboard, nil if they aren't on it.
+func (s *Store) Rank(ctx context.Context, now season.Season, userID uuid.UUID) (*int, error) {
+	cond, args := onBoard(now)
+	me := fmt.Sprintf("$%d", len(args)+1)
+	var n *int
+	err := s.Pool.QueryRow(ctx, `
+		SELECT (SELECT count(*) + 1 FROM users WHERE `+cond+` AND trophies > (SELECT trophies FROM users WHERE id = `+me+`))
+		FROM users WHERE id = `+me+` AND `+cond, append(args, userID)...).Scan(&n)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
 	return n, err
 }
 
-// CountUsers returns how many accounts exist, for "rank X of Y".
-func (s *Store) CountUsers(ctx context.Context) (int, error) {
+// CountUsers returns how many players the leaderboard has, for "rank X of Y".
+func (s *Store) CountUsers(ctx context.Context, now season.Season) (int, error) {
+	cond, args := onBoard(now)
 	var n int
-	err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM users`).Scan(&n)
+	err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM users WHERE `+cond, args...).Scan(&n)
 	return n, err
 }

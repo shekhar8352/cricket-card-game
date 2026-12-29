@@ -21,6 +21,7 @@ import (
 	"github.com/sudhanshushekhar/cricket-card-game/internal/engine"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/match"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/matchmaking"
+	"github.com/sudhanshushekhar/cricket-card-game/internal/seedcatalog"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/store"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/tournament"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/trophy"
@@ -82,8 +83,13 @@ func (s *Server) Router() http.Handler {
 		r.Post("/me/recovery-code", s.createRecoveryCode)
 		r.Get("/me/stats", s.myStats)
 		r.Get("/me/trophies", s.myTrophies)
+		r.Get("/season", s.getSeason)
+		r.Post("/season/choose", s.chooseSquad)
+		r.Post("/season/legend", s.claimLegend)
 		r.Get("/cards", s.listCards)
 		r.Post("/cards/{id}/train", s.train)
+		r.Get("/cards/{id}/paths", s.pathOptions)
+		r.Put("/cards/{id}/path", s.setPath)
 		r.Get("/squad", s.getSquad)
 		r.Put("/squad", s.saveSquad)
 		r.Post("/matches", s.createMatch)
@@ -222,13 +228,38 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r)
 	next := trophy.NextAfter(u.Arena)
 	streak, _ := s.Store.WinStreak(r.Context(), u.ID)
+	seasons, err := s.Match.SeasonState(r.Context(), u)
+	if err != nil {
+		http.Error(w, "server error", 500)
+		return
+	}
+	open, err := s.Match.OpenMatch(r.Context(), u)
+	if err != nil {
+		http.Error(w, "server error", 500)
+		return
+	}
+	var openMatch any
+	if open != nil {
+		openMatch = map[string]any{"id": open.ID, "status": open.Status}
+	}
+	// Outside a season streaks always pay trophies. In one they stop at some
+	// point, and placement matches move a fixed number.
+	pays, bonus := true, trophy.StreakBonus(streak+1)
+	if seasons.Now != nil {
+		pays = !seasons.Owes && seasons.Placement == nil && u.Trophies < trophy.StreakBelow
+	}
+	if !pays {
+		bonus = 0
+	}
 	writeJSON(w, 200, map[string]any{
 		"user":      publicUser(u),
+		"openMatch": openMatch,
 		"nextArena": next,
 		"hasRecoveryCode": u.RecoveryHash != nil,
 		"trainingXp":      u.TrainingXP,
+		"season":          seasons,
 		"streak": map[string]any{
-			"current": streak, "nextWinBonus": trophy.StreakBonus(streak + 1),
+			"current": streak, "pays": pays, "nextWinBonus": bonus,
 			"boostAt": trophy.StreakBoostAt, "nextWinBoosted": streak+1 >= trophy.StreakBoostAt,
 		},
 	})
@@ -265,6 +296,7 @@ func (s *Server) train(w http.ResponseWriter, r *http.Request) {
 		SacrificeIDs []string `json:"sacrificeIds"`
 		TrainingXP   int      `json:"trainingXp"` // from the player's balance; only what the card can use is spent
 		DryRun       bool     `json:"dryRun"` // preview only: nothing is changed
+		Path         string   `json:"path"`   // training path, for a card that has none yet
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&body); err != nil {
 		http.Error(w, "invalid body", 400)
@@ -280,7 +312,7 @@ func (s *Server) train(w http.ResponseWriter, r *http.Request) {
 		sids = append(sids, uid)
 	}
 	if body.DryRun {
-		res, err := s.Match.PreviewTraining(r.Context(), userFrom(r), id, sids, body.TrainingXP)
+		res, err := s.Match.PreviewTraining(r.Context(), userFrom(r), id, sids, body.TrainingXP, body.Path)
 		if err != nil {
 			http.Error(w, err.Error(), 400)
 			return
@@ -288,7 +320,7 @@ func (s *Server) train(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"result": res, "xpGained": res.XPGained})
 		return
 	}
-	c, res, err := s.Match.Train(r.Context(), userFrom(r), id, sids, body.TrainingXP)
+	c, res, err := s.Match.Train(r.Context(), userFrom(r), id, sids, body.TrainingXP, body.Path)
 	if err != nil {
 		http.Error(w, err.Error(), 400)
 		return
@@ -296,7 +328,58 @@ func (s *Server) train(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"card": mapCard(c), "result": res, "xpGained": res.XPGained})
 }
 
+// pathOptions shows how a card would rate on each training path of its role.
+func (s *Server) pathOptions(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		http.Error(w, "bad id", 400)
+		return
+	}
+	opts, err := s.Match.PathOptions(r.Context(), userFrom(r), id)
+	if err != nil {
+		http.Error(w, err.Error(), 400)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"options": opts})
+}
+
+// setPath picks or changes a card's training path.
+func (s *Server) setPath(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		http.Error(w, "bad id", 400)
+		return
+	}
+	var body struct {
+		Path string `json:"path"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&body); err != nil {
+		http.Error(w, "invalid body", 400)
+		return
+	}
+	c, err := s.Match.SetPath(r.Context(), userFrom(r), id, body.Path)
+	if err != nil {
+		http.Error(w, err.Error(), 400)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"card": mapCard(c)})
+}
+
+// getSquad returns the user's saved team. If it can't be played as saved, it
+// comes back repaired, with the changes in swaps; saving it is up to them.
 func (s *Server) getSquad(w http.ResponseWriter, r *http.Request) {
+	team, swaps, ok, err := s.Match.SavedTeam(r.Context(), userFrom(r))
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	if ok && len(swaps) > 0 {
+		writeJSON(w, 200, map[string]any{
+			"cardIds": team.CardIDs, "battingOrder": team.BattingOrder, "bowlingPlan": team.BowlingPlan,
+			"captainId": team.CaptainID, "batPlan": team.BatPlan, "bowlPlan": team.BowlPlan, "swaps": swaps,
+		})
+		return
+	}
 	sq, err := s.Store.Squad(r.Context(), userFrom(r).ID)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
@@ -305,6 +388,7 @@ func (s *Server) getSquad(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"cardIds": sq.CardIDs, "battingOrder": sq.BattingOrder, "bowlingPlan": sq.BowlingPlan,
 		"captainId": sq.CaptainID, "batPlan": sq.BatPlan, "bowlPlan": sq.BowlPlan,
+		"swaps": []match.Swap{},
 	})
 }
 
@@ -329,21 +413,20 @@ func (s *Server) createMatch(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	u := userFrom(r)
+	start := s.Match.CreateBotMatch
 	if body.Mode == "pvp" {
-		m, _, err := s.Match.CreatePvPMatch(r.Context(), u)
-		if err != nil {
-			http.Error(w, err.Error(), 500)
-			return
-		}
-		writeJSON(w, 201, s.matchDTO(r.Context(), m, u, true))
-		return
+		start = s.Match.CreatePvPMatch
 	}
-	m, err := s.Match.CreateBotMatch(r.Context(), u)
+	m, open, err := start(r.Context(), u)
 	if err != nil {
-		http.Error(w, err.Error(), 500)
+		http.Error(w, err.Error(), seasonStatus(err, 500))
 		return
 	}
-	writeJSON(w, 201, s.matchDTO(r.Context(), m, u, true))
+	status := 201
+	if open {
+		status = 200 // the match they still have to finish
+	}
+	writeJSON(w, status, s.matchDTO(r.Context(), m, u, true))
 }
 
 func (s *Server) myMatches(w http.ResponseWriter, r *http.Request) {
@@ -414,7 +497,7 @@ func (s *Server) lockLineup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.Match.LockLineup(r.Context(), userFrom(r), id, req); err != nil {
-		http.Error(w, err.Error(), 400)
+		http.Error(w, err.Error(), seasonStatus(err, 400))
 		return
 	}
 	m, _ := s.Store.MatchByID(r.Context(), id)
@@ -427,7 +510,8 @@ func (s *Server) scorecard(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) leaderboard(w http.ResponseWriter, r *http.Request) {
 	arena := r.URL.Query().Get("arena")
-	users, err := s.Store.Leaderboard(r.Context(), arena, 50)
+	now, _ := s.Store.Season.At(time.Now())
+	users, err := s.Store.Leaderboard(r.Context(), now, arena, 50)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
@@ -508,7 +592,7 @@ func matchSeed(m store.MatchRow) any {
 }
 
 // matchDTO is a match as the viewer sees it. odds asks for the preview of
-// the coming over, which a list of matches leaves out.
+// the coming over and the trophies at stake, which a list of matches leaves out.
 func (s *Server) matchDTO(ctx context.Context, m store.MatchRow, viewer store.User, odds bool) map[string]any {
 	lus, _ := s.Store.Lineups(ctx, m.ID)
 	bothLocked := true
@@ -542,14 +626,16 @@ func (s *Server) matchDTO(ctx context.Context, m store.MatchRow, viewer store.Us
 		}
 		var cards []engine.Card
 		_ = json.Unmarshal(l.Snapshot, &cards)
-		// Include the derived overall rating so match screens can show it on cards.
+		// Include the derived rating and trained skills: match screens show them
+		// on cards, and the scouting report judges matchups by them.
 		type cardView struct {
 			engine.Card
-			Overall int `json:"overall"`
+			Effective engine.Attributes `json:"effective"`
+			Overall   int               `json:"overall"`
 		}
 		views := make([]cardView, len(cards))
 		for i, c := range cards {
-			views[i] = cardView{Card: c, Overall: engine.Overall(c)}
+			views[i] = cardView{Card: c, Effective: engine.Effective(c), Overall: engine.Overall(c)}
 		}
 		dto := map[string]any{"cards": views, "locked": l.LockedAt != nil}
 		if mine || !hideOrders {
@@ -660,6 +746,14 @@ func (s *Server) matchDTO(ctx context.Context, m store.MatchRow, viewer store.Us
 		calls, _ = s.Store.CallsFor(ctx, m.ID, live.Pending.Seq)
 	}
 	maps.Copy(dto, liveFields(m, live, calls, viewer, odds))
+	dto["stakes"] = nil
+	if odds {
+		stakes, err := s.Match.StakesFor(ctx, m, viewer)
+		if err != nil {
+			log.Printf("match %s: stakes: %v", m.ID, err)
+		}
+		dto["stakes"] = stakes
+	}
 	return dto
 }
 
@@ -692,7 +786,9 @@ func mapCard(c store.CardRow) map[string]any {
 		"attrs": e.Attrs, "effective": engine.Effective(e), "overall": engine.Overall(e),
 		"traits": e.Traits, "createdAt": c.CreatedAt,
 		"captaincy": engine.CaptaincyOf(e), "captainRep": c.CaptainRep, "partners": e.Partners,
-		"fullyTrained": c.FullyTrained,
+		"fullyTrained": c.FullyTrained, "path": c.Path, "pathChanged": c.PathChanged,
+		"levelLimit": c.LevelLimit, "keptSeason": c.KeptSeason,
+		"retired": seedcatalog.IsRetired(e.PlayerID),
 	}
 }
 
@@ -716,7 +812,7 @@ func publicUser(u store.User) map[string]any {
 }
 
 // myTrophies is the trophy road (every arena and division), the buffer rule,
-// and the player's trophy count after each ranked match.
+// and the player's trophy count after each ranked match and season reset.
 func (s *Server) myTrophies(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r)
 	hist, err := s.Store.TrophyHistory(r.Context(), u.ID)
@@ -724,39 +820,16 @@ func (s *Server) myTrophies(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	type point struct {
-		MatchID  string `json:"matchId"`
-		At       string `json:"at"`
-		Delta    int    `json:"delta"`
-		Trophies int    `json:"trophies"`
+	seasons, err := s.Store.SeasonRows(r.Context(), u.ID)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
 	}
-	// Replay forward from zero with the floor at 0, as the trophies were applied.
-	replay := func(start int) []point {
-		out := make([]point, len(hist))
-		t := start
-		for i, h := range hist {
-			t = trophy.Apply(t, h.Delta)
-			out[i] = point{h.MatchID.String(), h.At.Format(time.RFC3339), h.Delta, t}
-		}
-		return out
-	}
-	t := 0
-	pts := replay(t)
-	if n := len(pts); n == 0 {
-		t = u.Trophies
-	} else if pts[n-1].Trophies != u.Trophies {
-		// History doesn't add up to today (trophies set outside matches): work
-		// backwards from the real count so the line ends where the player is.
-		t = u.Trophies
-		for i := n - 1; i >= 0; i-- {
-			pts[i].Trophies = t
-			t = max(0, t-hist[i].Delta)
-		}
-	}
+	start, pts := match.History(hist, seasons, u.Trophies)
 	writeJSON(w, 200, map[string]any{
 		"road":    trophy.Road(),
 		"buffer":  trophy.Buffer,
-		"start":   t,
+		"start":   start,
 		"history": pts,
 		"rank":    trophy.RankOf(u.Arena, u.Trophies),
 		"best":    max(u.BestTrophies, u.Trophies),

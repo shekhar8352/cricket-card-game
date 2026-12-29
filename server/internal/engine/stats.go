@@ -1,5 +1,7 @@
 package engine
 
+import "slices"
+
 func LevelCap(r Rarity) int {
 	switch r {
 	case RarityBronze:
@@ -24,15 +26,21 @@ const GrowthShare = 40
 // level, so those matches read and finish with the strengths they started with.
 const GrowthGap = 1
 
-// Grown is skill v at a level under the GrowthGap rule. Whole numbers only, so
-// every processor agrees.
+// Grown is skill v at a level under the GrowthGap rule, for a card without a
+// training path.
 func Grown(v, level, cap int) int {
+	return GrownBy(v, level, cap, GrowthShare)
+}
+
+// GrownBy is skill v at a level when a fully trained card closes share percent
+// of its gap to 99. Whole numbers only, so every processor agrees.
+func GrownBy(v, level, cap, share int) int {
 	level = clamp(level, 1, cap)
 	if level == 1 {
 		return v
 	}
 	d := 100 * (cap - 1)
-	return v + (2*(99-v)*GrowthShare*(level-1)+d)/(2*d)
+	return v + (2*(99-v)*share*(level-1)+d)/(2*d)
 }
 
 // LevelBonus is what the old growth adds to each main skill.
@@ -54,40 +62,50 @@ func clamp(v, lo, hi int) int {
 }
 
 func applyLevel(c Card) Attributes {
-	up := func(v int) int { return clamp(v+LevelBonus(c.Level), 1, 99) }
+	up := func(_ string, v int) int { return clamp(v+LevelBonus(c.Level), 1, 99) }
 	if c.Growth == GrowthGap {
-		up = func(v int) int { return Grown(v, c.Level, LevelCap(c.Rarity)) }
+		path, chosen := PathFor(c.Role, c.Path)
+		up = func(skill string, v int) int {
+			share := GrowthShare
+			if chosen {
+				share = path.Other
+				if slices.Contains(path.Skills, skill) {
+					share = path.Main
+				}
+			}
+			return GrownBy(v, c.Level, LevelCap(c.Rarity), share)
+		}
 	}
 	a := c.Attrs
 	switch c.Role {
 	case RoleBAT:
-		a.Technique = up(a.Technique)
-		a.Power = up(a.Power)
-		a.Timing = up(a.Timing)
-		a.VsPace = up(a.VsPace)
-		a.VsSpin = up(a.VsSpin)
-		a.Temperament = up(a.Temperament)
-		a.Running = up(a.Running)
+		a.Technique = up("technique", a.Technique)
+		a.Power = up("power", a.Power)
+		a.Timing = up("timing", a.Timing)
+		a.VsPace = up("vs_pace", a.VsPace)
+		a.VsSpin = up("vs_spin", a.VsSpin)
+		a.Temperament = up("temperament", a.Temperament)
+		a.Running = up("running", a.Running)
 	case RoleWK:
-		a.Technique = up(a.Technique)
-		a.Power = up(a.Power)
-		a.Timing = up(a.Timing)
-		a.Temperament = up(a.Temperament)
-		a.Keeping = up(a.Keeping)
-		a.Stumping = up(a.Stumping)
-		a.Reflexes = up(a.Reflexes)
+		a.Technique = up("technique", a.Technique)
+		a.Power = up("power", a.Power)
+		a.Timing = up("timing", a.Timing)
+		a.Temperament = up("temperament", a.Temperament)
+		a.Keeping = up("keeping", a.Keeping)
+		a.Stumping = up("stumping", a.Stumping)
+		a.Reflexes = up("reflexes", a.Reflexes)
 	case RoleAR:
-		a.Technique = up(a.Technique)
-		a.Power = up(a.Power)
-		a.Accuracy = up(a.Accuracy)
-		a.Variation = up(a.Variation)
-		a.WicketTaking = up(a.WicketTaking)
+		a.Technique = up("technique", a.Technique)
+		a.Power = up("power", a.Power)
+		a.Accuracy = up("accuracy", a.Accuracy)
+		a.Variation = up("variation", a.Variation)
+		a.WicketTaking = up("wicket_taking", a.WicketTaking)
 	case RoleBOWL:
-		a.Accuracy = up(a.Accuracy)
-		a.Variation = up(a.Variation)
-		a.WicketTaking = up(a.WicketTaking)
-		a.Movement = up(a.Movement)
-		a.DeathBowling = up(a.DeathBowling)
+		a.Accuracy = up("accuracy", a.Accuracy)
+		a.Variation = up("variation", a.Variation)
+		a.WicketTaking = up("wicket_taking", a.WicketTaking)
+		a.Movement = up("movement", a.Movement)
+		a.DeathBowling = up("death_bowling", a.DeathBowling)
 	}
 	return a
 }

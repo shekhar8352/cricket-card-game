@@ -143,13 +143,13 @@ func TestPhase3Targets(t *testing.T) {
 	check("wickets per ball, captains reviewing vs no review taken, % change", (rate(with)/rate(without)-1)*100, -5, 5)
 }
 
-// catalogueMoves counts the player catalogue's masterstrokes (172 players,
-// seedcatalog, 2026-12-21). The charge rate depends on the captains' moves,
+// catalogueMoves counts the player catalogue's masterstrokes (222 players,
+// seedcatalog, 2026-12-28). The charge rate depends on the captains' moves,
 // and makeXI's captains both have Steady hands.
 var catalogueMoves = []struct {
 	code string
 	n    int
-}{{"all_out_attack", 54}, {"steady_hands", 52}, {"wildcard", 27}, {"trap_set", 21}, {"spin_web", 7}, {"pace_barrage", 4},
+}{{"all_out_attack", 76}, {"steady_hands", 65}, {"wildcard", 32}, {"trap_set", 29}, {"spin_web", 9}, {"pace_barrage", 4},
 	{"all_guns", 3}, {"chase_master", 1}, {"ice_veins", 1}, {"patient_trap", 1}, {"pull_party", 1}}
 
 func catalogueMove(rng *rand.Rand) string {

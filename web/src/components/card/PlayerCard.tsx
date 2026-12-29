@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, Star } from 'lucide-react'
 import { cn } from '../../lib/cn'
-import { cardLabel, cardStats, ROLE_SHORT, styleLines } from '../../lib/cardStats'
+import { cardLabel, cardStats, nameSize, ROLE_SHORT, styleLines } from '../../lib/cardStats'
 import { Flag } from './Flag'
+import { pathName, pathShort } from '../../lib/paths'
 import { formText, ratingBand } from '../../lib/ratings'
 import { ActingFigure } from './ActingFigure'
 import { useCardMotion } from './useCardMotion'
@@ -24,7 +25,7 @@ const widths = {
 function Front({ card, size, status, play }: { card: Card; size: keyof typeof widths; status?: string; play: number }) {
   const compact = size === 'sm'
   const stats = cardStats(card)
-  const surname = card.name.split(' ').slice(-1)[0]
+  const name = compact ? card.name.split(' ').slice(-1)[0] : card.name
   const xpPct = Math.min(100, ((card.xp ?? 0) / (card.xpToNext || 80)) * 100)
 
   return (
@@ -41,12 +42,29 @@ function Front({ card, size, status, play }: { card: Card; size: keyof typeof wi
         </span>
       )}
 
+      {/* Training path: in the corner of the picture that is always sky. Small cards have it in the rail. */}
+      {!compact && pathName(card.path) && (
+        <span className="pc-path absolute left-[5.15em] top-[1em] z-10 px-[0.4em] text-[1.05em]" title={`${pathName(card.path)} path`} aria-hidden>
+          {pathName(card.path).replace('Matchup: ', 'vs ')}
+        </span>
+      )}
+
+      {/* Retired legend: a gold plate on the foot of the picture. Small cards have room for one word. */}
+      {card.retired && (
+        <span className={cn('pc-retired', compact ? 'left-1/2 bottom-[2.6em] text-[1.8em]' : 'left-[10.1em] top-[10.7em] text-[1em]')} aria-hidden>
+          {compact ? 'Retired' : 'Retired legend'}
+        </span>
+      )}
+
       {/* left rail: rating, role, flag */}
       <span className="absolute left-[0.6em] w-[4em] top-[1.1em] z-10 flex flex-col items-center gap-[0.25em]" aria-hidden>
         <span className="font-display font-bold tabular leading-[0.85] text-[3.7em]">{card.overall}</span>
         <span className="font-display font-bold tracking-wide text-[1.35em] leading-none">{ROLE_SHORT[card.role]}</span>
         <span className="pc-seam w-[2.7em]" />
         <Flag code={card.country} className="w-[2.6em] h-[1.73em] rounded-[0.2em] shadow-[0_0.1em_0.3em_rgba(0,0,0,0.35)]" />
+        {compact && pathShort(card.path) && (
+          <span className="pc-path mt-[0.2em] px-[0.25em] text-[1.6em]" title={`${pathName(card.path)} path`}>{pathShort(card.path)}</span>
+        )}
         {compact && card.form && (
           <span
             className="mt-[0.3em] rounded-[0.35em] px-[0.35em] py-[0.25em] text-center font-display font-bold tabular leading-none text-white text-[1.9em] shadow-[0_0.1em_0.3em_rgba(0,0,0,0.3)]"
@@ -66,8 +84,8 @@ function Front({ card, size, status, play }: { card: Card; size: keyof typeof wi
 
       {/* name */}
       <span className={cn('absolute inset-x-[0.8em] z-10 text-center', compact ? 'bottom-[1.5em]' : 'top-[12.1em]')} aria-hidden>
-        <span className={cn('pc-name block font-display font-bold uppercase truncate', compact ? 'text-[2.5em]' : 'text-[1.75em]', 'leading-[1.15]')}>
-          {compact ? surname : card.name}
+        <span className="pc-name block font-display font-bold uppercase truncate leading-[1.15]" style={{ fontSize: `${nameSize(name, compact ? 2.5 : 1.75)}em` }}>
+          {name}
         </span>
       </span>
 

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -119,6 +120,12 @@ func (s *Store) TransitionStatus(ctx context.Context, id uuid.UUID, from, to str
 		return false, err
 	}
 	return tag.RowsAffected() == 1, nil
+}
+
+// ClearOldLocks unlocks the players' teams in a match that were locked before t.
+func (s *Store) ClearOldLocks(ctx context.Context, matchID uuid.UUID, t time.Time) error {
+	_, err := s.Pool.Exec(ctx, `UPDATE match_lineups SET locked_at=NULL WHERE match_id=$1 AND user_id<>'bot' AND locked_at<$2`, matchID, t)
+	return err
 }
 
 // OpenRoomByCode finds a friendly room still waiting for a guest.

@@ -16,7 +16,7 @@ import { teamFielding } from '../../lib/rules'
 import { cn } from '../../lib/cn'
 import { compareForm } from '../../lib/ratings'
 import { pitchFit } from '../../lib/strategy'
-import { planErrors, withTeam, type MatchPlan } from '../../lib/plan'
+import { planErrors, swapIn, withTeam, type MatchPlan } from '../../lib/plan'
 import type { PitchDef, PlayerCard as Card, Role } from '../../types/engine'
 
 function SortableRow({ id, name, index, total, onMove }: { id: string; name: string; index: number; total: number; onMove: (index: number, dir: -1 | 1) => void }) {
@@ -81,6 +81,8 @@ export function PlanEditor({
   function toggle(card: Card) {
     const at = plan.picked.indexOf(card.id)
     if (at >= 0) return setSlot(at, '')
+    const swapped = swapIn(plan, card, byId)
+    if (swapped) return onChange(swapped)
     const idx = SQUAD_SLOTS.findIndex((s, i) => s.role === card.role && !plan.picked[i])
     if (idx >= 0) setSlot(idx, card.id)
   }
@@ -97,12 +99,16 @@ export function PlanEditor({
     set({ order: arrayMove(plan.order, index, next) })
   }
 
+  // Each cricketer plays once, so another copy of a picked one can only swap in.
+  const picked = new Set(squad.map((c) => c.playerId))
+  const trayStatus = (c: Card) => (plan.picked.includes(c.id) ? 'In' : picked.has(c.playerId) ? 'Swap' : undefined)
+
   const suggested = filled === 7 ? bestCaptain(squad) : undefined
   const chem = teamChemistry(plan.order, byId, chemRules)
 
   return (
     <div className="space-y-4 lg:space-y-6">
-      {teamTools && <div className={cn('lg:hidden', only('team'))}>{teamTools}</div>}
+      {teamTools && <div className={cn(only('team'), 'lg:hidden')}>{teamTools}</div>}
       <div className={cn('grid gap-4', aside && 'lg:grid-cols-2', section !== undefined && section !== 'team' && 'hidden lg:grid')}>
         <Panel>
           <h2 className="font-display text-2xl font-semibold">Your seven · {filled}/7</h2>
@@ -142,7 +148,7 @@ export function PlanEditor({
         </div>
         <div className="felt-tray flex gap-2 overflow-x-auto pb-2">
           {visible.map((c) => (
-            <PlayerCard key={c.id} card={c} size="sm" selected={plan.picked.includes(c.id)} status={plan.picked.includes(c.id) ? 'In' : undefined} onClick={() => toggle(c)} />
+            <PlayerCard key={c.id} card={c} size="sm" selected={plan.picked.includes(c.id)} status={trayStatus(c)} onClick={() => toggle(c)} />
           ))}
         </div>
       </section>

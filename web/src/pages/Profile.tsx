@@ -1,8 +1,10 @@
 import { ArenaBadge } from '../components/trophy/ArenaBadge'
+import { FounderBadge } from '../components/trophy/FounderBadge'
+import { GoalMarks } from '../components/trophy/GoalMarks'
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router-dom'
-import { ArrowLeft, CalendarDays, Crown, Link2, Medal, Target, TrendingUp, Trophy } from 'lucide-react'
+import { ArrowLeft, CalendarDays, Crown, Link2, Target, TrendingUp, Trophy } from 'lucide-react'
 import { api } from '../api/client'
 import { Button } from '../components/ui/button'
 import { EmptyState, Panel } from '../components/ui/chrome'
@@ -13,7 +15,7 @@ import { CaptainProfile } from '../components/card/CaptainProfile'
 import { link, teamChemistry } from '../lib/captaincy'
 import { ROLE_LABEL } from '../lib/labels'
 import type { PlayerCard as Card, PublicProfile } from '../types/engine'
-import { CareerSections, CollectionSummary, HeroStat, SectionTitle } from './Account'
+import { CareerSections, CollectionSummary, HeroStat, RankStat, SectionTitle } from './Account'
 
 const date = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
 
@@ -52,6 +54,8 @@ export function ProfilePage() {
             <div className="min-w-0">
               <p className="text-xs font-bold uppercase tracking-[0.18em] text-white/60">{p.me ? 'Your public profile' : 'Club captain'}</p>
               <h1 className="font-display text-3xl sm:text-5xl font-bold uppercase leading-none break-all">{a.username}</h1>
+              {a.founder && <FounderBadge />}
+              <GoalMarks marks={a.goalMarks} />
               <p className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-2 text-white/75 text-sm">
                 <span className="inline-flex items-center gap-1.5"><CalendarDays size={15} aria-hidden /> Joined {date(a.createdAt)}</span>
                 <span className="inline-flex items-center gap-1.5"><ArenaBadge arena={a.arena} division={a.arenaRank?.division} size="xs" /> {a.arenaRank?.label ?? a.arena} · {a.arena} arena</span>
@@ -61,7 +65,7 @@ export function ProfilePage() {
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 xl:w-[30rem] xl:shrink-0">
             <HeroStat label="Trophies" value={String(a.trophies)} icon={<Trophy size={18} aria-hidden />} gold />
-            <HeroStat label="Global rank" value={`#${a.rank}`} sub={`of ${a.totalPlayers} players`} icon={<Medal size={18} aria-hidden />} />
+            <RankStat account={a} />
             <HeroStat
               label="Win rate"
               value={s.played ? `${Math.round(s.winRate * 100)}%` : '—'}

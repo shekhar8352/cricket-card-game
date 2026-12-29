@@ -3,12 +3,16 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
+	"slices"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/engine"
+	"github.com/sudhanshushekhar/cricket-card-game/internal/season"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/stats"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/store"
 )
@@ -46,7 +50,7 @@ func (s *Server) userProfile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	squad, err := s.publicSquad(ctx, u.ID, cards)
+	squad, err := s.publicSquad(ctx, u, cards)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
@@ -57,13 +61,23 @@ func (s *Server) userProfile(w http.ResponseWriter, r *http.Request) {
 }
 
 // publicSquad returns the user's saved default seven (cards in batting order),
-// or nil when they haven't saved one. Cards since used up in training are skipped.
-func (s *Server) publicSquad(ctx context.Context, userID uuid.UUID, owned []store.CardRow) (map[string]any, error) {
-	sq, err := s.Store.Squad(ctx, userID)
+// or nil when they haven't saved one. A team that breaks the rules shows as it
+// would be played (see match.SavedTeam); in one that can't be repaired, cards
+// since used up are skipped.
+func (s *Server) publicSquad(ctx context.Context, u store.User, owned []store.CardRow) (map[string]any, error) {
+	sq, err := s.Store.Squad(ctx, u.ID)
 	if err != nil || len(sq.CardIDs) == 0 {
 		return nil, err
 	}
-	forms, err := s.Store.CardForms(ctx, userID)
+	team, swaps, ok, err := s.Match.SavedTeam(ctx, u)
+	if err != nil {
+		return nil, err
+	}
+	if ok && len(swaps) > 0 {
+		captain := uuid.MustParse(team.CaptainID)
+		sq.CardIDs, sq.BattingOrder, sq.BowlingPlan, sq.CaptainID = uuids(team.CardIDs), uuids(team.BattingOrder), uuids(team.BowlingPlan), &captain
+	}
+	forms, err := s.Store.CardForms(ctx, u.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -100,6 +114,31 @@ func (s *Server) publicSquad(ctx context.Context, userID uuid.UUID, owned []stor
 		"cards": cards, "battingOrder": keep(order), "bowlingPlan": keep(sq.BowlingPlan),
 		"captainId": sq.CaptainID, "batPlan": sq.BatPlan, "bowlPlan": sq.BowlPlan,
 	}, nil
+}
+
+// uuids parses card ids that came from the database.
+func uuids(ids []string) []uuid.UUID {
+	out := make([]uuid.UUID, len(ids))
+	for i, id := range ids {
+		out[i] = uuid.MustParse(id)
+	}
+	return out
+}
+
+// goalMarks are the seasons in which a player finished enough goals for a retired
+// legend, oldest first. All is for finishing every one.
+func (s *Server) goalMarks(ctx context.Context, u store.User) ([]map[string]any, error) {
+	progress, err := s.Store.GoalProgress(ctx, u.ID)
+	if err != nil {
+		return nil, err
+	}
+	out := []map[string]any{}
+	for _, n := range slices.Sorted(maps.Keys(progress)) {
+		if done := season.Finished(progress[n]); done >= season.GoalsNeeded {
+			out = append(out, map[string]any{"season": n, "all": done == len(season.Goals)})
+		}
+	}
+	return out, nil
 }
 
 // career builds the account, collection and stats sections shared by the
@@ -171,12 +210,27 @@ func (s *Server) career(ctx context.Context, u store.User) (map[string]any, []st
 		}
 	}
 
-	rank, _ := s.Store.Rank(ctx, u.Trophies)
-	total, _ := s.Store.CountUsers(ctx)
+	now, on := s.Store.Season.At(time.Now())
+	rank, err := s.Store.Rank(ctx, now, u.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	total, err := s.Store.CountUsers(ctx, now)
+	if err != nil {
+		return nil, nil, err
+	}
 	account := publicUser(u)
 	account["createdAt"] = u.CreatedAt
-	account["rank"] = rank
+	account["founder"] = u.Founder
+	account["season"] = nil
+	if on {
+		account["season"] = now.Number
+	}
+	account["rank"] = rank // null for a player who isn't on the season's leaderboard
 	account["totalPlayers"] = total
+	if account["goalMarks"], err = s.goalMarks(ctx, u); err != nil {
+		return nil, nil, err
+	}
 
 	return map[string]any{
 		"account": account,

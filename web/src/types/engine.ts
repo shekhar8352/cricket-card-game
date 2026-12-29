@@ -40,6 +40,10 @@ export interface PlayerCard {
   xp: number
   xpToNext?: number
   levelCap?: number
+  /** The level it can reach now: its cap, or less in a season's first weeks. */
+  levelLimit?: number
+  /** The last season it stayed trained in, 0 for never. */
+  keptSeason?: number
   attrs: Attributes
   effective?: Attributes
   overall: number
@@ -50,8 +54,34 @@ export interface PlayerCard {
   captaincy?: Captaincy
   captainRep?: number
   partners?: string[] | null
+  /** A cricketer who can only be earned with a season's goals. */
+  retired?: boolean
   /** The Fully Trained badge: this card was at its level limit when ratings changed. */
   fullyTrained?: boolean
+  /** Training path (PathDef.id), empty for none. */
+  path?: string
+  /** The card's one change of path is used. */
+  pathChanged?: boolean
+}
+
+/** A training path: which skills a card's levels raise most. */
+export interface PathDef {
+  id: string
+  role: Role
+  name: string
+  blurb: string
+  /** Main skills. */
+  skills: (keyof Attributes)[]
+  /** Percent of the gap to 99 a fully trained card closes, in the main skills and in the role's others. */
+  main: number
+  other: number
+}
+
+/** How a card would rate on a path ('' for even growth): at its level, and fully trained. */
+export interface PathOption {
+  id: string
+  now: number
+  full: number
 }
 
 export interface Captaincy {
@@ -208,6 +238,28 @@ export interface ResultExtras {
   newBest?: Record<string, boolean>
   /** Arenas reached for the first time: each earned a milestone card. */
   newArenas?: Record<string, string[]>
+  /** Which placement match this was, 1 to 5. Not set for other matches or a tie. */
+  placement?: Record<string, number>
+  /** The season goals this match moved, for the winner. */
+  goals?: Record<string, GoalStep[]>
+}
+
+/** How far a player is with a goal: `now` of the `of` times it asks for. */
+export interface GoalStep {
+  id: string
+  /** What one win has to do. */
+  text: string
+  now: number
+  of: number
+}
+
+/** What your trophies do after a match, with the streak bonus in the win. All 0 for a match from before your season's reset. */
+export interface MatchStakes {
+  win: number
+  loss: number
+  streak: number
+  /** Which placement match this is, or 0. */
+  placement: number
 }
 
 export interface CardForm {
@@ -304,7 +356,8 @@ export interface TrophyProgress {
   road: TrophyStep[]
   buffer: number
   start: number
-  history: { matchId: string; at: string; delta: number; trophies: number }[]
+  /** Oldest first. A season's reset has no match, and the number of the season it started (0 for a match). */
+  history: { matchId: string; at: string; delta: number; trophies: number; season: number }[]
   rank: ArenaRank
   best: number
 }
@@ -354,6 +407,8 @@ export interface MatchDTO {
     extras?: ResultExtras
   }
   ballLog?: BallEvent[]
+  /** Before a ranked match in a season ends. Missing from lists of matches. */
+  stakes?: MatchStakes | null
   trophyDeltaHome?: number
   trophyDeltaAway?: number
   rewards?: PlayerCard[]
@@ -497,8 +552,12 @@ export interface TeamScore {
   playedAt: string
 }
 
+/** A season in which a player finished enough goals for a retired legend. `all`: every one of them. */
+export interface GoalMark { season: number; all: boolean }
+
 export interface AccountStats {
-  account: User & { createdAt: string; rank: number; totalPlayers: number }
+  /** rank: null for a player who isn't on the season's leaderboard. season: null outside one. founder: has the Founder badge. */
+  account: User & { createdAt: string; rank: number | null; totalPlayers: number; season: number | null; founder: boolean; goalMarks: GoalMark[] }
   collection: {
     total: number
     byRarity: Record<Rarity, number>
@@ -627,6 +686,8 @@ export interface EngineModel {
     xpPerLevel: number
     /** Percent of the gap to 99 that a fully trained card has closed. */
     growthShare: number
+    /** Every training path, grouped by role. */
+    paths?: PathDef[]
     /** Training XP a win pays. */
     winTrainingXP: number
     levelCaps: Record<Rarity, number>
@@ -635,6 +696,45 @@ export interface EngineModel {
     sacrificeXP: { base: number; from: number; growth: number; min: number; sameMult: number; affinity: Record<Role, Record<Role, number>> }
     maxSacrifices: number
   }
+  /** The rules for seasons, once one is announced. */
+  season?: {
+    now: SeasonState['now']
+    next: SeasonState['next']
+    weeks: number
+    /** Cards a player keeps, and the places for them. A lower rarity can fill a higher one's place. */
+    size: number
+    rolePlaces: Record<Role, number>
+    rarityPlaces: Record<Rarity, number>
+    /** The highest level in week 1, week 2 and so on. After that a card's own cap counts. */
+    weekLimits: number[]
+    /** The most Legends a bot fields in those weeks. */
+    botLegends: number
+    /** Season 1 only. */
+    creditShare: number
+    creditMax: number
+    trophies: {
+      /** A win and the matching loss add up to this. */
+      exchange: number
+      /** What a match pays with this many more trophies than the opponent. */
+      examples: { lead: number; win: number; loss: number }[]
+      /** The most trophies a bot counts as having. */
+      botCeiling: number
+      /** Streaks pay trophies only below this. */
+      streakBelow: number
+      /** At a new season trophies above resetLine are halved, and those above resetCap don't count. */
+      resetLine: number
+      resetCap: number
+      starts: { before: number; after: number }[]
+      placementSteps: number[]
+      /** How often the same two players can meet in ranked matches. */
+      maxMeetings: number
+      meetingHours: number
+    }
+    /** Every goal, and how many earn a retired legend. Servers before season goals don't send these two. */
+    goals?: { need: number; list: { id: string; week: number; times: number; text: string }[] }
+    /** The retired legends of the season being played, or else of the one announced. */
+    legends?: PlayerCard[]
+  } | null
   ratings: RatingRules
   captain: CaptainRules
   masterstrokes: MasterstrokeDef[]
@@ -693,6 +793,8 @@ export interface ChemistryRules {
 
 export interface Streak {
   current: number
+  /** Whether wins in a row pay trophies: not in placement matches, nor high up in a season. */
+  pays: boolean
   nextWinBonus: number
   boostAt: number
   nextWinBoosted: boolean
@@ -849,4 +951,70 @@ export interface TournamentSummary {
   createdAt: string
   yourOpenMatches: number
   youAreHost: boolean
+}
+
+/** Seasons as every page sees them. */
+export interface SeasonState {
+  /** The season being played: null before Season 1. */
+  now: { number: number; week: number; start: string; end: string; levelLimit: number; nextLimit: { level: number; at: string } | null } | null
+  /** The next season: null until three weeks before it starts. */
+  next: { number: number; startsAt: string } | null
+  /** The player has to choose their 14 before they can play. */
+  owes: boolean
+  /** Placement matches finished, how many there are, and the trophies the next one moves. Null for a player with none to play. */
+  placement: { played: number; of: number; step: number } | null
+  /** Goals finished this season, how many earn a retired legend, and how many there are. Null outside a season. */
+  goals: GoalCount | null
+  /** The ended seasons with a retired legend to choose now. Servers before season goals don't send it. */
+  claims?: number[]
+}
+
+export interface GoalCount { done: number; need: number; total: number }
+
+/** The three retired legends of an ended season, one of which the player can choose. */
+export interface LegendClaim {
+  season: number
+  legends: PlayerCard[]
+  /** The cricketers among them the player has a card of. */
+  owned: string[]
+}
+
+/** What the season page needs. The choice of 14 is for the current season if one is owed, otherwise the next. */
+export interface SeasonView extends SeasonState {
+  suggestion: { cardIds: string[]; keepIds: string[] } | null
+  /** Cards that can't stay trained, because they did last season. */
+  barred: string[]
+  /** Percent of the XP in reset and lost cards that is paid back, and the most it can be. 0 after Season 1. */
+  creditShare: number
+  creditMax: number
+  trainingXp: number
+  /** Your trophies now and at the start of the season. Null when there is nothing to choose. */
+  trophies: { before: number; after: number } | null
+  /** Every week of the season being played. The goals are null until the week opens. */
+  weeks: { week: number; opensAt: string; goals: GoalStep[] | null }[]
+  /** The retired legends on offer this season, or else in the one announced. */
+  legends: PlayerCard[]
+  /** Servers before season goals don't send it. */
+  toClaim?: LegendClaim[]
+}
+
+/** A player's 14. It names every card they own, so none is lost that they didn't see. */
+export interface SeasonChoice {
+  season: number
+  cardIds: string[]
+  keepIds: string[]
+  loseIds: string[]
+  /** The suggested 14, unchanged. */
+  auto: boolean
+}
+
+export interface SeasonOutcome {
+  credit: number
+  xpDropped: number
+  /** Cards that stay trained, go back to level 1, and are lost. */
+  kept: number
+  reset: number
+  lost: number
+  trophiesBefore: number
+  trophiesAfter: number
 }

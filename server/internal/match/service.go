@@ -1,16 +1,15 @@
 package match
 
 import (
-	"sort"
-	"log"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"math/rand"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/sudhanshushekhar/cricket-card-game/internal/bot"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/cards"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/engine"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/matchmaking"
@@ -32,81 +31,6 @@ type Service struct {
 	Q     *matchmaking.Queue
 	// OnComplete, if set, runs after a match finishes (tournaments advance from it).
 	OnComplete func(context.Context, store.MatchRow)
-}
-
-func (s *Service) CreateBotMatch(ctx context.Context, user store.User) (store.MatchRow, error) {
-	catalog, err := s.Store.Players(ctx)
-	if err != nil {
-		return store.MatchRow{}, err
-	}
-	seed := time.Now().UnixNano()
-	deck := bot.Generate(seed, user.Trophies, catalog)
-	prof, _ := json.Marshal(deck.Profile)
-	m, err := s.Store.InsertMatch(ctx, store.MatchRow{
-		HomeUserID: user.ID,
-		IsBot:      true,
-		BotProfile: prof,
-		Status:     StatusLineup,
-		Seed:       seed,
-	})
-	if err != nil {
-		return m, err
-	}
-	snap, _ := json.Marshal(deck.Lineup.Cards)
-	now := time.Now()
-	ids := cardIDs(deck.Lineup.Cards)
-	_ = s.Store.UpsertLineup(ctx, store.LineupRow{
-		MatchID: m.ID, UserID: "bot",
-		CardIDs: parseIDs(ids), BattingOrder: parseIDs(deck.Lineup.BattingOrder),
-		BowlingPlan: parseIDs(deck.Lineup.BowlingPlan),
-		LockedAt: &now, Snapshot: snap, CaptainID: idPtr(deck.Lineup.CaptainID),
-	})
-	return m, nil
-}
-
-func (s *Service) CreatePvPMatch(ctx context.Context, user store.User) (store.MatchRow, bool, error) {
-	band := trophy.Band(user.Trophies)
-	opp, found, err := s.Q.PopOldestOther(ctx, band, user.ID)
-	if err != nil {
-		return store.MatchRow{}, false, err
-	}
-	if found {
-		existing, err := s.Store.MatchesForUser(ctx, opp, 8)
-		if err != nil {
-			return store.MatchRow{}, false, err
-		}
-		for _, cand := range existing {
-			if cand.Status == StatusMatching && cand.HomeUserID == opp {
-				away := user.ID
-				cand.AwayUserID = &away
-				cand.IsBot = false
-				cand.Status = StatusLineup
-				if err := s.Store.UpdateMatch(ctx, cand); err != nil {
-					return cand, false, err
-				}
-				return cand, true, nil
-			}
-		}
-		seed := time.Now().UnixNano()
-		m, err := s.Store.InsertMatch(ctx, store.MatchRow{
-			HomeUserID: user.ID,
-			AwayUserID: &opp,
-			IsBot:      false,
-			Status:     StatusLineup,
-			Seed:       seed,
-		})
-		return m, true, err
-	}
-	if err := s.Q.Enqueue(ctx, band, user.ID); err != nil {
-		return store.MatchRow{}, false, err
-	}
-	m, err := s.Store.InsertMatch(ctx, store.MatchRow{
-		HomeUserID: user.ID,
-		IsBot:      false,
-		Status:     StatusMatching,
-		Seed:       time.Now().UnixNano(),
-	})
-	return m, false, err
 }
 
 // LineupGrace is how long a player-vs-player opponent who has locked in waits
@@ -154,59 +78,42 @@ func (s *Service) LockStaleLineup(ctx context.Context, m store.MatchRow) error {
 		if err != nil {
 			return err
 		}
-		req, err := s.DefaultLineup(ctx, u)
-		if err != nil {
-			return err
-		}
 		log.Printf("match %s: lineup timed out for %s, using their default", m.ID, u.Username)
-		return s.LockLineup(ctx, u, m.ID, req)
+		return s.lockDefault(ctx, u, m)
 	}
 	return nil
 }
 
-// DefaultLineup is the user's saved team and strategy if it is still valid
-// (every card still owned, rules still met); otherwise their best cards by
-// overall with balanced tactics.
-func (s *Service) DefaultLineup(ctx context.Context, user store.User) (LineupReq, error) {
-	owned, err := s.Store.CardsForUser(ctx, user.ID)
+// lockDefault locks a team for a player who isn't there to do it.
+func (s *Service) lockDefault(ctx context.Context, user store.User, m store.MatchRow) error {
+	now := time.Now()
+	cards, err := s.playable(ctx, user, now)
+	if err != nil {
+		return err
+	}
+	req, err := s.defaultLineup(ctx, user, cards, engine.PitchForSeed(m.Seed))
+	if err != nil {
+		return fmt.Errorf("%s can't field a team: %w", user.Username, err)
+	}
+	return s.lock(ctx, user, m.ID, req, cards, now)
+}
+
+// DefaultLineup is the user's saved team and strategy, repaired if need be (see
+// SavedTeam); otherwise their best cards for the pitch with balanced tactics.
+func (s *Service) DefaultLineup(ctx context.Context, user store.User, pitch engine.Pitch) (LineupReq, error) {
+	cards, err := s.playable(ctx, user, time.Now())
 	if err != nil {
 		return LineupReq{}, err
 	}
-	byID := map[string]store.CardRow{}
-	for _, c := range owned {
-		byID[c.ID.String()] = c
+	return s.defaultLineup(ctx, user, cards, pitch)
+}
+
+func (s *Service) defaultLineup(ctx context.Context, user store.User, all []engine.Card, pitch engine.Pitch) (LineupReq, error) {
+	if req, _, ok, err := s.savedTeam(ctx, user, all); err != nil || ok {
+		return req, err
 	}
-	if sq, err := s.Store.Squad(ctx, user.ID); err == nil && len(sq.CardIDs) == 7 {
-		req := LineupReq{CardIDs: strs(sq.CardIDs), BattingOrder: strs(sq.BattingOrder), BowlingPlan: strs(sq.BowlingPlan), BatPlan: sq.BatPlan, BowlPlan: sq.BowlPlan}
-		if req.validatePlans() != nil {
-			req.BatPlan, req.BowlPlan = "", ""
-		}
-		if sq.CaptainID != nil {
-			req.CaptainID = sq.CaptainID.String()
-		}
-		if lu, ok := toLineup(user, req, byID); ok {
-			if req.CaptainID == "" {
-				req.CaptainID = engine.CaptainOf(lu).ID
-				lu.CaptainID = req.CaptainID
-			}
-			if engine.ValidateLineup(lu) == nil {
-				return req, nil
-			}
-		}
-	}
-	byRole := map[engine.Role][]store.CardRow{}
-	for _, c := range owned {
-		byRole[c.Player.Role] = append(byRole[c.Player.Role], c)
-	}
-	var pick []engine.Card
-	for role, n := range map[engine.Role]int{engine.RoleBAT: 3, engine.RoleWK: 1, engine.RoleAR: 1, engine.RoleBOWL: 2} {
-		cs := byRole[role]
-		sort.Slice(cs, func(i, j int) bool { return engine.Overall(cs[i].ToEngine()) > engine.Overall(cs[j].ToEngine()) })
-		for i := 0; i < n && i < len(cs); i++ {
-			pick = append(pick, cs[i].ToEngine())
-		}
-	}
-	if len(pick) != 7 {
+	pick, ok := engine.AutoPick(all, pitch)
+	if !ok {
 		return LineupReq{}, fmt.Errorf("not enough cards to field a team")
 	}
 	return LineupReq{
@@ -230,6 +137,9 @@ func (s *Service) SaveDefault(ctx context.Context, user store.User, req LineupRe
 		return fmt.Errorf("every card in the squad must be one you own")
 	}
 	if err := engine.ValidateLineup(lu); err != nil {
+		return err
+	}
+	if err := oneOfEach(lu.Cards); err != nil {
 		return err
 	}
 	if err := req.validatePlans(); err != nil {
@@ -264,50 +174,6 @@ func strs(ids []uuid.UUID) []string {
 	return out
 }
 
-func (s *Service) FallbackBotIfNeeded(ctx context.Context, m store.MatchRow, user store.User) (store.MatchRow, error) {
-	if m.Status != StatusMatching {
-		return m, nil
-	}
-	band := trophy.Band(user.Trophies)
-	waited, _ := s.Q.WaitedSeconds(ctx, band, user.ID)
-	opp, found, _ := s.Q.PopOldestOther(ctx, band, user.ID)
-	if found {
-		m.AwayUserID = &opp
-		m.Status = StatusLineup
-		_ = s.Q.Dequeue(ctx, band, user.ID)
-		if err := s.Store.UpdateMatch(ctx, m); err != nil {
-			return m, err
-		}
-		return m, nil
-	}
-	if waited < 20 {
-		return m, nil
-	}
-	_ = s.Q.Dequeue(ctx, band, user.ID)
-	catalog, err := s.Store.Players(ctx)
-	if err != nil {
-		return m, err
-	}
-	deck := bot.Generate(m.Seed, user.Trophies, catalog)
-	prof, _ := json.Marshal(deck.Profile)
-	m.IsBot = true
-	m.BotProfile = prof
-	m.Status = StatusLineup
-	if err := s.Store.UpdateMatch(ctx, m); err != nil {
-		return m, err
-	}
-	snap, _ := json.Marshal(deck.Lineup.Cards)
-	now := time.Now()
-	ids := cardIDs(deck.Lineup.Cards)
-	_ = s.Store.UpsertLineup(ctx, store.LineupRow{
-		MatchID: m.ID, UserID: "bot",
-		CardIDs: parseIDs(ids), BattingOrder: parseIDs(deck.Lineup.BattingOrder),
-		BowlingPlan: parseIDs(deck.Lineup.BowlingPlan),
-		LockedAt: &now, Snapshot: snap, CaptainID: idPtr(deck.Lineup.CaptainID),
-	})
-	return m, nil
-}
-
 // LineupReq is what a player chooses before a match: the seven, the captain,
 // and the batting and bowling orders. Tactics and the toss call are the captain's.
 type LineupReq struct {
@@ -328,7 +194,23 @@ func (r LineupReq) validatePlans() error {
 	return engine.ValidateBreakCall(engine.BreakCall(r.BowlPlan), "bowl")
 }
 
+// LockLineup locks the team a player has picked for a match.
 func (s *Service) LockLineup(ctx context.Context, user store.User, matchID uuid.UUID, req LineupReq) error {
+	now := time.Now()
+	if err := s.mustHaveChosen(ctx, user, now); err != nil {
+		return err
+	}
+	owned, err := s.Store.CardsForUser(ctx, user.ID)
+	if err != nil {
+		return err
+	}
+	return s.lock(ctx, user, matchID, req, engineCards(owned), now)
+}
+
+// lock locks a team made of the given cards, and starts the match if both sides
+// are ready. at is when it was decided which cards the player can use, so that a
+// season starting meanwhile makes the lock an old one (see trySimulate).
+func (s *Service) lock(ctx context.Context, user store.User, matchID uuid.UUID, req LineupReq, cards []engine.Card, at time.Time) error {
 	m, err := s.Store.MatchByID(ctx, matchID)
 	if err != nil {
 		return err
@@ -339,21 +221,13 @@ func (s *Service) LockLineup(ctx context.Context, user store.User, matchID uuid.
 	if m.HomeUserID != user.ID && (m.AwayUserID == nil || *m.AwayUserID != user.ID) {
 		return fmt.Errorf("not your match")
 	}
-	owned, err := s.Store.CardsForUser(ctx, user.ID)
-	if err != nil {
-		return err
-	}
-	byID := map[string]store.CardRow{}
-	for _, c := range owned {
-		byID[c.ID.String()] = c
-	}
 	var engCards []engine.Card
 	for _, id := range req.CardIDs {
-		c, ok := byID[id]
-		if !ok {
+		c := engine.CardByID(cards, id)
+		if c == nil {
 			return fmt.Errorf("card %s not owned", id)
 		}
-		engCards = append(engCards, c.ToEngine())
+		engCards = append(engCards, *c)
 	}
 	lu := engine.Lineup{
 		UserID: user.ID.String(), Cards: engCards,
@@ -362,16 +236,18 @@ func (s *Service) LockLineup(ctx context.Context, user store.User, matchID uuid.
 	if err := engine.ValidateLineup(lu); err != nil {
 		return err
 	}
+	if err := oneOfEach(lu.Cards); err != nil {
+		return err
+	}
 	if err := req.validatePlans(); err != nil {
 		return err
 	}
-	now := time.Now()
 	snap, _ := json.Marshal(engCards)
 	if err := s.Store.UpsertLineup(ctx, store.LineupRow{
 		MatchID: matchID, UserID: user.ID.String(),
 		CardIDs: parseIDs(req.CardIDs), BattingOrder: parseIDs(req.BattingOrder),
 		BowlingPlan: parseIDs(req.BowlingPlan),
-		LockedAt: &now, Snapshot: snap, CaptainID: idPtr(req.CaptainID),
+		LockedAt:    &at, Snapshot: snap, CaptainID: idPtr(req.CaptainID),
 		BatPlan: req.BatPlan, BowlPlan: req.BowlPlan,
 	}); err != nil {
 		return err
@@ -454,10 +330,12 @@ func (s *Service) grantMatchXP(ctx context.Context, user store.User, matchID uui
 	return s.Store.RecordMatchXP(ctx, matchID, user.ID, entries, applyMatchXP)
 }
 
-func applyMatchXP(level, xp int, r engine.Rarity, gain int) (int, int) {
-	level, xp, _ = cards.ApplyXP(level, xp, r, gain)
+func applyMatchXP(c store.CardRow, gain int) (level, xp int) {
+	level, xp, _ = cards.ApplyXP(c.Level, c.XP, c.Rarity, gain, c.LevelLimit)
 	return level, xp
 }
+
+var errCardFull = errors.New("This card already has all the XP it can use")
 
 // MaxSacrifices caps one training session.
 const MaxSacrifices = 20
@@ -473,6 +351,7 @@ type TrainResult struct {
 	OverallBefore int `json:"overallBefore"`
 	OverallAfter  int `json:"overallAfter"`
 	LevelCap      int `json:"levelCap"`
+	LevelLimit    int `json:"levelLimit"` // the most it can reach now (store.CardRow.LevelLimit)
 
 	TrainingXPUsed int `json:"trainingXpUsed"` // part of XPGained
 	TrainingXPLeft int `json:"trainingXpLeft"`
@@ -480,8 +359,10 @@ type TrainResult struct {
 
 // planTraining works out a session. The sacrificed cards count first; up to
 // trainingXP of the player's balance then fills the card towards its level cap,
-// and only what it can use is charged.
-func planTraining(target store.CardRow, sacs []store.CardRow, trainingXP, balance int) (TrainResult, error) {
+// and only what it can use is charged. Early in a season some of that is saved
+// on the card for later weeks. path is the card's first path if it is
+// being picked now, or "".
+func planTraining(target store.CardRow, sacs []store.CardRow, trainingXP, balance int, path string) (TrainResult, error) {
 	if trainingXP < 0 {
 		return TrainResult{}, fmt.Errorf("training XP can't be negative")
 	}
@@ -495,19 +376,26 @@ func planTraining(target store.CardRow, sacs []store.CardRow, trainingXP, balanc
 	if target.Level >= cap {
 		return TrainResult{}, fmt.Errorf("%s is already at the level cap (%d)", target.Player.Name, cap)
 	}
+	if cards.XPToCap(target.Level, target.XP, target.Rarity) == 0 {
+		return TrainResult{}, errCardFull
+	}
+	path, err := trainingPath(target, path)
+	if err != nil {
+		return TrainResult{}, err
+	}
 	gain := 0
 	for _, c := range sacs {
 		gain += cards.XPForSacrifice(engine.Overall(c.ToEngine()), c.Player.Role, target.Player.Role, c.PlayerID == target.PlayerID)
 	}
 	used := min(trainingXP, max(0, cards.XPToCap(target.Level, target.XP, target.Rarity)-gain))
 	gain += used
-	lvl, xp, wasted := cards.ApplyXP(target.Level, target.XP, target.Rarity, gain)
+	lvl, xp, wasted := cards.ApplyXP(target.Level, target.XP, target.Rarity, gain, target.LevelLimit)
 	before := target.ToEngine()
 	after := before
-	after.Level = lvl
+	after.Level, after.Path = lvl, path
 	return TrainResult{
 		XPGained: gain, LevelBefore: target.Level, LevelAfter: lvl, XPAfter: xp, XPToNext: cards.XPToNext(lvl),
-		Wasted: wasted, OverallBefore: engine.Overall(before), OverallAfter: engine.Overall(after), LevelCap: cap,
+		Wasted: wasted, OverallBefore: engine.Overall(before), OverallAfter: engine.Overall(after), LevelCap: cap, LevelLimit: target.LevelLimit,
 		TrainingXPUsed: used, TrainingXPLeft: balance - used,
 	}, nil
 }
@@ -531,21 +419,40 @@ func (s *Service) checkSacrifices(ctx context.Context, user store.User, targetID
 		}
 		seen[id] = true
 	}
-	squad, err := s.Store.Squad(ctx, user.ID)
+	rows, err := s.Store.CardsForUser(ctx, user.ID)
 	if err != nil {
 		return err
 	}
-	for _, id := range squad.CardIDs {
-		if seen[id] {
-			c, _ := s.Store.CardByID(ctx, id)
-			return fmt.Errorf("%s is in your saved squad. Swap them out of the squad first", c.Player.Name)
+	owned := engineCards(rows)
+	team, _, ok, err := s.savedTeam(ctx, user, owned)
+	if err != nil {
+		return err
+	}
+	if !ok { // nothing saved, or beyond repair: guard what is stored
+		sq, err := s.Store.Squad(ctx, user.ID)
+		if err != nil {
+			return err
+		}
+		team.CardIDs = strs(sq.CardIDs)
+	}
+	gone := map[string]bool{}
+	for id := range seen {
+		gone[id.String()] = true
+	}
+	for _, id := range team.CardIDs {
+		if c := engine.CardByID(owned, id); c != nil && gone[id] {
+			return fmt.Errorf("%s is in your saved squad. Swap them out of the squad first", c.Name)
 		}
 	}
-	return nil
+	if err := keepsATeam(owned, gone); err != nil {
+		return err
+	}
+	return s.keepsSeven(ctx, user, owned, gone)
 }
 
-// PreviewTraining computes the result of a training session without changing anything.
-func (s *Service) PreviewTraining(ctx context.Context, user store.User, targetID uuid.UUID, sacIDs []uuid.UUID, trainingXP int) (TrainResult, error) {
+// PreviewTraining computes the result of a training session without changing
+// anything. It works before a path is picked, with even growth.
+func (s *Service) PreviewTraining(ctx context.Context, user store.User, targetID uuid.UUID, sacIDs []uuid.UUID, trainingXP int, path string) (TrainResult, error) {
 	if err := s.checkSacrifices(ctx, user, targetID, sacIDs); err != nil {
 		return TrainResult{}, err
 	}
@@ -565,23 +472,30 @@ func (s *Service) PreviewTraining(ctx context.Context, user store.User, targetID
 	if err != nil {
 		return TrainResult{}, err
 	}
-	return planTraining(target, sacs, trainingXP, now.TrainingXP)
+	return planTraining(target, sacs, trainingXP, now.TrainingXP, path)
 }
 
 // Train levels up the target with sacrificed cards, training XP or both, all in
-// one transaction.
-func (s *Service) Train(ctx context.Context, user store.User, targetID uuid.UUID, sacIDs []uuid.UUID, trainingXP int) (store.CardRow, TrainResult, error) {
+// one transaction. A card without a path must be given one here.
+func (s *Service) Train(ctx context.Context, user store.User, targetID uuid.UUID, sacIDs []uuid.UUID, trainingXP int, path string) (store.CardRow, TrainResult, error) {
 	if err := s.checkSacrifices(ctx, user, targetID, sacIDs); err != nil {
 		return store.CardRow{}, TrainResult{}, err
 	}
 	var result TrainResult
-	_, err := s.Store.Train(ctx, user.ID, targetID, sacIDs, func(target store.CardRow, sacs []store.CardRow, balance int) (int, int, int, int, error) {
-		r, err := planTraining(target, sacs, trainingXP, balance)
+	_, err := s.Store.Train(ctx, user.ID, targetID, sacIDs, func(target store.CardRow, sacs []store.CardRow, balance int) (store.TrainOutcome, error) {
+		r, err := planTraining(target, sacs, trainingXP, balance, path)
 		if err != nil {
-			return 0, 0, 0, 0, err
+			return store.TrainOutcome{}, err
+		}
+		p, err := trainingPath(target, path)
+		if err != nil {
+			return store.TrainOutcome{}, err
+		}
+		if p == "" {
+			return store.TrainOutcome{}, errNeedsPath
 		}
 		result = r
-		return r.LevelAfter, r.XPAfter, r.XPGained, r.TrainingXPUsed, nil
+		return store.TrainOutcome{Level: r.LevelAfter, XP: r.XPAfter, Path: p, Gained: r.XPGained, Spent: r.TrainingXPUsed}, nil
 	})
 	if err != nil {
 		return store.CardRow{}, TrainResult{}, err

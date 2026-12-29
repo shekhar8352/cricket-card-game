@@ -21,10 +21,37 @@ type Deck struct {
 	Lineup  engine.Lineup
 }
 
-func Generate(seed int64, userTrophies int, catalog []engine.Card) Deck {
+// pitchRedraws is how often a bot draws again when the pitch is against a
+// bowler's type. It doesn't always find one that suits, so bots still vary.
+// Bronze bots draw again once: new players have few bowlers to choose from.
+func pitchRedraws(arena string) int {
+	if arena == "Bronze" {
+		return 1
+	}
+	return 3
+}
+
+func bowls(r engine.Role) bool { return r == engine.RoleBOWL || r == engine.RoleAR }
+
+// Limits keep bots near what players can have during a season. Zero means no
+// limit.
+type Limits struct {
+	Level   int // the highest level of any card
+	Legends int // the most Legends in a team
+	// Trophies is the most a bot counts as having, give or take the usual 30. Its
+	// team still follows the player's total.
+	Trophies int
+}
+
+// Generate makes a bot and its team for the match with this seed.
+func Generate(seed int64, userTrophies int, catalog []engine.Card, limits Limits) Deck {
 	rng := rand.New(rand.NewSource(seed))
 	arena := trophy.ArenaFor(userTrophies)
-	offset := userTrophies + rng.Intn(61) - 30
+	offset := userTrophies
+	if limits.Trophies > 0 {
+		offset = min(offset, limits.Trophies)
+	}
+	offset += rng.Intn(61) - 30
 	if offset < 0 {
 		offset = 0
 	}
@@ -34,6 +61,7 @@ func Generate(seed int64, userTrophies int, catalog []engine.Card) Deck {
 		Arena:    arena.Name,
 	}
 
+	pitch := engine.PitchForSeed(seed)
 	byRole := map[engine.Role][]engine.Card{}
 	for _, c := range catalog {
 		if rarityOK(c.Rarity, arena.Name) {
@@ -43,6 +71,7 @@ func Generate(seed int64, userTrophies int, catalog []engine.Card) Deck {
 	need := []engine.Role{engine.RoleBAT, engine.RoleBAT, engine.RoleBAT, engine.RoleWK, engine.RoleAR, engine.RoleBOWL, engine.RoleBOWL}
 	var picked []engine.Card
 	used := map[string]bool{}
+	legends := 0
 	for _, role := range need {
 		pool := byRole[role]
 		if len(pool) == 0 {
@@ -59,15 +88,40 @@ func Generate(seed int64, userTrophies int, catalog []engine.Card) Deck {
 		for used[c.PlayerID] && len(pool) > 1 {
 			c = pool[rng.Intn(len(pool))]
 		}
+		// Bots pick bowlers for the pitch, as players can. The redraw ignores
+		// ratings, so it changes the kind of bowler, not how good they are.
+		for i := 0; i < pitchRedraws(arena.Name) && bowls(role) && engine.WrongBowling(pitch, c.BowlType); i++ {
+			if d := pool[rng.Intn(len(pool))]; !used[d.PlayerID] {
+				c = d
+			}
+		}
+		if c.Rarity == engine.RarityLegend && limits.Legends > 0 && legends == limits.Legends {
+			var others []engine.Card
+			for _, d := range pool {
+				if d.Rarity != engine.RarityLegend && !used[d.PlayerID] {
+					others = append(others, d)
+				}
+			}
+			if len(others) > 0 {
+				c = others[rng.Intn(len(others))]
+			}
+		}
+		if c.Rarity == engine.RarityLegend {
+			legends++
+		}
 		used[c.PlayerID] = true
 		c.ID = uuid.NewString()
 		c.Growth = engine.GrowthGap
 		c.Level = min(levelForArena(arena.Name, rng), engine.LevelCap(c.Rarity)) // same caps as players' cards
+		if limits.Level > 0 {
+			c.Level = min(c.Level, limits.Level)
+		}
 		// ±5% strength jitter, on top of the arena's strength boost.
 		jitter := ArenaBoost(arena.Name) + (rng.Float64()*0.10 - 0.05)
 		c.Attrs = scaleAttrs(c.Attrs, jitter)
 		picked = append(picked, c)
 	}
+	givePaths(seed, picked)
 
 	lu := engine.Lineup{
 		UserID:       "bot",
@@ -80,6 +134,24 @@ func Generate(seed int64, userTrophies int, catalog []engine.Card) Deck {
 	// cards a seed produces don't change.
 	lu.CaptainID = pickBotCaptain(rng, picked)
 	return Deck{Profile: p, Lineup: lu}
+}
+
+// givePaths puts each card on a random training path of its role. It draws from
+// its own source, so the players and levels a seed gives don't depend on paths.
+func givePaths(seed int64, cards []engine.Card) {
+	rng := rand.New(rand.NewSource(seed ^ 0x70617468)) // "path"
+	all := engine.Paths()
+	for i := range cards {
+		var ids []string
+		for _, p := range all {
+			if p.Role == cards[i].Role {
+				ids = append(ids, p.ID)
+			}
+		}
+		if len(ids) > 0 {
+			cards[i].Path = ids[rng.Intn(len(ids))]
+		}
+	}
 }
 
 func bowlingPlan(cards []engine.Card, rng *rand.Rand) []string {

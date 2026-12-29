@@ -1,6 +1,7 @@
 package seedcatalog
 
 import (
+	"math/rand"
 	"sort"
 	"testing"
 
@@ -55,7 +56,8 @@ func avg(l engine.Lineup) float64 {
 // better cards should win clearly more often as the gap grows, while upsets
 // still happen. Tiers are real catalog players picked by percentile per role.
 // The bands are centred on Phase 3's flatter skill curve (SkillCurveScale 17,
-// where calls decide more matches): measured 58.5, 69.3 and 80.2%.
+// where calls decide more matches). With the 222 cricketers of 2026-12-28 it
+// measured 62.1, 71.0 and 83.0%.
 func TestRatingGapDecidesMatches(t *testing.T) {
 	if testing.Short() {
 		t.Skip()
@@ -86,5 +88,97 @@ func TestRatingGapDecidesMatches(t *testing.T) {
 		if rate < c.min || rate > c.max {
 			t.Errorf("gap %.1f: stronger side won %.1f%%, want %.0f-%.0f%%", avg(top)-avg(low), rate*100, c.min*100, c.max*100)
 		}
+	}
+}
+
+// No card passes 94, whatever path it takes and whatever level it reaches.
+func TestNoPathPasses94(t *testing.T) {
+	for _, c := range All() {
+		c.Growth = engine.GrowthGap
+		for _, p := range engine.Paths() {
+			if p.Role != c.Role {
+				continue
+			}
+			c.Path = p.ID
+			for c.Level = 1; c.Level <= engine.LevelCap(c.Rarity); c.Level++ {
+				if o := engine.Overall(c); o > 94 {
+					t.Errorf("%s on the %s path rates %d at level %d, want at most 94", c.Name, p.Name, o, c.Level)
+				}
+			}
+		}
+	}
+}
+
+// A path must be a real choice: none may be plainly better or worse than even
+// growth. Two copies of the same fully trained team play each other, one with
+// the path, so only the path differs. The goal is 48 to 52%; the bands here are
+// wider because the sample is small enough for every test run.
+func TestPathsAreEven(t *testing.T) {
+	if testing.Short() {
+		t.Skip()
+	}
+	byRole := map[engine.Role][]engine.Card{}
+	for _, c := range All() {
+		if c.Rarity == engine.RarityBronze {
+			continue
+		}
+		Enrich(&c)
+		c.Growth, c.Level = engine.GrowthGap, engine.LevelCap(c.Rarity)
+		byRole[c.Role] = append(byRole[c.Role], c)
+	}
+	team := func(rng *rand.Rand) []engine.Card {
+		var cards []engine.Card
+		used := map[string]bool{}
+		for _, r := range []engine.Role{engine.RoleBAT, engine.RoleBAT, engine.RoleBAT, engine.RoleWK, engine.RoleAR, engine.RoleBOWL, engine.RoleBOWL} {
+			c := byRole[r][rng.Intn(len(byRole[r]))]
+			for used[c.PlayerID] {
+				c = byRole[r][rng.Intn(len(byRole[r]))]
+			}
+			used[c.PlayerID] = true
+			cards = append(cards, c)
+		}
+		return cards
+	}
+	lineup := func(cards []engine.Card, user string, p engine.PathDef) engine.Lineup {
+		cs := append([]engine.Card(nil), cards...)
+		for i := range cs {
+			cs[i].ID = user + cs[i].PlayerID
+			if cs[i].Role == p.Role {
+				cs[i].Path = p.ID
+			}
+		}
+		l := engine.Lineup{UserID: user, Cards: cs, BattingOrder: engine.DefaultBattingOrder(cs), BowlingPlan: engine.DefaultBowlingPlan(cs)}
+		l.CaptainID = engine.CaptainOf(l).ID
+		return l
+	}
+	for _, p := range engine.Paths() {
+		t.Run(string(p.Role)+" "+p.ID, func(t *testing.T) {
+			t.Parallel()
+			const n = 4000
+			won := 0.0
+			for i := 0; i < n; i++ {
+				// Each team and pitch is played twice, with the sides swapped.
+				cards := team(rand.New(rand.NewSource(int64(i / 2))))
+				h, a, side := lineup(cards, "p", p), lineup(cards, "e", engine.PathDef{}), "home"
+				if i%2 == 1 {
+					h, a, side = a, h, "away"
+				}
+				r, err := engine.Simulate(int64(500000+i/2), h, a, engine.TossResult{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				switch r.Winner {
+				case side:
+					won++
+				case "tie":
+					won += 0.5
+				}
+			}
+			rate := 100 * won / n
+			t.Logf("wins %.1f%% against even growth", rate)
+			if rate < 47 || rate > 53 {
+				t.Errorf("the %s path wins %.1f%% against even growth, want 47 to 53%%", p.Name, rate)
+			}
+		})
 	}
 }

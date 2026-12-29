@@ -27,6 +27,7 @@ import { endsLow } from '../lib/fieldShape'
 import { Panel } from '../components/ui/chrome'
 import { useUI } from '../store/ui'
 import type { Approach, BallEvent, FieldPlan, MatchDTO, PlayerCard as Card } from '../types/engine'
+import { shortName } from '../lib/cardStats'
 import { cn } from '../lib/cn'
 import {
   BALLS_PER_OVER, OVERS, ballChip, batLine, battedFirstBats, bowlLine, chaseLine, cleanCommentary, computeLive, lastOverLine, oversText, pressureOn, rate, situation, strikeRate, toneForYou,
@@ -94,7 +95,8 @@ export function LiveMatchPage() {
     for (const c of [...(m?.homeLineup?.cards ?? []), ...(m?.awayLineup?.cards ?? [])]) map.set(c.id, c)
     return map
   }, [m])
-  const name = (cid: string) => cards.get(cid)?.name.split(' ').slice(-1)[0] ?? 'Player'
+  const names = useMemo(() => [...cards.values()].map((c) => c.name), [cards])
+  const name = (cid: string) => shortName(cards.get(cid)?.name ?? 'Player', names)
   const fullName = (cid: string) => cards.get(cid)?.name ?? 'Player'
 
   const par = m?.pitch?.par
@@ -625,7 +627,7 @@ function OverStrip({ st, name, bare }: { st: InningsState; name: (id: string) =>
               </div>
               <span className="text-xs text-muted text-center leading-tight">
                 Ov {i + 1}
-                {o && <span className="block truncate max-w-16">{name(o.bowlerId)}</span>}
+                <span className="block min-h-[2.5em] font-display font-semibold tracking-tight [overflow-wrap:anywhere]">{o && name(o.bowlerId)}</span>
               </span>
             </li>
           )

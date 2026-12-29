@@ -50,7 +50,7 @@ func saveAsBefore(t *testing.T, s *Service, ctx context.Context, matchID uuid.UU
 
 func lockDefault(t *testing.T, s *Service, ctx context.Context, u store.User, matchID uuid.UUID) {
 	t.Helper()
-	req, err := s.DefaultLineup(ctx, u)
+	req, err := s.DefaultLineup(ctx, u, engine.PitchBalanced)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestServiceOldBotTeamRenewedAtStart(t *testing.T) {
 	s, ctx := testService(t)
 	u := newPlayer(t, s, ctx)
 	u.Trophies = trophy.NextAfter("Mythic").MinTrophy // Hall of Fame, where the boost matters most
-	m, err := s.CreateBotMatch(ctx, u)
+	m, _, err := s.CreateBotMatch(ctx, u)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestServiceOldPlayerTeamRenewedAtStart(t *testing.T) {
 func TestServiceNewBotTeamUntouchedAtStart(t *testing.T) {
 	s, ctx := testService(t)
 	u := newPlayer(t, s, ctx)
-	m, err := s.CreateBotMatch(ctx, u)
+	m, _, err := s.CreateBotMatch(ctx, u)
 	if err != nil {
 		t.Fatal(err)
 	}

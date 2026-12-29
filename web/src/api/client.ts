@@ -1,5 +1,5 @@
 import type { SavedDefault } from '../lib/plan'
-import type { AccountStats, CallBody, PublicProfile, EngineModel, LeaderRow, MatchDTO, OddsRequest, OddsResult, PlayerCard, Streak, SuperOverPicks, Tournament, TournamentSummary, TrainResult, TrophyProgress, User } from '../types/engine'
+import type { AccountStats, CallBody, PublicProfile, EngineModel, LeaderRow, MatchDTO, OddsRequest, OddsResult, PathOption, PlayerCard, SeasonChoice, SeasonOutcome, SeasonState, SeasonView, Streak, SuperOverPicks, Tournament, TournamentSummary, TrainResult, TrophyProgress, User } from '../types/engine'
 
 /** Before a match the player picks the seven, the captain, the orders and a game plan for each discipline. */
 export interface LineupBody {
@@ -24,6 +24,15 @@ export function setToken(t: string | null) {
   else localStorage.removeItem(TOKEN_KEY)
 }
 
+/** A refusal by the server: its message, and the HTTP status. */
+export class ApiError extends Error {
+  readonly status: number
+  constructor(message: string, status: number) {
+    super(message)
+    this.status = status
+  }
+}
+
 async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers)
   headers.set('Content-Type', 'application/json')
@@ -36,7 +45,7 @@ async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
   if (!res.ok) {
     const t = (await res.text()).trim()
-    throw new Error(t || res.statusText)
+    throw new ApiError(t || res.statusText, res.status)
   }
   if (res.status === 204) return undefined as T
   return res.json()
@@ -56,7 +65,7 @@ export const api = {
     req<{ token: string; user: User; recoveryCode: string }>('/auth/recover', {
       method: 'POST', body: JSON.stringify({ username, code, password }),
     }),
-  me: () => req<{ user: User; streak?: Streak; hasRecoveryCode?: boolean; trainingXp?: number }>('/me'),
+  me: () => req<{ user: User; streak?: Streak; hasRecoveryCode?: boolean; trainingXp?: number; season?: SeasonState; openMatch?: { id: string; status: string } | null }>('/me'),
   /** Signs out every other device. This one carries on with the token that comes back. */
   changePassword: (current: string, password: string) =>
     req<{ token: string }>('/me/password', { method: 'POST', body: JSON.stringify({ current, password }) }),
@@ -73,15 +82,30 @@ export const api = {
   engineModel: () => req<EngineModel>('/engine/model'),
   engineOdds: (body: OddsRequest) => req<OddsResult>('/engine/odds', { method: 'POST', body: JSON.stringify(body) }),
   cards: () => req<PlayerCard[]>('/cards'),
-  /** Spends up to `trainingXp` of the balance: only what the card can use is charged. */
-  train: (id: string, sacrificeIds: string[], trainingXp: number) =>
+  /** Spends up to `trainingXp` of the balance: only what the card can use is charged. `path` is a card's first path, '' if it has one. */
+  train: (id: string, sacrificeIds: string[], trainingXp: number, path: string) =>
     req<{ card: PlayerCard; result: TrainResult; xpGained: number }>(`/cards/${id}/train`, {
-      method: 'POST', body: JSON.stringify({ sacrificeIds, trainingXp }),
+      method: 'POST', body: JSON.stringify({ sacrificeIds, trainingXp, path }),
     }),
-  previewTraining: (id: string, sacrificeIds: string[], trainingXp: number) =>
+  previewTraining: (id: string, sacrificeIds: string[], trainingXp: number, path: string) =>
     req<{ result: TrainResult; xpGained: number }>(`/cards/${id}/train`, {
-      method: 'POST', body: JSON.stringify({ sacrificeIds, trainingXp, dryRun: true }),
+      method: 'POST', body: JSON.stringify({ sacrificeIds, trainingXp, path, dryRun: true }),
     }),
+  /** How a card would rate on each training path. */
+  pathOptions: (id: string) => req<{ options: PathOption[] }>(`/cards/${id}/paths`),
+  /** Picks a card's first path, or uses its one change. */
+  setPath: (id: string, path: string) =>
+    req<{ card: PlayerCard }>(`/cards/${id}/path`, { method: 'PUT', body: JSON.stringify({ path }) }),
+  season: () => req<SeasonView>('/season'),
+  /** Checks a choice of 14 cards and says what would happen. Nothing changes. */
+  previewSeason: (choice: SeasonChoice) =>
+    req<SeasonOutcome>('/season/choose', { method: 'POST', body: JSON.stringify({ ...choice, dryRun: true }) }),
+  /** Starts the season with 14 cards. The ones in `loseIds` are lost for good. */
+  chooseSquad: (choice: SeasonChoice) =>
+    req<SeasonOutcome>('/season/choose', { method: 'POST', body: JSON.stringify(choice) }),
+  /** Takes one of the retired legends earned in an ended season. It can't be changed. */
+  claimLegend: (season: number, playerId: string) =>
+    req<PlayerCard>('/season/legend', { method: 'POST', body: JSON.stringify({ season, playerId }) }),
   squad: () => req<SavedDefault>('/squad'),
   saveSquad: (body: LineupBody) =>
     req<{ ok: string }>('/squad', { method: 'PUT', body: JSON.stringify(body) }),

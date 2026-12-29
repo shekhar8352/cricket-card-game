@@ -9,10 +9,13 @@ import { api } from '../api/client'
 import { Panel } from '../components/ui/chrome'
 import { PitchCard, PlanSegment } from '../components/match/MatchPlan'
 import { cn } from '../lib/cn'
+import { ROLE_LABEL } from '../lib/labels'
+import { pathsFor, skillNames } from '../lib/paths'
 import { RatingBadge } from '../components/card/RatingBadge'
 import { APPROACH, FIELD } from '../lib/strategy'
 import { DELTA_KEYS, DELTA_LABEL, deltaWords } from '../components/engine/deltas'
 import { DeltaChips, Section, Table } from '../components/engine/parts'
+import { Seasons } from '../components/engine/Seasons'
 import { MomentumRules, Reviews, TacticCards } from '../components/engine/Tactics'
 import type { Approach, BowlType, EngineModel, FieldPlan, Outcome, Pitch, WeightDelta } from '../types/engine'
 
@@ -46,6 +49,7 @@ const TOC = [
   ['break', 'Innings break & Super Over'],
   ['ratings', 'Match ratings & XP'],
   ['after', 'After the match'],
+  ['seasons', 'Seasons'],
   ['fairness', 'Fairness & bots'],
 ] as const
 
@@ -58,7 +62,7 @@ export function EnginePage() {
       <nav className="hidden lg:block" aria-label="On this page">
         <div className="sticky top-24 space-y-1 text-sm">
           <p className="text-xs font-bold uppercase tracking-wider text-muted mb-2">On this page</p>
-          {TOC.map(([id, label]) => (
+          {TOC.filter(([id]) => id !== 'seasons' || m?.season).map(([id, label]) => (
             <a key={id} href={`#${id}`} className="block rounded-lg px-2 py-1.5 text-muted hover:text-fg hover:bg-black/5 dark:hover:bg-white/10">{label}</a>
           ))}
         </div>
@@ -96,7 +100,8 @@ export function EnginePage() {
             <BreakAndSuperOver m={m} />
             <Ratings m={m} />
             <After m={m} />
-            <Fairness />
+            <Seasons m={m} />
+            <Fairness m={m} />
           </>
         )}
       </article>
@@ -204,7 +209,7 @@ function Flow({ m }: { m: EngineModel }) {
         {[
           ['Match created', 'A random seed is fixed for the match. It decides the pitch and every dice roll, before anyone picks a team.'],
           ['Pitch revealed', 'Both captains see the pitch report before choosing a lineup, so you can pick players who suit it.'],
-          ['Lineups locked', 'Each side locks 7 players (3 batters, 1 keeper, 1 all-rounder, 2 bowlers), a captain, a batting order and who bowls each over.'],
+          ['Lineups locked', 'Each side locks 7 players (3 batters, 1 keeper, 1 all-rounder, 2 bowlers), a captain, a batting order and who bowls each over. Each cricketer can play once in a team, even if you own several copies.'],
           ['Toss', 'A 50/50 coin flip from the seed. The winning captain decides to bat or chase, reading the pitch if they are sharp enough.'],
           ['First innings', `${f.overs} overs of ${f.ballsPerOver} legal balls. It ends after ${f.maxWickets} wickets or ${f.overs} overs. Overs 1–2 are the powerplay. Both sides make a call every over.`],
           ['Innings break', 'The match pauses. The second-innings conditions are revealed and each side makes a captain’s call, and may change its batting order (chasing) or bowling order (defending).'],
@@ -701,7 +706,7 @@ function BreakAndSuperOver({ m }: { m: EngineModel }) {
       <Panel>
         <h3 className="font-bold">Win streaks and captain reputation</h3>
         <p className="text-sm text-muted mt-1">
-          Win streaks add bonus trophies: {Object.entries(m.streak.bonus).map(([n, b]) => `${n} wins +${b}`).join(', ')} (5 or more stays at +{m.streak.bonus['5']}). From {m.streak.boostAt} wins in a row, the reward card is rolled with the next arena’s odds.
+          Win streaks add bonus trophies: {Object.entries(m.streak.bonus).map(([n, b]) => `${n} wins +${b}`).join(', ')} (5 or more stays at +{m.streak.bonus['5']}). From {m.streak.boostAt} wins in a row, the reward card is rolled with the next arena’s odds.{m.season?.now && ` During a season the bonus trophies stop at ${m.season.trophies.streakBelow.toLocaleString()} trophies, and placement matches pay none.`}{' '}
           Captains gain {m.reputation.perMatch} reputation per match, +{m.reputation.perWin} for a win and +1 for every {m.reputation.readsPerPoint} good reads (up to {m.reputation.max}); every {m.reputation.perTactics} points is +1 Tactics, up to +{m.reputation.maxTactics}.
         </p>
       </Panel>
@@ -756,6 +761,7 @@ then kept between ${r.min} and ${r.max} and rounded to one decimal`}</Formula>
 
 function After({ m }: { m: EngineModel }) {
   const p = m.progression
+  const { now, next, trophies: inSeason } = m.season ?? {}
   const rarities = ['Bronze', 'Silver', 'Gold', 'Legend'] as const
   return (
     <Section id="after" icon={<Trophy size={20} />} title="After the match">
@@ -770,9 +776,16 @@ fielding = 12 × catches + 16 × stumpings + 14 × run-outs
         </Panel>
         <Panel>
           <h3 className="font-bold">Trophies</h3>
-          <Formula>{`change = 30 + (opponent trophies − your trophies) ÷ 20
+          <Formula>{now && inSeason
+            ? `win  = ${inSeason.exchange} ÷ (1 + 10^((your trophies − opponent trophies) ÷ 400))
+loss = ${inSeason.exchange} ÷ (1 + 10^((opponent trophies − your trophies) ÷ 400))
+rounded, and at least 1 for a win`
+            : `change = 30 + (opponent trophies − your trophies) ÷ 20
 kept between 20 and 40, added on a win, taken on a loss, 0 on a tie`}</Formula>
-          <p className="text-sm text-muted mt-2">Trophies never go below 0. A tie leaves them unchanged.</p>
+          <p className="text-sm text-muted mt-2">
+            Trophies never go below 0. A tie leaves them unchanged.
+            {now ? <> Placement matches move a fixed number. See <a href="#seasons" className="underline">Seasons</a> for examples.</> : next && <> This changes when Season {next.number} starts: see <a href="#seasons" className="underline">Seasons</a>.</>}
+          </p>
         </Panel>
         <Panel>
           <h3 className="font-bold">Arenas and divisions</h3>
@@ -831,28 +844,57 @@ kept between 20 and 40, added on a win, taken on a loss, 0 on a tie`}</Formula>
             Every card that plays earns performance XP from its match rating (see <a className="underline" href="#ratings">Match ratings &amp; XP</a>). A loss or tie adds +{p.lossXP} XP on top.
           </p>
           <p className="text-sm text-muted mt-2">
-            In Training you give a card more XP by spending the training XP you won, by sacrificing up to {p.maxSacrifices} cards at a time, or both. Training XP counts one for one, and only what the card can use is charged. For a sacrifice, the amount follows the sacrificed card’s overall rating on a steep curve ({p.sacrificeXP.base} XP at {p.sacrificeXP.from}, +{Math.round((p.sacrificeXP.growth - 1) * 100)}% per point, at least {p.sacrificeXP.min}), then its role: a card of the same role gives {p.sacrificeXP.affinity.BAT.BAT}×, a related role (batter and keeper, or an all-rounder with either) {p.sacrificeXP.affinity.BAT.WK}×, an unrelated one {p.sacrificeXP.affinity.BAT.BOWL}×. So a batter rated 65 feeds a batter {sacrificeXP(65, 'BAT', 'BAT', false, p)} XP, a bowler rated 65 only {sacrificeXP(65, 'BOWL', 'BAT', false, p)}, and an 85-rated batter {sacrificeXP(85, 'BAT', 'BAT', false, p)}. A copy of the same player gives {p.sacrificeXP.sameMult}× instead. Cards in your saved squad can’t be sacrificed.
+            In Training you give a card more XP by spending the training XP you won, by sacrificing up to {p.maxSacrifices} cards at a time, or both. Training XP counts one for one, and only what the card can use is charged. For a sacrifice, the amount follows the sacrificed card’s overall rating on a steep curve ({p.sacrificeXP.base} XP at {p.sacrificeXP.from}, +{Math.round((p.sacrificeXP.growth - 1) * 100)}% per point, at least {p.sacrificeXP.min}), then its role: a card of the same role gives {p.sacrificeXP.affinity.BAT.BAT}×, a related role (batter and keeper, or an all-rounder with either) {p.sacrificeXP.affinity.BAT.WK}×, an unrelated one {p.sacrificeXP.affinity.BAT.BOWL}×. So a batter rated 65 feeds a batter {sacrificeXP(65, 'BAT', 'BAT', false, p)} XP, a bowler rated 65 only {sacrificeXP(65, 'BOWL', 'BAT', false, p)}, and an 85-rated batter {sacrificeXP(85, 'BAT', 'BAT', false, p)}. A copy of the same player gives {p.sacrificeXP.sameMult}× instead. Cards in your saved squad can’t be sacrificed, and you always keep enough different cricketers for a team.
           </p>
           <p className="text-sm text-muted mt-2">
-            Reaching the next level takes level × {p.xpPerLevel} XP. Each level closes part of the gap between a skill and 99, for the skills that matter for that card’s role. A fully trained card has closed {p.growthShare}% of it.
+            Reaching the next level takes level × {p.xpPerLevel} XP. Each level closes part of the gap between a skill and 99, for the skills that matter for that card’s role. Without a training path, a fully trained card has closed {p.growthShare}% of it.
             Level caps: {rarities.map((r) => `${r} ${p.levelCaps[r]}`).join(', ')}. XP past the cap is not kept; training shows how much would be wasted before you confirm.
           </p>
           <p className="text-sm text-muted mt-2">
             <b className="text-fg">Fully Trained badge.</b> A gold edge and a star mark the cards that were already at their level cap when ratings changed. The badge has no effect in matches.
           </p>
         </Panel>
+        {p.paths && p.paths.length > 0 && (
+          <Panel>
+            <h3 className="font-bold">Training paths</h3>
+            <p className="text-sm text-muted mt-1">
+              A path decides which skills a card’s levels raise most. Its main skills grow faster than on a card without a path, and the card’s other skills grow more slowly. You choose a path when you first train a card, and can change it once. Cards without a path grow evenly.
+            </p>
+            <p className="text-sm text-muted mt-2">The table shows how much of the gap to 99 a fully trained card closes. No path is stronger overall: they win about as often as each other, so pick the one that suits your team and the bowling you expect to face.</p>
+            <div className="overflow-x-auto mt-2">
+              <table className="text-sm w-full">
+                <thead><tr className="text-xs uppercase text-muted"><th className="text-left py-1">Path</th><th className="text-left py-1 px-2">Main skills</th><th className="text-right py-1 px-1">Main</th><th className="text-right py-1 pl-1">Others</th></tr></thead>
+                {(Object.keys(ROLE_LABEL) as (keyof typeof ROLE_LABEL)[]).map((role) => (
+                  <tbody key={role}>
+                    <tr className="border-t border-border"><th scope="rowgroup" colSpan={4} className="text-left pt-2 pb-1 font-bold">{ROLE_LABEL[role]}</th></tr>
+                    {pathsFor(role, p).map((x) => (
+                      <tr key={x.id} className="border-t border-border">
+                        <th scope="row" className="text-left py-1 font-medium">{x.name}</th>
+                        <td className="py-1 px-2 text-muted">{skillNames(x)}</td>
+                        <td className="text-right px-1 tabular">{x.main}%</td>
+                        <td className="text-right pl-1 tabular">{x.other}%</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                ))}
+              </table>
+            </div>
+            <p className="text-sm text-muted mt-2">Cards on a path show it on the front, and the scouting report lists your opponent’s paths once they lock in.</p>
+          </Panel>
+        )}
       </div>
     </Section>
   )
 }
 
-function Fairness() {
+function Fairness({ m }: { m: EngineModel }) {
+  const ceiling = m.season?.now && m.season.trophies.botCeiling
   return (
     <Section id="fairness" icon={<Lock size={20} />} title="Fairness & bots">
       <ul className="space-y-3">
         <li><b>Deterministic.</b> The seed is fixed when the match is created, before lineups are picked. The same seed, the same two lineups and the same over calls, tactic cards, reviews, next-batter picks, break calls and Super Over picks always produce exactly the same match, which is why replays are identical. Captains’ choices are random only in the sense of being drawn from that seed.</li>
         <li><b>Blind to players.</b> The engine only sees cards, captains, orders, the calls made and the pitch. It does not know which side is a person or a bot, how many trophies anyone has, or who is ahead. Nothing changes the odds to keep a match close.</li>
-        <li><b>Bots play by the same rules.</b> A bot’s cards are drawn from the rarities allowed in your arena, at levels typical for it, with up to ±5% random strength. Its trophy count is within 30 of yours. Its captain is one of its three best captains, chosen at random, and uses the same captain AI as yours. When you leave a call to your captain, it may also read that call, as described under Calls every over.</li>
+        <li><b>Bots play by the same rules.</b> A bot’s cards are drawn from the rarities allowed in your arena, at levels typical for it, each on a random training path, with up to ±5% random strength. Its trophy count is within 30 of yours{ceiling ? `, or of ${ceiling.toLocaleString()} if you have more` : ''}. Its captain is one of its three best captains, chosen at random, and uses the same captain AI as yours. When you leave a call to your captain, it may also read that call, as described under Calls every over.</li>
         <li><b>Estimates on screen.</b> In matches played on calls, the win chance comes from the engine (see Win chance). In older matches the win predictor, and in every match the “heading for” projection, are rough guides worked out on your device from the score and the pitch’s par. None of them affect the result.</li>
       </ul>
     </Section>

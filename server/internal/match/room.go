@@ -70,6 +70,9 @@ func RoomExpired(m store.MatchRow, now time.Time) bool {
 // CreateRoom opens a friendly room for the user, or returns the one they
 // already have open so a double tap doesn't leave stray rooms behind.
 func (s *Service) CreateRoom(ctx context.Context, user store.User) (store.MatchRow, error) {
+	if err := s.mustHaveChosen(ctx, user, time.Now()); err != nil {
+		return store.MatchRow{}, err
+	}
 	if m, err := s.Store.OpenRoomForHost(ctx, user.ID); err == nil {
 		if !RoomExpired(m, time.Now()) {
 			return m, nil
@@ -122,6 +125,9 @@ func (s *Service) JoinRoom(ctx context.Context, user store.User, code string) (s
 	}
 	if m.HomeUserID == user.ID {
 		return m, ErrOwnRoom
+	}
+	if err := s.mustHaveChosen(ctx, user, time.Now()); err != nil {
+		return m, err
 	}
 	ok, err := s.Store.ClaimRoom(ctx, m.ID, user.ID, StatusLineup)
 	if err != nil {

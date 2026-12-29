@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/sudhanshushekhar/cricket-card-game/internal/engine"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/store"
 )
 
@@ -87,11 +88,11 @@ func newPlayer(t *testing.T, s *Service, ctx context.Context) store.User {
 // botMatchAtCall starts a bot match for u and returns it at its first call.
 func botMatchAtCall(t *testing.T, s *Service, ctx context.Context, u store.User) store.MatchRow {
 	t.Helper()
-	m, err := s.CreateBotMatch(ctx, u)
+	m, _, err := s.CreateBotMatch(ctx, u)
 	if err != nil {
 		t.Fatal(err)
 	}
-	req, err := s.DefaultLineup(ctx, u)
+	req, err := s.DefaultLineup(ctx, u, engine.PitchBalanced)
 	if err != nil {
 		t.Fatal(err)
 	}

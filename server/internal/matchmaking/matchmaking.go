@@ -25,42 +25,38 @@ func (q *Queue) Dequeue(ctx context.Context, band string, userID uuid.UUID) erro
 	return q.R.ZRem(ctx, key(band), userID.String()).Err()
 }
 
-// PopOldestOther returns another user waiting in the same band, if any.
-func (q *Queue) PopOldestOther(ctx context.Context, band string, self uuid.UUID) (uuid.UUID, bool, error) {
-	vals, err := q.R.ZRange(ctx, key(band), 0, 20).Result()
-	if err != nil {
-		return uuid.Nil, false, err
-	}
-	for _, v := range vals {
-		if v == self.String() {
-			continue
-		}
-		n, err := q.R.ZRem(ctx, key(band), v).Result()
-		if err != nil {
-			return uuid.Nil, false, err
-		}
-		if n == 0 {
-			continue
-		}
-		id, err := uuid.Parse(v)
-		if err != nil {
-			continue
-		}
-		_ = q.R.ZRem(ctx, key(band), self.String())
-		return id, true, nil
-	}
-	return uuid.Nil, false, nil
+// DequeueOld takes everyone out of a band's queue who joined it before t.
+func (q *Queue) DequeueOld(ctx context.Context, band string, t time.Time) error {
+	return q.R.ZRemRangeByScore(ctx, key(band), "-inf", fmt.Sprintf("(%d", t.Unix())).Err()
 }
 
-func (q *Queue) WaitedSeconds(ctx context.Context, band string, userID uuid.UUID) (int, error) {
+// Waiting is the players looking for an opponent in a band, the longest waiting
+// first. They stay in the queue.
+func (q *Queue) Waiting(ctx context.Context, band string) ([]uuid.UUID, error) {
+	vals, err := q.R.ZRange(ctx, key(band), 0, 20).Result()
+	if err != nil {
+		return nil, err
+	}
+	var out []uuid.UUID
+	for _, v := range vals {
+		if id, err := uuid.Parse(v); err == nil {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+
+// WaitedSeconds is how long a player has been in the queue. ok is false if they
+// aren't in it.
+func (q *Queue) WaitedSeconds(ctx context.Context, band string, userID uuid.UUID) (seconds int, ok bool, err error) {
 	sc, err := q.R.ZScore(ctx, key(band), userID.String()).Result()
 	if err == redis.Nil {
-		return 0, nil
+		return 0, false, nil
 	}
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	return int(time.Now().Unix() - int64(sc)), nil
+	return int(time.Now().Unix() - int64(sc)), true, nil
 }
 
 func EventChannel(matchID uuid.UUID) string { return fmt.Sprintf("match:%s:events", matchID) }

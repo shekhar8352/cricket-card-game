@@ -4,11 +4,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/sudhanshushekhar/cricket-card-game/internal/bot"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/cards"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/engine"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/match"
+	"github.com/sudhanshushekhar/cricket-card-game/internal/season"
+	"github.com/sudhanshushekhar/cricket-card-game/internal/seedcatalog"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/trophy"
 )
 
@@ -16,6 +19,56 @@ var (
 	matrixOnce sync.Once
 	matrix     []engine.MatrixCell
 )
+
+// seasonRules is the season part of the rules page: null until one is announced.
+func seasonRules(c season.Calendar) any {
+	dates := match.SeasonDates(c, time.Now())
+	if dates.Now == nil && dates.Next == nil {
+		return nil
+	}
+	roles := map[engine.Role]int{}
+	for _, p := range season.RolePlaces {
+		roles[p.Role] = p.Count
+	}
+	rarities := map[engine.Rarity]int{}
+	before := 0
+	for _, p := range season.RarityPlaces { // running totals
+		rarities[p.Rarity], before = p.Total-before, p.Total
+	}
+	goals := []map[string]any{}
+	for _, g := range season.Goals {
+		goals = append(goals, map[string]any{"id": g.ID, "week": g.Week, "times": g.Times, "text": g.Text})
+	}
+	number := 0 // the season being played, or else the one announced
+	if dates.Next != nil {
+		number = dates.Next.Number
+	}
+	if dates.Now != nil {
+		number = dates.Now.Number
+	}
+	return map[string]any{
+		"now": dates.Now, "next": dates.Next, "weeks": season.Weeks, "size": season.Size, "weekLimits": season.WeekLimits,
+		"rolePlaces": roles, "rarityPlaces": rarities, "botLegends": season.RarityPlaces[0].Total,
+		"creditShare": season.CreditShare, "creditMax": season.CreditMax, "trophies": seasonTrophies(),
+		"goals": map[string]any{"need": season.GoalsNeeded, "list": goals}, "legends": legendCards(seedcatalog.LegendsOf(number)),
+	}
+}
+
+// seasonTrophies is how trophies work during a season, with worked examples.
+func seasonTrophies() any {
+	examples, starts := []map[string]int{}, []map[string]int{}
+	for _, lead := range []int{-200, 0, 100, 200, 400} { // over the opponent
+		examples = append(examples, map[string]int{"lead": lead, "win": trophy.SeasonDelta(lead, 0, true), "loss": trophy.SeasonDelta(lead, 0, false)})
+	}
+	for _, old := range []int{600, 1200, 2000, 3000, 4000, 5000, 17000} {
+		starts = append(starts, map[string]int{"before": old, "after": trophy.SeasonStart(old)})
+	}
+	return map[string]any{
+		"exchange": trophy.Exchange, "examples": examples, "botCeiling": trophy.BotCeiling, "streakBelow": trophy.StreakBelow,
+		"resetLine": trophy.ResetLine, "resetCap": trophy.ResetCap, "starts": starts, "placementSteps": trophy.PlacementSteps,
+		"maxMeetings": match.MaxMeetings, "meetingHours": int(match.MeetingWindow.Hours()),
+	}
+}
 
 // engineModel publishes the numbers the simulation actually uses, so the
 // "How matches work" page can never drift from the engine.
@@ -110,6 +163,7 @@ func (s *Server) engineModel(w http.ResponseWriter, r *http.Request) {
 			"lossXP":            cards.LossXP(),
 			"xpPerLevel":        cards.XPToNext(1), // XP to next level = level x this
 			"growthShare":       engine.GrowthShare,
+			"paths":             engine.Paths(),
 			"winTrainingXP":     cards.WinTrainingXP,
 			"levelCaps":         levelCaps,
 			"performanceXP": map[string]float64{
@@ -118,6 +172,7 @@ func (s *Server) engineModel(w http.ResponseWriter, r *http.Request) {
 			"sacrificeXP":   sacrificeXP,
 			"maxSacrifices": match.MaxSacrifices,
 		},
+		"season":        seasonRules(s.Store.Season),
 		"ratings":       engine.Ratings,
 		"captain":       engine.Captain,
 		"masterstrokes": engine.Masterstrokes,

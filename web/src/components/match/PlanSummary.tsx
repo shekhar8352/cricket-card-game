@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, CheckCircle2, ChevronRight, Crown, Eye, Link2, Swords } from 'lucide-react'
 import { PlanOvers } from './GamePlanPicker'
 import { api } from '../../api/client'
+import { shortName } from '../../lib/cardStats'
 import { captainStyle, captainTendency, teamChemistry } from '../../lib/captaincy'
 import { cn } from '../../lib/cn'
 import { pitchFit } from '../../lib/strategy'
@@ -10,8 +11,6 @@ import type { OpponentCaptain, PitchDef, PlayerCard as Card } from '../../types/
 import { PlayerAvatar } from '../card/PlayerAvatar'
 import { PitchCard } from './MatchPlan'
 import type { PlanSection } from './PlanEditor'
-
-const last = (name?: string) => name?.split(' ').slice(-1)[0] ?? '—'
 
 /**
  * The whole lineup on one phone screen: pitch, your seven, captain, both
@@ -35,6 +34,7 @@ export function PlanSummary({
 }) {
   const model = useQuery({ queryKey: ['engine-model'], queryFn: api.engineModel, staleTime: Infinity })
   const order = plan.order.map((id) => byId[id]).filter(Boolean)
+  const names = order.map((c) => c.name)
   const captain = byId[plan.captainId]
   const chem = teamChemistry(plan.order, byId, model.data?.chemistry)
   const filled = plan.picked.filter(Boolean).length
@@ -58,12 +58,12 @@ export function PlanSummary({
         <div className="chip-scroll flex gap-2 overflow-x-auto mt-2 pb-1">
           {order.length > 0
             ? order.map((c, i) => (
-                <span key={c.id} className="flex flex-col items-center w-14">
+                <span key={c.id} className="flex flex-col items-center min-w-14 shrink-0">
                   <span className="relative">
                     <PlayerAvatar name={c.name} rarity={c.rarity} />
                     {c.id === plan.captainId && <span className="absolute -top-1 -right-1 rounded bg-cta px-1 text-[10px] font-bold text-cta-fg">C</span>}
                   </span>
-                  <span className="text-[11px] font-semibold mt-0.5 w-full text-center truncate">{i + 1}. {last(c.name)}</span>
+                  <span className="font-display text-xs font-semibold mt-0.5 whitespace-nowrap">{i + 1}. {shortName(c.name, names)}</span>
                 </span>
               ))
             : <p className="text-sm text-muted">Pick your seven to get started.</p>}
@@ -92,9 +92,9 @@ export function PlanSummary({
             const c = byId[id]
             const fit = c ? pitchFit(pitch, c.bowlType) : null
             return (
-              <li key={i} className={cn('rounded-lg border px-1 py-1.5 text-center', fit === 'suits' ? 'border-success/50 bg-success/10' : fit === 'against' ? 'border-wicket/50 bg-wicket/10' : 'border-border')}>
+              <li key={i} className={cn('rounded-lg border px-0.5 py-1.5 text-center', fit === 'suits' ? 'border-success/50 bg-success/10' : fit === 'against' ? 'border-wicket/50 bg-wicket/10' : 'border-border')}>
                 <span className="block text-[10px] font-bold uppercase text-muted">Ov {i + 1}</span>
-                <span className="block text-xs font-semibold truncate">{c ? last(c.name) : '—'}</span>
+                <span className="block font-display text-[11px] font-semibold tracking-tight [overflow-wrap:anywhere]">{c ? shortName(c.name, names) : '—'}</span>
               </li>
             )
           })}

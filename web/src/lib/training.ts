@@ -1,4 +1,5 @@
-import type { Attributes, EngineModel, PlayerCard as Card, Rarity, Role } from '../types/engine'
+import { bestTeam } from './plan'
+import type { EngineModel, PlayerCard as Card, Rarity, Role } from '../types/engine'
 
 /**
  * Client-side mirror of the server's training rules (cards.ApplyXP,
@@ -9,21 +10,7 @@ export type Progression = EngineModel['progression']
 
 const RARITY_RANK: Record<Rarity, number> = { Bronze: 0, Silver: 1, Gold: 2, Legend: 3 }
 
-const SKILL_NAME: Partial<Record<keyof Attributes, string>> = {
-  technique: 'Technique', power: 'Power', timing: 'Timing', vs_pace: 'vs Pace', vs_spin: 'vs Spin', temperament: 'Temperament', running: 'Running',
-  keeping: 'Keeping', stumping: 'Stumping', reflexes: 'Reflexes',
-  accuracy: 'Accuracy', variation: 'Variation', wicket_taking: 'Wicket-taking', movement: 'Movement', death_bowling: 'Death bowling',
-}
-
-/** Skills that rise with a card's level, per role (engine.applyLevel). */
-const LEVEL_SKILLS: Record<Role, (keyof Attributes)[]> = {
-  BAT: ['technique', 'power', 'timing', 'vs_pace', 'vs_spin', 'temperament', 'running'],
-  WK: ['technique', 'power', 'timing', 'temperament', 'keeping', 'stumping', 'reflexes'],
-  AR: ['technique', 'power', 'accuracy', 'variation', 'wicket_taking'],
-  BOWL: ['accuracy', 'variation', 'wicket_taking', 'movement', 'death_bowling'],
-}
-
-/** A skill at a level: training closes `share`% of the gap to 99 by the level cap (engine.Grown). */
+/** A skill at a level: training closes `share`% of the gap to 99 by the level cap (engine.GrownBy). */
 export function grown(v: number, level: number, cap: number, share = 40) {
   const l = Math.min(Math.max(level, 1), cap)
   if (l === 1) return v
@@ -31,15 +18,11 @@ export function grown(v: number, level: number, cap: number, share = 40) {
   return v + Math.floor((2 * (99 - v) * share * (l - 1) + d) / (2 * d))
 }
 
-/** The skills that go up between a card's level now and level `to`. Can be empty for the very best cards. */
-export function skillRises(c: Card, to: number, p?: Progression) {
-  const cap = capOf(c, p)
-  return LEVEL_SKILLS[c.role]
-    .map((k) => ({ name: SKILL_NAME[k] ?? k, from: grown(c.attrs[k], c.level, cap, p?.growthShare), to: grown(c.attrs[k], to, cap, p?.growthShare) }))
-    .filter((s) => s.to > s.from)
-}
-
 export const capOf = (c: Card, p?: Progression) => c.levelCap ?? p?.levelCaps[c.rarity] ?? 5
+/** The level a card can reach now: its cap, or less in a season's first weeks. */
+export const limitOf = (c: Card, p?: Progression) => Math.min(capOf(c, p), c.levelLimit ?? capOf(c, p))
+/** At this week's limit, with levels still to come: more XP is saved on the card. */
+export const isHeld = (c: Card, p?: Progression) => c.level >= limitOf(c, p) && c.level < capOf(c, p)
 const perLevel = (p?: Progression) => p?.xpPerLevel ?? 80
 export const xpToNext = (level: number, p?: Progression) => level * perLevel(p)
 
@@ -73,11 +56,11 @@ export const xpToCap = (target: Card, p?: Progression) => xpNeeded(target, capOf
 
 /**
  * Training XP to choose for one more level than the session reaches now, with
- * `cardGain` from sacrificed cards and `chosen` training XP. Null at the cap.
+ * `cardGain` from sacrificed cards and `chosen` training XP. Null at the limit.
  */
 export function nextLevelXP(target: Card, cardGain: number, chosen: number, p?: Progression) {
   const now = applyXP(target, cardGain + chosen, p)
-  return now.level >= now.cap ? null : xpNeeded(target, now.level + 1, p) - cardGain
+  return now.level >= now.limit ? null : xpNeeded(target, now.level + 1, p) - cardGain
 }
 
 /** The XP slider moves in tens. Its last step can be smaller, so all of `max` can be spent. */
@@ -86,22 +69,30 @@ export const stepXP = (step: number, max: number) => Math.min(step * 10, max)
 
 export function applyXP(target: Card, gain: number, p?: Progression) {
   const cap = capOf(target, p)
+  const limit = limitOf(target, p)
   let level = target.level
   let xp = target.xp + gain
-  while (level < cap && xp >= xpToNext(level, p)) {
+  while (level < limit && xp >= xpToNext(level, p)) {
     xp -= xpToNext(level, p)
     level++
   }
-  let wasted = 0
-  if (level >= cap) {
-    wasted = xp
-    xp = 0
-  }
-  return { level, xp, wasted, toNext: xpToNext(level, p), cap }
+  // Past the limit, XP is kept while the card can still use it one day.
+  const wasted = Math.max(0, xp - xpNeeded({ ...target, level, xp: 0 }, cap, p))
+  return { level, xp: xp - wasted, wasted, toNext: xpToNext(level, p), cap, limit }
 }
 
-/** Cards worth keeping: never picked automatically, and flagged on confirm. */
-export const isPrecious = (c: Card) => c.rarity === 'Gold' || c.rarity === 'Legend' || c.level > 1 || (c.form?.avg ?? 0) >= 7
+/** Cards worth keeping: never picked automatically, and flagged on confirm. `planned` is the 14 being chosen for a season. */
+export const isPrecious = (c: Card, planned?: Set<string>) => !!planned?.has(c.id) || c.rarity === 'Gold' || c.rarity === 'Legend' || c.level > 1 || (c.form?.avg ?? 0) >= 7
+
+/** Cards quick picks must leave alone: the saved team or, without one, the best seven a player could field. */
+export function teamCards(all: Card[], inSquad: Set<string>): Set<string> {
+  return inSquad.size > 0 ? inSquad : new Set(bestTeam(all, (a, b) => b.overall - a.overall).map((c) => c.id))
+}
+
+/** Spare cards quick picks could use on a target: not itself, not needed for the team, not precious. */
+export function sparePool(all: Card[], target: Card, team: Set<string>, planned?: Set<string>) {
+  return all.filter((c) => c.id !== target.id && !team.has(c.id) && !isPrecious(c, planned))
+}
 
 const FIT_RANK = { same: 0, related: 1, off: 2 }
 
@@ -145,4 +136,9 @@ export function smartPick(target: Card, pool: Card[], goal: number, p?: Progress
     }
   }
   return picked.map((c) => c.id)
+}
+
+/** The card list with one card replaced by the server's copy. That copy has no match form, so the old one stays. */
+export function withCard(cards: Card[] | undefined, saved: Card): Card[] | undefined {
+  return cards?.map((c) => (c.id === saved.id ? { ...c, ...saved } : c))
 }

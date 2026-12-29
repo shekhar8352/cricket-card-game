@@ -4,6 +4,8 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Award, CalendarDays, Crown, Flame, Hand, LogOut, Medal, Target, TrendingUp, Trophy, Zap } from 'lucide-react'
 import { ArenaBadge } from '../components/trophy/ArenaBadge'
+import { FounderBadge } from '../components/trophy/FounderBadge'
+import { GoalMarks } from '../components/trophy/GoalMarks'
 import { RankPanel } from '../components/trophy/RankPanel'
 import { TrophyRoad } from '../components/trophy/TrophyRoad'
 import { TrophyHistoryChart } from '../components/trophy/TrophyHistoryChart'
@@ -60,6 +62,8 @@ export function AccountPage() {
             <div className="min-w-0">
               <p className="text-xs font-bold uppercase tracking-[0.18em] text-white/60">Club captain</p>
               <h1 className="font-display text-4xl sm:text-5xl font-bold uppercase leading-none truncate">{a.username}</h1>
+              {a.founder && <FounderBadge />}
+              <GoalMarks marks={a.goalMarks} />
               <p className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-2 text-white/75 text-sm">
                 <span className="inline-flex items-center gap-1.5"><CalendarDays size={15} aria-hidden /> Joined {date(a.createdAt)}</span>
                 <span className="inline-flex items-center gap-1.5"><ArenaBadge arena={a.arena} division={a.arenaRank?.division} size="xs" /> {a.arenaRank?.label ?? a.arena} · {a.arena} arena</span>
@@ -69,7 +73,7 @@ export function AccountPage() {
           <div className="grid grid-cols-3 gap-3 lg:w-[30rem]">
             <HeroStat label="Trophies" value={a.trophies.toLocaleString()} icon={<Trophy size={18} aria-hidden />} gold />
             <HeroStat label="Personal best" value={(a.bestTrophies ?? a.trophies).toLocaleString()} sub={a.bestRank?.label} icon={<TrendingUp size={18} aria-hidden />} />
-            <HeroStat label="Global rank" value={`#${a.rank}`} sub={`of ${a.totalPlayers} players`} icon={<Medal size={18} aria-hidden />} />
+            <RankStat account={a} />
           </div>
         </div>
       </section>
@@ -349,6 +353,18 @@ export function HeroStat({ label, value, sub, icon, gold }: { label: string; val
       <p className={cn('font-display text-4xl font-bold tabular leading-none mt-1', gold && 'text-[#ffd166]')}>{value}</p>
       {sub && <p className="text-xs text-white/60 mt-1">{sub}</p>}
     </div>
+  )
+}
+
+/** A player's place on the leaderboard, which a season limits to those who have been placed. */
+export function RankStat({ account: { rank, totalPlayers, season } }: { account: AccountStats['account'] }) {
+  return (
+    <HeroStat
+      label={season ? 'Season rank' : 'Global rank'}
+      value={rank == null ? '—' : `#${rank}`}
+      sub={rank == null ? 'Not placed yet' : `of ${totalPlayers} players`}
+      icon={<Medal size={18} aria-hidden />}
+    />
   )
 }
 

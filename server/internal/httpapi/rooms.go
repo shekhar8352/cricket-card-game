@@ -15,7 +15,7 @@ func (s *Server) createRoom(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r)
 	m, err := s.Match.CreateRoom(r.Context(), u)
 	if err != nil {
-		http.Error(w, err.Error(), 500)
+		http.Error(w, err.Error(), seasonStatus(err, 500))
 		return
 	}
 	writeJSON(w, 201, s.matchDTO(r.Context(), m, u, true))
@@ -40,7 +40,7 @@ func (s *Server) joinRoom(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 409)
 		return
 	case err != nil:
-		http.Error(w, err.Error(), 500)
+		http.Error(w, err.Error(), seasonStatus(err, 500))
 		return
 	}
 	writeJSON(w, 200, s.matchDTO(r.Context(), m, u, true))

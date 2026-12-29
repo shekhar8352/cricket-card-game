@@ -9,7 +9,6 @@ export const COUNTRY_NAMES: Record<string, string> = {
   BAN: 'Bangladesh',
   AFG: 'Afghanistan',
   WI: 'West Indies',
-  PAK: 'Pakistan',
 }
 
 export function countryName(code: string) {

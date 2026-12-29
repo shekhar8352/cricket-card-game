@@ -130,6 +130,7 @@ type Card struct {
 	Level    int        `json:"level"`
 	XP       int        `json:"xp"`
 	Growth   int        `json:"growth,omitempty"` // how levels raise skills: GrowthGap, or 0 for cards saved before it
+	Path     string     `json:"path,omitempty"`   // training path (PathDef.ID); empty grows every skill evenly
 	Attrs    Attributes `json:"attrs"`
 	Traits   []string   `json:"traits"`
 
@@ -138,6 +139,8 @@ type Card struct {
 	Captaincy  *Captaincy `json:"captaincy,omitempty"`
 	CaptainRep int        `json:"captainRep,omitempty"` // reputation 0-100 earned as captain
 	Partners   []string   `json:"partners,omitempty"`   // player IDs of well-known batting partners
+
+	FullyTrained bool `json:"-"` // has the badge; it has no effect in matches, so match records leave it out
 }
 
 type Lineup struct {

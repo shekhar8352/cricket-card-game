@@ -233,6 +233,34 @@ button.game-card:not(:disabled):active .game-card-lift {
   max-width: 100%;
 }
 
+/* The card's training path: dark on every frame, so it is never taken for a match rating. */
+.pc-path {
+  padding-block: 0.2em;
+  border-radius: 0.35em;
+  background: rgba(8, 14, 22, 0.82);
+  color: #fff;
+  font-family: var(--font-display);
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* Retired legends: only a season's goals earn one. */
+.pc-retired {
+  position: absolute;
+  z-index: 15;
+  translate: -50% 0;
+  padding: 0.22em 0.7em;
+  border-radius: 0.3em;
+  background: linear-gradient(180deg, #ffe08a, #f2b705);
+  color: #2a1c00;
+  font-family: var(--font-display);
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  box-shadow: 0 0 0 0.12em #2a1c00;
+}
+
 /* Bronze: brushed metal; a club ground on a hazy morning. */
 .game-card-front.rarity-Bronze {
   --ink: #2e1806;

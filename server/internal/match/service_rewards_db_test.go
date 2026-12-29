@@ -27,7 +27,7 @@ func countCards(t *testing.T, s *Service, ctx context.Context, u store.User) int
 // how many cards u gained and u's training XP afterwards.
 func payWin(t *testing.T, s *Service, ctx context.Context, u store.User, milestones []trophy.Arena) (store.Reward, int, int) {
 	t.Helper()
-	m, err := s.CreateBotMatch(ctx, u)
+	m, _, err := s.CreateBotMatch(ctx, u)
 	if err != nil {
 		t.Fatal(err)
 	}

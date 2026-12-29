@@ -1,3 +1,5 @@
+import { shortName } from './cardStats'
+import { pathName } from './paths'
 import type { Approach, BowlType, FieldPlan, PitchDef, PlayerCard, Tactics } from '../types/engine'
 
 export const PHASES = [
@@ -54,6 +56,12 @@ export function scoutBatters(cards: PlayerCard[]): ScoutLine[] {
     })
 }
 
+/** The opponents on a training path. */
+export function scoutPaths(cards: PlayerCard[]) {
+  const names = cards.map((c) => c.name)
+  return cards.filter((c) => pathName(c.path)).map((c) => ({ who: shortName(c.name, names), path: pathName(c.path) }))
+}
+
 export function attackMix(cards: PlayerCard[]) {
   const bowlers = cards.filter((c) => c.role === 'BOWL' || c.role === 'AR')
   return {
@@ -66,6 +74,16 @@ export function attackMix(cards: PlayerCard[]) {
 export function pitchBonus(p: PitchDef, type: BowlType): { first: number; second: number } {
   if (type === 'pace') return { first: p.paceBonus, second: p.paceBonus }
   return { first: p.spinBonus, second: p.spinBonus + p.spinWearBonus }
+}
+
+/**
+ * Ranks a card for a team on this pitch: its overall, plus what the surface does
+ * for its type of bowling. 200 is one overall point. Mirrors engine.PickValue.
+ */
+export function pickValue(c: PlayerCard, p: PitchDef | undefined): number {
+  const weight = c.role === 'BOWL' ? 70 : c.role === 'AR' ? 40 : 0
+  const b = p ? pitchBonus(p, c.bowlType) : { first: 0, second: 0 }
+  return 200 * c.overall + weight * (b.first + b.second)
 }
 
 export function pitchFit(p: PitchDef | undefined, type: BowlType): 'suits' | 'against' | null {

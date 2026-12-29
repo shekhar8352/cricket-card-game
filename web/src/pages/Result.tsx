@@ -5,13 +5,16 @@ import { PlayerCard } from '../components/card/PlayerCard'
 import { Button } from '../components/ui/button'
 import { Panel } from '../components/ui/chrome'
 import { useState } from 'react'
-import { Award, Brain, Crown, Flame, Handshake, Sparkles, Target, Trophy, Zap } from 'lucide-react'
+import { Award, Brain, Check, Crown, Flame, Handshake, Sparkles, Target, Trophy, Zap } from 'lucide-react'
 import { cn } from '../lib/cn'
 import { ratingBand } from '../lib/ratings'
-import { boostedCardLabel, STAGE_LABEL } from '../lib/labels'
+import { boostedCardLabel, matchPath, STAGE_LABEL } from '../lib/labels'
+import { goalStep } from '../lib/goals'
+import { nextWin, placedText, PLACEMENTS } from '../lib/trophies'
 import { RatingBadge } from '../components/card/RatingBadge'
 import { PlayerAvatar } from '../components/card/PlayerAvatar'
 import type { PlayerCard as Card, ResultExtras } from '../types/engine'
+import { useSeasonGate } from '../components/season/useSeasonGate'
 import { ArenaBadge } from '../components/trophy/ArenaBadge'
 import { MobileTabs } from '../components/ui/MobileTabs'
 import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
@@ -19,6 +22,7 @@ import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContai
 export function ResultPage() {
   const { id } = useParams()
   const nav = useNavigate()
+  const choosing = useSeasonGate()
   const match = useQuery({ queryKey: ['match', id], queryFn: () => api.match(id!) })
   const me = useQuery({ queryKey: ['me'], queryFn: api.me })
   const [flip, setFlip] = useState<Record<number, boolean>>({})
@@ -70,7 +74,13 @@ export function ResultPage() {
   const cond = model.data?.conditions.find((c) => c.code === res.conditions)
   const trainingXp = m.trainingXpEarned ?? 0
   const newCards = m.rewards ?? []
+  const goals = ex?.goals?.[yourSide] ?? []
   const streakBonus = ex?.streakBonus?.[yourSide] ?? 0
+  const placement = ex?.placement?.[yourSide] ?? 0
+  const morePlacements = !friendly && !!me.data?.season?.placement && placement < PLACEMENTS
+  // Wins in a row pay no trophies in placement matches, nor high up in a season.
+  const streakPays = me.data?.streak?.pays !== false
+  const extra = me.data?.streak && nextWin(me.data.streak)
 
   function captaincyReport() {
     return (
@@ -108,10 +118,14 @@ export function ResultPage() {
               <p className="font-display text-5xl font-bold tabular mt-1">{ex.streak[yourSide]}<span className="text-xl text-muted ml-2">win{ex.streak[yourSide] === 1 ? '' : 's'} in a row</span></p>
               {streakBonus > 0 && <p className="mt-1 text-success font-semibold">+{streakBonus} bonus trophies included above.</p>}
               {ex.boosted?.[yourSide] && <p className="text-sm mt-1">Streak reward: {boostedCardLabel(trainingXp, newCards.length)} was rolled with the next arena’s odds.</p>}
-              <p className="text-sm text-muted mt-2">Win the next one for +{model.data?.streak.bonus[String(Math.min(5, ex.streak[yourSide] + 1))] ?? 0} bonus trophies.</p>
+              <p className="text-sm text-muted mt-2">
+                {streakPays
+                  ? `Win the next one for +${model.data?.streak.bonus[String(Math.min(5, ex.streak[yourSide] + 1))] ?? 0} bonus trophies.`
+                  : extra ? `Win the next one for ${extra[0]}.` : `Win ${model.data?.streak.boostAt ?? 3} in a row for a boosted reward card.`}
+              </p>
             </>
           ) : (
-            <p className="text-muted mt-1">{tie ? 'A tie keeps nothing going.' : 'Streak reset.'} Win 2 in a row for bonus trophies; 3 in a row also boosts your reward card.</p>
+            <p className="text-muted mt-1">{tie ? 'A tie keeps nothing going.' : 'Streak reset.'} {streakPays ? 'Win 2 in a row for bonus trophies; 3 in a row also boosts your reward card.' : 'Win 3 in a row for a boosted reward card.'}</p>
           )}
         </Panel>
         )}
@@ -127,7 +141,9 @@ export function ResultPage() {
         return
       }
       const next = friendly ? await api.createRoom() : await api.createMatch('bot')
-      nav(`/match/${next.id}/lineup`)
+      nav(matchPath(next))
+    } catch (e) {
+      if (!(await choosing(e))) throw e
     } finally {
       setBusy(false)
     }
@@ -138,7 +154,7 @@ export function ResultPage() {
     <div className="space-y-4 lg:space-y-6">
       <section className={cn('relative overflow-hidden rounded-3xl px-4 sm:px-5 py-5 sm:py-10 text-center text-white fade-up', tie ? 'bg-[linear-gradient(160deg,#334155,#0f172a)]' : youWon ? 'hero-stadium' : 'bg-[radial-gradient(ellipse_at_top,rgba(255,107,107,0.35),transparent_60%),linear-gradient(160deg,#3b0d12,#12060a)]')}>
         <div className="relative z-10">
-          <p className="text-xs font-bold uppercase tracking-[0.25em] text-white/70">{inTournament ? `${m.tournamentName} · ${STAGE_LABEL[m.stage ?? ''] ?? 'Tournament'}` : friendly ? 'Friendly' : m.isBot ? 'Quick match' : 'Versus player'} · vs {m.opponent.name}</p>
+          <p className="text-xs font-bold uppercase tracking-[0.25em] text-white/70">{inTournament ? `${m.tournamentName} · ${STAGE_LABEL[m.stage ?? ''] ?? 'Tournament'}` : friendly ? 'Friendly' : placement ? `Placement ${placement} of ${PLACEMENTS}` : m.isBot ? 'Quick match' : 'Versus player'} · vs {m.opponent.name}</p>
           <h1 className={cn('font-display text-5xl sm:text-8xl font-bold uppercase leading-none mt-2', youWon && 'text-[#ffd166] text-glow')}>
             {tie ? 'Tied!' : youWon ? 'Victory!' : 'Defeat'}
           </h1>
@@ -153,7 +169,7 @@ export function ResultPage() {
             <span className="sr-only">{trophy}</span>
           </div>
           )}
-          {!friendly && <RankChange ex={ex} side={yourSide} />}
+          {!friendly && <RankChange ex={ex} side={yourSide} placed={placement === PLACEMENTS} />}
           <div className="grid grid-cols-2 gap-2 sm:gap-3 max-w-md mx-auto mt-4 sm:mt-6">
             {res.innings.map((inn, i) => (
               <div key={i} className="rounded-2xl bg-black/25 border border-white/10 px-3 py-2 sm:py-3">
@@ -164,7 +180,7 @@ export function ResultPage() {
             ))}
           </div>
           <div className="flex flex-wrap justify-center gap-2 sm:gap-3 mt-4 sm:mt-6">
-            <Button className="w-full sm:w-auto min-h-12 sm:min-h-13 px-7 text-xl" disabled={busy} onClick={again}>{busy ? 'Starting…' : inTournament ? 'Back to tournament' : friendly ? 'New room' : youWon ? 'Keep the streak going' : 'Rematch'}</Button>
+            <Button className="w-full sm:w-auto min-h-12 sm:min-h-13 px-7 text-xl" disabled={busy} onClick={again}>{busy ? 'Starting…' : inTournament ? 'Back to tournament' : friendly ? 'New room' : morePlacements ? 'Next placement match' : youWon ? 'Keep the streak going' : 'Rematch'}</Button>
             <Button variant="outline" className="!bg-white/10 !border-white/25 text-white" onClick={() => nav(`/match/${id}/live`)}>Watch replay</Button>
             <Button variant="ghost" className="text-white hover:!bg-white/10" onClick={() => nav('/')}>Home</Button>
           </div>
@@ -210,6 +226,25 @@ export function ResultPage() {
       />
 
       <div className={cn('space-y-4 lg:space-y-6', only('summary'))}>
+      {goals.length > 0 && (
+        <Panel>
+          <div className="flex flex-wrap items-center justify-between gap-x-4">
+            <h2 className="font-display text-2xl font-bold uppercase">Season goals</h2>
+            <Link to="/season" className="inline-flex min-h-11 items-center font-semibold text-accent underline underline-offset-2">See all goals</Link>
+          </div>
+          <ul className="grid gap-x-8 gap-y-2 sm:grid-cols-2">
+            {goals.map((g) => (
+              <li key={g.id} className="flex items-start gap-2">
+                <span className={cn('mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full', g.now >= g.of ? 'bg-success text-white dark:text-black' : 'border-2 border-border')} aria-hidden>
+                  {g.now >= g.of && <Check size={13} strokeWidth={3.5} />}
+                </span>
+                <span className="tabular">{goalStep(g)}{g.now >= g.of && <b className="text-success"> Done</b>}</span>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
+
       {captaincyReport()}
 
       {res.superOver && (
@@ -370,16 +405,20 @@ function Performer({ label, Icon, card, line, highlight }: { label: string; Icon
   )
 }
 
-/** Rank change after a ranked match: promotion, demotion, buffer protection, new best, milestone cards. */
-function RankChange({ ex, side }: { ex?: ResultExtras; side: string }) {
+/**
+ * Rank change after a ranked match: promotion, demotion, buffer protection, new best, milestone cards.
+ * `placed`: it was the last placement match.
+ */
+function RankChange({ ex, side, placed }: { ex?: ResultExtras; side: string; placed: boolean }) {
   const after = ex?.rankAfter?.[side]
   const before = ex?.rankBefore?.[side]
   if (!after || !before) return null
   const move = ex?.rankMove?.[side] ?? ''
   const arenaUp = after.arenaIndex > before.arenaIndex
   const arenas = ex?.newArenas?.[side] ?? []
-  const line =
-    move === 'up'
+  const line = placed
+    ? placedText(after)
+    : move === 'up'
       ? arenaUp ? `Promoted to ${after.arena} arena · ${after.label}` : `Up to ${after.label}`
       : move === 'down'
         ? after.arenaIndex < before.arenaIndex ? `Dropped to ${after.arena} arena · ${after.label}` : `Down to ${after.label}`

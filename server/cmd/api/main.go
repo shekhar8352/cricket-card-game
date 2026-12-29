@@ -16,6 +16,7 @@ import (
 	"github.com/sudhanshushekhar/cricket-card-game/internal/httpapi"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/match"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/matchmaking"
+	"github.com/sudhanshushekhar/cricket-card-game/internal/season"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/seedcatalog"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/store"
 )
@@ -29,18 +30,23 @@ func main() {
 	addr := env("HTTP_ADDR", ":8000")
 	secret := env("JWT_SECRET", "dev-cricket-secret-change-me")
 
+	calendar, err := season.FromBuild()
+	if err != nil {
+		log.Fatal(err)
+	}
 	st, err := waitStore(ctx, dbURL)
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer st.Close()
+	st.Season = calendar
 
 	// Apply every migration in name order. Each file is written to be re-runnable.
 	migs, _ := filepath.Glob(filepath.Join(findRoot(), "migrations", "*.sql"))
 	sort.Strings(migs)
 	for _, mig := range migs {
 		if err := st.Migrate(ctx, mig); err != nil {
-			log.Printf("migrate %s: %v", filepath.Base(mig), err)
+			log.Fatalf("migrate %s: %v", filepath.Base(mig), err)
 		}
 	}
 	if err := st.Seed(ctx); err != nil {
@@ -70,6 +76,13 @@ func main() {
 		log.Printf("normalize ranks: %v", err)
 	} else if n > 0 {
 		log.Printf("normalize ranks: updated %d players", n)
+	}
+	n, err := api.Match.TopUpTeams(ctx)
+	if err != nil {
+		log.Printf("top up teams: %v", err)
+	}
+	if n > 0 {
+		log.Printf("top up teams: gave %d cards to players short of a team", n)
 	}
 	dueDone := every(ctx, 2*time.Second, func(ctx context.Context) { resolveDue(ctx, st, api.Match) })
 	srv := &http.Server{Addr: addr, Handler: api.Router()}

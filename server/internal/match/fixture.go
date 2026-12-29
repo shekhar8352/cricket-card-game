@@ -3,7 +3,6 @@ package match
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"time"
 
@@ -79,11 +78,7 @@ func (s *Service) AutoPlay(ctx context.Context, matchID uuid.UUID) error {
 				if l != nil && l.LockedAt != nil {
 					continue
 				}
-				req, err := s.DefaultLineup(ctx, u)
-				if err != nil {
-					return fmt.Errorf("%s can't field a team: %w", u.Username, err)
-				}
-				if err := s.LockLineup(ctx, u, m.ID, req); err != nil {
+				if err := s.lockDefault(ctx, u, m); err != nil {
 					return err
 				}
 			case StatusBreak:

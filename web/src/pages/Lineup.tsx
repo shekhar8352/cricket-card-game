@@ -9,11 +9,16 @@ import { Button } from '../components/ui/button'
 import { PageHeader, Panel } from '../components/ui/chrome'
 import { ScoutingPanel } from '../components/match/MatchPlan'
 import { PlanEditor, type PlanSection } from '../components/match/PlanEditor'
+import { SwapNotice } from '../components/match/SwapNotice'
 import { PlanSummary } from '../components/match/PlanSummary'
 import { MobileTabs } from '../components/ui/MobileTabs'
 import { cn } from '../lib/cn'
+import { SeasonPanel } from '../components/season/SeasonPanel'
+import { useSeasonGate } from '../components/season/useSeasonGate'
+import { Stakes } from '../components/trophy/Stakes'
 import { WaitingRoom } from '../components/match/WaitingRoom'
 import { compareForm } from '../lib/ratings'
+import { pickValue } from '../lib/strategy'
 import { bestTeam, emptyPlan, placeInSlots, planErrors, planFromDefault, samePlan, toRequest, withTeam, type MatchPlan } from '../lib/plan'
 
 /** Past the lineup stage: the match is being played, paused for a call, or finished. */
@@ -34,6 +39,8 @@ export function LineupPage() {
   const { id } = useParams()
   const nav = useNavigate()
   const qc = useQueryClient()
+  const choosing = useSeasonGate()
+  const me = useQuery({ queryKey: ['me'], queryFn: api.me })
   const match = useQuery({ queryKey: ['match', id], queryFn: () => api.match(id!), refetchInterval: 3000 })
   const cardsQ = useQuery({ queryKey: ['cards'], queryFn: api.cards })
   const savedQ = useQuery({ queryKey: ['squad'], queryFn: api.squad })
@@ -59,9 +66,11 @@ export function LineupPage() {
   const current = plan ?? saved ?? emptyPlan()
   const { squadErr, bowlErr, ok } = planErrors(current, byId)
   const changedFromDefault = !!saved && !samePlan(current, saved)
+  const swaps = savedQ.data?.swaps ?? []
 
-  function fill(by: 'overall' | 'form') {
-    const rank = by === 'form' ? compareForm : (a: (typeof all)[number], b: (typeof all)[number]) => b.overall - a.overall
+  function fill(by: 'pitch' | 'form') {
+    const pitch = match.data?.pitch
+    const rank = by === 'form' ? compareForm : (a: (typeof all)[number], b: (typeof all)[number]) => pickValue(b, pitch) - pickValue(a, pitch)
     setPlan(withTeam(current, placeInSlots(bestTeam(all, rank)), byId))
     setNote('')
   }
@@ -74,6 +83,7 @@ export function LineupPage() {
       if (isUnderway(m.status)) nav(`/match/${id}/live`)
       else setNote('Locked in. Waiting for your opponent.')
     } catch (e) {
+      if (await choosing(e)) return
       setErr((e as Error).message)
     } finally {
       setBusy(null)
@@ -111,7 +121,7 @@ export function LineupPage() {
   const fillTools = (
     <div className="chip-row">
       {saved && <Button variant="outline" disabled={!changedFromDefault} onClick={() => { setPlan(null); setNote('Back to your default.') }}><RotateCcw size={16} aria-hidden /> Load my default</Button>}
-      <Button variant="outline" onClick={() => fill('overall')}>Fill best rated</Button>
+      <Button variant="outline" disabled={!match.data?.pitch} onClick={() => fill('pitch')} title="Your best rated seven, with bowlers who suit this pitch rated higher.">Best for this pitch</Button>
       <Button variant="outline" onClick={() => fill('form')} title="Picks by average match rating. Cards that haven't played yet come after, by overall.">Fill in-form 7</Button>
     </div>
   )
@@ -125,6 +135,10 @@ export function LineupPage() {
         lede={<>vs {match.data?.opponent.name ?? 'opponent'}{match.data?.opponent.trophies != null ? ` · ${match.data.opponent.trophies} trophies` : ''}<span className="hidden sm:inline">. Check the pitch and their captain, pick your captain and orders, then lock in.</span></>}
         action={<div className="hidden lg:block">{fillTools}</div>}
       />
+
+      <Stakes stakes={match.data?.stakes} />
+
+      {me.data?.season?.owes && <SeasonPanel season={me.data.season} />}
 
       <MobileTabs
         label="Lineup"
@@ -162,7 +176,8 @@ export function LineupPage() {
         </div>
       )}
 
-      {ready && saved && !changedFromDefault && (
+      {ready && !plan && <SwapNotice swaps={swaps} byId={byId} />}
+      {ready && saved && !changedFromDefault && !swaps.length && (
         <div className="hidden lg:flex items-center gap-3 rounded-2xl border border-accent/50 bg-accent/10 px-4 py-3">
           <Sparkles size={20} className="text-accent shrink-0" aria-hidden />
           <p>Your default team, captain and orders are loaded. Adjust for this pitch and opponent, or lock in as is.</p>
@@ -218,7 +233,7 @@ export function LineupPage() {
       <div className="fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom))] md:bottom-0 inset-x-0 md:left-60 z-30 glass border-t border-border">
         <div className="max-w-6xl mx-auto flex flex-wrap items-center gap-2 sm:gap-3 px-3 sm:px-4 py-2 sm:py-3">
           <Button className="flex-1 sm:flex-none" disabled={!ok || !!busy || youLocked} onClick={lock}>{busy === 'lock' ? 'Locking in…' : youLocked ? 'Locked in' : 'Lock in lineup'}</Button>
-          <Button variant="outline" disabled={!ok || !!busy || (!!saved && !changedFromDefault)} onClick={saveDefault} aria-label="Save as my default">
+          <Button variant="outline" disabled={!ok || !!busy || (!!saved && !changedFromDefault && !swaps.length)} onClick={saveDefault} aria-label="Save as my default">
             <Save size={16} aria-hidden /> <span className="hidden sm:inline">{busy === 'save' ? 'Saving…' : 'Save as my default'}</span>
           </Button>
           <p className="hidden sm:block text-sm text-muted">

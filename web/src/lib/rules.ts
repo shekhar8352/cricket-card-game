@@ -13,6 +13,11 @@ export function validateSquad(cards: PlayerCard[]): string | null {
   if (roles.WK !== 1) return `Need 1 wicketkeeper, got ${roles.WK}`
   if (roles.AR !== 1) return `Need 1 all-rounder, got ${roles.AR}`
   if (roles.BOWL !== 2) return `Need 2 bowlers, got ${roles.BOWL}`
+  const cricketers = new Set<string>()
+  for (const c of cards) {
+    if (cricketers.has(c.playerId)) return `${c.name} is in your team twice. Pick each cricketer once.`
+    cricketers.add(c.playerId)
+  }
   return null
 }
 
