@@ -47,6 +47,22 @@ cd /root/cricket-card-game && API_IMAGE=ghcr.io/shekhar8352/cricket-card-game-ap
 On the server, **always pass `-f docker-compose.prod.yml`**. Without it, Docker reads the development file next
 to it, which would replace the live database and Redis containers and open both to the internet.
 
+## Putting back a card lost in a season reset
+When a player starts a season, the cards they didn't choose are deleted. A copy of every card they had is kept
+in `season_cards` until their next reset. To see a player's lost cards, with the player's name filled in:
+```bash
+docker compose -f docker-compose.prod.yml exec postgres psql -U cricket cricket -c "SELECT s.card_id, s.player_id, s.rarity, s.level, s.season FROM season_cards s JOIN users u ON u.id = s.user_id WHERE u.username = '<name>' AND s.fate = 'lost'"
+```
+This puts one back as it was, with its level, path, badge and captain reputation. Running it twice does no harm:
+```sql
+INSERT INTO cards (id, user_id, player_id, rarity, level, xp, captain_rep, fully_trained, path, path_changed, kept_season, created_at)
+SELECT card_id, user_id, player_id, rarity, level, xp, captain_rep, fully_trained, path, path_changed, kept_season, created_at
+FROM season_cards WHERE card_id = '<card id>' AND fate = 'lost'
+ON CONFLICT (id) DO NOTHING;
+```
+The card's match ratings are not kept, so its form starts again. The player then has one card more than the
+season allows, which does no harm: the limits apply only when choosing.
+
 ## GitHub secrets (Settings → Secrets and variables → Actions)
 | Name | Value |
 | --- | --- |

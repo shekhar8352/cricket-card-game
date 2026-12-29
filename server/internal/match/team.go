@@ -237,6 +237,19 @@ func (s *Service) topUp(ctx context.Context, userID uuid.UUID, roles []engine.Ro
 	if err != nil {
 		return 0, err
 	}
+	ids, short := newBronze(owned, roles, catalog)
+	for _, id := range ids {
+		if _, err := s.Store.InsertCard(ctx, userID, id, engine.RarityBronze, 1); err != nil {
+			return given, err
+		}
+		given++
+	}
+	return given, short
+}
+
+// newBronze picks a Bronze cricketer the player doesn't have for each role. With
+// an error it returns those it could find.
+func newBronze(owned []store.CardRow, roles []engine.Role, catalog []engine.Card) (playerIDs []string, err error) {
 	has := map[string]bool{}
 	for _, c := range owned {
 		has[c.PlayerID] = true
@@ -249,14 +262,11 @@ func (s *Service) topUp(ctx context.Context, userID uuid.UUID, roles []engine.Ro
 			}
 		}
 		if len(pool) == 0 {
-			return given, fmt.Errorf("no Bronze %s left to give", role)
+			return playerIDs, fmt.Errorf("no Bronze %s left to give", role)
 		}
 		p := pool[rand.Intn(len(pool))]
-		if _, err := s.Store.InsertCard(ctx, userID, p.PlayerID, engine.RarityBronze, 1); err != nil {
-			return given, err
-		}
+		playerIDs = append(playerIDs, p.PlayerID)
 		has[p.PlayerID] = true
-		given++
 	}
-	return given, nil
+	return playerIDs, nil
 }

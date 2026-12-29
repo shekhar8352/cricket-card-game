@@ -82,6 +82,8 @@ func (s *Server) Router() http.Handler {
 		r.Post("/me/recovery-code", s.createRecoveryCode)
 		r.Get("/me/stats", s.myStats)
 		r.Get("/me/trophies", s.myTrophies)
+		r.Get("/season", s.getSeason)
+		r.Post("/season/choose", s.chooseSquad)
 		r.Get("/cards", s.listCards)
 		r.Post("/cards/{id}/train", s.train)
 		r.Get("/cards/{id}/paths", s.pathOptions)
@@ -224,11 +226,17 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r)
 	next := trophy.NextAfter(u.Arena)
 	streak, _ := s.Store.WinStreak(r.Context(), u.ID)
+	seasons, err := s.Match.SeasonState(r.Context(), u)
+	if err != nil {
+		http.Error(w, "server error", 500)
+		return
+	}
 	writeJSON(w, 200, map[string]any{
 		"user":      publicUser(u),
 		"nextArena": next,
 		"hasRecoveryCode": u.RecoveryHash != nil,
 		"trainingXp":      u.TrainingXP,
+		"season":          seasons,
 		"streak": map[string]any{
 			"current": streak, "nextWinBonus": trophy.StreakBonus(streak + 1),
 			"boostAt": trophy.StreakBoostAt, "nextWinBoosted": streak+1 >= trophy.StreakBoostAt,

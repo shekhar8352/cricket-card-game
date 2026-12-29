@@ -544,7 +544,10 @@ func (s *Service) checkSacrifices(ctx context.Context, user store.User, targetID
 			return fmt.Errorf("%s is in your saved squad. Swap them out of the squad first", c.Name)
 		}
 	}
-	return keepsATeam(owned, gone)
+	if err := keepsATeam(owned, gone); err != nil {
+		return err
+	}
+	return s.keepsSeven(ctx, user, owned, gone)
 }
 
 // PreviewTraining computes the result of a training session without changing
