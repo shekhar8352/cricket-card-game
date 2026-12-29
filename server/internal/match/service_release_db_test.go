@@ -96,7 +96,7 @@ func TestServiceOldBotTeamRenewedAtStart(t *testing.T) {
 	s, ctx := testService(t)
 	u := newPlayer(t, s, ctx)
 	u.Trophies = trophy.NextAfter("Mythic").MinTrophy // Hall of Fame, where the boost matters most
-	m, err := s.CreateBotMatch(ctx, u)
+	m, _, err := s.CreateBotMatch(ctx, u)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestServiceOldPlayerTeamRenewedAtStart(t *testing.T) {
 func TestServiceNewBotTeamUntouchedAtStart(t *testing.T) {
 	s, ctx := testService(t)
 	u := newPlayer(t, s, ctx)
-	m, err := s.CreateBotMatch(ctx, u)
+	m, _, err := s.CreateBotMatch(ctx, u)
 	if err != nil {
 		t.Fatal(err)
 	}

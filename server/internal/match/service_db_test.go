@@ -88,7 +88,7 @@ func newPlayer(t *testing.T, s *Service, ctx context.Context) store.User {
 // botMatchAtCall starts a bot match for u and returns it at its first call.
 func botMatchAtCall(t *testing.T, s *Service, ctx context.Context, u store.User) store.MatchRow {
 	t.Helper()
-	m, err := s.CreateBotMatch(ctx, u)
+	m, _, err := s.CreateBotMatch(ctx, u)
 	if err != nil {
 		t.Fatal(err)
 	}

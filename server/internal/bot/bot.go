@@ -33,18 +33,25 @@ func pitchRedraws(arena string) int {
 
 func bowls(r engine.Role) bool { return r == engine.RoleBOWL || r == engine.RoleAR }
 
-// Limits keep bots near what players can have in the first weeks of a season.
-// Zero means no limit.
+// Limits keep bots near what players can have during a season. Zero means no
+// limit.
 type Limits struct {
 	Level   int // the highest level of any card
 	Legends int // the most Legends in a team
+	// Trophies is the most a bot counts as having, give or take the usual 30. Its
+	// team still follows the player's total.
+	Trophies int
 }
 
 // Generate makes a bot and its team for the match with this seed.
 func Generate(seed int64, userTrophies int, catalog []engine.Card, limits Limits) Deck {
 	rng := rand.New(rand.NewSource(seed))
 	arena := trophy.ArenaFor(userTrophies)
-	offset := userTrophies + rng.Intn(61) - 30
+	offset := userTrophies
+	if limits.Trophies > 0 {
+		offset = min(offset, limits.Trophies)
+	}
+	offset += rng.Intn(61) - 30
 	if offset < 0 {
 		offset = 0
 	}

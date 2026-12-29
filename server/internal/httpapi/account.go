@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -190,11 +191,23 @@ func (s *Server) career(ctx context.Context, u store.User) (map[string]any, []st
 		}
 	}
 
-	rank, _ := s.Store.Rank(ctx, u.Trophies)
-	total, _ := s.Store.CountUsers(ctx)
+	now, on := s.Store.Season.At(time.Now())
+	rank, err := s.Store.Rank(ctx, now, u.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	total, err := s.Store.CountUsers(ctx, now)
+	if err != nil {
+		return nil, nil, err
+	}
 	account := publicUser(u)
 	account["createdAt"] = u.CreatedAt
-	account["rank"] = rank
+	account["founder"] = u.Founder
+	account["season"] = nil
+	if on {
+		account["season"] = now.Number
+	}
+	account["rank"] = rank // null for a player who isn't on the season's leaderboard
 	account["totalPlayers"] = total
 
 	return map[string]any{

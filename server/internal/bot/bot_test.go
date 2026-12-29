@@ -226,10 +226,36 @@ func TestBotsUnchangedWithoutLimits(t *testing.T) {
 	}
 }
 
+// A bot far up the ladder counts as weaker than its player, but plays the same.
+func TestBotTrophiesAreCapped(t *testing.T) {
+	cat := seedcatalog.All()
+	low, high := 9999, 0
+	for seed := int64(1); seed <= 500; seed++ {
+		free, capped := Generate(seed, 6000, cat, Limits{}), Generate(seed, 6000, cat, Limits{Trophies: 4600})
+		n := capped.Profile.Trophies
+		low, high = min(low, n), max(high, n)
+		if free.Profile.Trophies-n != 1400 || free.Profile.Arena != capped.Profile.Arena {
+			t.Fatalf("seed %d: %+v became %+v", seed, free.Profile, capped.Profile)
+		}
+		for i, c := range capped.Lineup.Cards {
+			d := free.Lineup.Cards[i]
+			if c.PlayerID != d.PlayerID || c.Level != d.Level || c.Attrs != d.Attrs || c.Path != d.Path {
+				t.Fatalf("seed %d: the team changed", seed)
+			}
+		}
+		if below := Generate(seed, 1000, cat, Limits{Trophies: 4600}).Profile.Trophies; below < 970 || below > 1030 {
+			t.Fatalf("seed %d: a bot at 1000 has %d", seed, below)
+		}
+	}
+	if low != 4570 || high != 4630 {
+		t.Errorf("bots have %d to %d, want 4570 to 4630", low, high)
+	}
+}
+
 func TestBotsFollowTheWeek(t *testing.T) {
 	cat := seedcatalog.All()
 	for _, a := range trophy.Arenas {
-		for _, l := range []Limits{{4, 2}, {6, 2}, {8, 2}, {4, 1}} {
+		for _, l := range []Limits{{Level: 4, Legends: 2}, {Level: 6, Legends: 2}, {Level: 8, Legends: 2}, {Level: 4, Legends: 1}} {
 			top, most := 0, 0
 			for seed := int64(1); seed <= 1000; seed++ {
 				d := Generate(seed, a.MinTrophy+100, cat, l)

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/sudhanshushekhar/cricket-card-game/internal/bot"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/cards"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/engine"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/matchmaking"
@@ -32,87 +31,6 @@ type Service struct {
 	Q     *matchmaking.Queue
 	// OnComplete, if set, runs after a match finishes (tournaments advance from it).
 	OnComplete func(context.Context, store.MatchRow)
-}
-
-func (s *Service) CreateBotMatch(ctx context.Context, user store.User) (store.MatchRow, error) {
-	if err := s.mustHaveChosen(ctx, user, time.Now()); err != nil {
-		return store.MatchRow{}, err
-	}
-	catalog, err := s.Store.Players(ctx)
-	if err != nil {
-		return store.MatchRow{}, err
-	}
-	seed := time.Now().UnixNano()
-	deck := bot.Generate(seed, user.Trophies, catalog, s.botLimits())
-	prof, _ := json.Marshal(deck.Profile)
-	m, err := s.Store.InsertMatch(ctx, store.MatchRow{
-		HomeUserID: user.ID,
-		IsBot:      true,
-		BotProfile: prof,
-		Status:     StatusLineup,
-		Seed:       seed,
-	})
-	if err != nil {
-		return m, err
-	}
-	snap, _ := json.Marshal(deck.Lineup.Cards)
-	now := time.Now()
-	ids := cardIDs(deck.Lineup.Cards)
-	_ = s.Store.UpsertLineup(ctx, store.LineupRow{
-		MatchID: m.ID, UserID: "bot",
-		CardIDs: parseIDs(ids), BattingOrder: parseIDs(deck.Lineup.BattingOrder),
-		BowlingPlan: parseIDs(deck.Lineup.BowlingPlan),
-		LockedAt:    &now, Snapshot: snap, CaptainID: idPtr(deck.Lineup.CaptainID),
-	})
-	return m, nil
-}
-
-func (s *Service) CreatePvPMatch(ctx context.Context, user store.User) (store.MatchRow, bool, error) {
-	if err := s.mustHaveChosen(ctx, user, time.Now()); err != nil {
-		return store.MatchRow{}, false, err
-	}
-	band := trophy.Band(user.Trophies)
-	opp, found, err := s.Q.PopOldestOther(ctx, band, user.ID)
-	if err != nil {
-		return store.MatchRow{}, false, err
-	}
-	if found {
-		existing, err := s.Store.MatchesForUser(ctx, opp, 8)
-		if err != nil {
-			return store.MatchRow{}, false, err
-		}
-		for _, cand := range existing {
-			if cand.Status == StatusMatching && cand.HomeUserID == opp {
-				away := user.ID
-				cand.AwayUserID = &away
-				cand.IsBot = false
-				cand.Status = StatusLineup
-				if err := s.Store.UpdateMatch(ctx, cand); err != nil {
-					return cand, false, err
-				}
-				return cand, true, nil
-			}
-		}
-		seed := time.Now().UnixNano()
-		m, err := s.Store.InsertMatch(ctx, store.MatchRow{
-			HomeUserID: user.ID,
-			AwayUserID: &opp,
-			IsBot:      false,
-			Status:     StatusLineup,
-			Seed:       seed,
-		})
-		return m, true, err
-	}
-	if err := s.Q.Enqueue(ctx, band, user.ID); err != nil {
-		return store.MatchRow{}, false, err
-	}
-	m, err := s.Store.InsertMatch(ctx, store.MatchRow{
-		HomeUserID: user.ID,
-		IsBot:      false,
-		Status:     StatusMatching,
-		Seed:       time.Now().UnixNano(),
-	})
-	return m, false, err
 }
 
 // LineupGrace is how long a player-vs-player opponent who has locked in waits
@@ -254,50 +172,6 @@ func strs(ids []uuid.UUID) []string {
 		out[i] = id.String()
 	}
 	return out
-}
-
-func (s *Service) FallbackBotIfNeeded(ctx context.Context, m store.MatchRow, user store.User) (store.MatchRow, error) {
-	if m.Status != StatusMatching {
-		return m, nil
-	}
-	band := trophy.Band(user.Trophies)
-	waited, _ := s.Q.WaitedSeconds(ctx, band, user.ID)
-	opp, found, _ := s.Q.PopOldestOther(ctx, band, user.ID)
-	if found {
-		m.AwayUserID = &opp
-		m.Status = StatusLineup
-		_ = s.Q.Dequeue(ctx, band, user.ID)
-		if err := s.Store.UpdateMatch(ctx, m); err != nil {
-			return m, err
-		}
-		return m, nil
-	}
-	if waited < 20 {
-		return m, nil
-	}
-	_ = s.Q.Dequeue(ctx, band, user.ID)
-	catalog, err := s.Store.Players(ctx)
-	if err != nil {
-		return m, err
-	}
-	deck := bot.Generate(m.Seed, user.Trophies, catalog, s.botLimits())
-	prof, _ := json.Marshal(deck.Profile)
-	m.IsBot = true
-	m.BotProfile = prof
-	m.Status = StatusLineup
-	if err := s.Store.UpdateMatch(ctx, m); err != nil {
-		return m, err
-	}
-	snap, _ := json.Marshal(deck.Lineup.Cards)
-	now := time.Now()
-	ids := cardIDs(deck.Lineup.Cards)
-	_ = s.Store.UpsertLineup(ctx, store.LineupRow{
-		MatchID: m.ID, UserID: "bot",
-		CardIDs: parseIDs(ids), BattingOrder: parseIDs(deck.Lineup.BattingOrder),
-		BowlingPlan: parseIDs(deck.Lineup.BowlingPlan),
-		LockedAt:    &now, Snapshot: snap, CaptainID: idPtr(deck.Lineup.CaptainID),
-	})
-	return m, nil
 }
 
 // LineupReq is what a player chooses before a match: the seven, the captain,

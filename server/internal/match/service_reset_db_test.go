@@ -24,7 +24,7 @@ func veteran(t *testing.T, s *Service, ctx context.Context) store.User {
 	t.Helper()
 	u := newPlayer(t, s, ctx)
 	dbExec(t, s, `DELETE FROM cards WHERE user_id = $1`, u.ID)
-	dbExec(t, s, `UPDATE users SET created_at = now() - interval '2 years', training_xp = 700 WHERE id = $1`, u.ID)
+	dbExec(t, s, `UPDATE users SET created_at = now() - interval '2 years', training_xp = 700, arena = 'Silver', best_trophies = trophies, best_at = now() WHERE id = $1`, u.ID)
 	u, err := s.Store.UserByID(ctx, u.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -87,7 +87,7 @@ func everything(t *testing.T, s *Service, u store.User) string {
 		SELECT coalesce((SELECT string_agg(c::text, E'\n' ORDER BY id) FROM cards c WHERE user_id = $1), '')
 			|| coalesce((SELECT string_agg(x::text, E'\n' ORDER BY season) FROM user_seasons x WHERE user_id = $1), '')
 			|| coalesce((SELECT string_agg(x::text, E'\n' ORDER BY season, card_id) FROM season_cards x WHERE user_id = $1), '')
-			|| (SELECT training_xp::text FROM users WHERE id = $1)
+			|| (SELECT concat_ws(' ', training_xp, trophies, arena, best_trophies, best_at) FROM users WHERE id = $1)
 			|| coalesce((SELECT string_agg(id::text || status, E'\n' ORDER BY id) FROM matches WHERE home_user_id = $1), '')`, u.ID).Scan(&out); err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestChooseSquad(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 18 cards at level 2 with 10 XP hold 90 each: 1,620, of which 20% is 324.
-	if want := (SeasonOutcome{Credit: 324, XPDropped: 700, Kept: 2, Reset: 12, Lost: 6}); out != want {
+	if want := (SeasonOutcome{Credit: 324, XPDropped: 700, Kept: 2, Reset: 12, Lost: 6, TrophiesBefore: 500, TrophiesAfter: 500}); out != want {
 		t.Errorf("outcome %+v, want %+v", out, want)
 	}
 	if owes(t, s, ctx, u) {
@@ -279,9 +279,9 @@ func TestCardWonDuringTheResetSurvives(t *testing.T) {
 	u, chosen, kept, rest := club(t, s, ctx)
 	player := byRole(t, s, ctx, engine.RoleBAT)[9].PlayerID
 	won := make(chan store.CardRow, 1)
-	err := s.Store.ResetForSeason(ctx, u.ID, 1, func(owned []store.CardRow, trainingXP int) (store.ResetPlan, error) {
-		if len(owned) != 20 || trainingXP != 700 {
-			t.Errorf("%d cards and %d training XP, want 20 and 700", len(owned), trainingXP)
+	err := s.Store.ResetForSeason(ctx, u.ID, 1, func(owned []store.CardRow, now store.Balance) (store.ResetPlan, error) {
+		if len(owned) != 20 || now != (store.Balance{TrainingXP: 700, Trophies: 500}) {
+			t.Errorf("%d cards and %+v, want 20, 700 training XP and 500 trophies", len(owned), now)
 		}
 		started := make(chan struct{})
 		go func() {
@@ -324,7 +324,7 @@ func TestResetPlanMustCoverEveryCard(t *testing.T) {
 		"a card twice":   {Lost: parseIDs(rest), Reset: parseIDs(chosen), Trained: parseIDs(kept)},
 		"no such card":   {Lost: append(parseIDs(rest[1:]), uuid.New()), Reset: parseIDs(chosen)},
 	} {
-		if err := s.Store.ResetForSeason(ctx, u.ID, 1, func([]store.CardRow, int) (store.ResetPlan, error) { return p, nil }); err == nil {
+		if err := s.Store.ResetForSeason(ctx, u.ID, 1, func([]store.CardRow, store.Balance) (store.ResetPlan, error) { return p, nil }); err == nil {
 			t.Errorf("%s: went through", name)
 		}
 		if everything(t, s, u) != before {
@@ -337,7 +337,7 @@ func TestFailureChangesNothing(t *testing.T) {
 	off, ctx := testService(t)
 	s := during(off, 1, 1)
 	u, chosen, kept, rest := club(t, s, ctx)
-	m, err := off.CreateBotMatch(ctx, u) // from before the season
+	m, _, err := off.CreateBotMatch(ctx, u) // from before the season
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -369,7 +369,7 @@ func TestOtherMatchesAreNotCancelled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	theirs, err := s.CreateBotMatch(ctx, friend)
+	theirs, _, err := s.CreateBotMatch(ctx, friend)
 	if err != nil {
 		t.Fatal(err)
 	}

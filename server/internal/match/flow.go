@@ -39,6 +39,7 @@ const (
 type ResultExtras struct {
 	Streak      map[string]int  `json:"streak,omitempty"`      // side -> win streak after this match
 	StreakBonus map[string]int  `json:"streakBonus,omitempty"` // side -> bonus trophies
+	Placement   map[string]int  `json:"placement,omitempty"`   // side -> which placement match this was; none for a tie
 	Reads       map[string]int  `json:"reads,omitempty"`       // side -> overs the captain read correctly
 	RepGained   map[string]int  `json:"repGained,omitempty"`   // side -> captain reputation gained
 	Boosted     map[string]bool `json:"boosted,omitempty"`     // side -> streak-boosted reward roll
@@ -516,39 +517,28 @@ func (s *Service) finishMatch(ctx context.Context, m store.MatchRow, res engine.
 	}
 	oppTrophies := homeU.Trophies
 	if m.IsBot {
-		var p bot.Profile
-		_ = json.Unmarshal(m.BotProfile, &p)
-		oppTrophies = p.Trophies
+		oppTrophies = botTrophies(m)
 	} else if awayU != nil {
 		oppTrophies = awayU.Trophies
 	}
 
 	ex := ResultExtras{Streak: map[string]int{}, StreakBonus: map[string]int{}, Reads: map[string]int{}, RepGained: map[string]int{}, Boosted: map[string]bool{},
 		RankBefore: map[string]trophy.Rank{}, RankAfter: map[string]trophy.Rank{}, RankMove: map[string]string{},
-		NewBest: map[string]bool{}, NewArenas: map[string][]string{}}
+		NewBest: map[string]bool{}, NewArenas: map[string][]string{}, Placement: map[string]int{}}
 	won := map[string]bool{"home": res.Winner == "home", "away": res.Winner == "away"}
 	// Streaks are counted before this match is marked complete.
-	settle := func(side string, u store.User, opp int) int {
-		if friendly {
-			return 0
-		}
-		d := trophy.Delta(u.Trophies, opp, won[side])
-		if res.Winner == "tie" {
-			d = 0
-		}
-		if won[side] {
-			prev, _ := s.Store.WinStreak(ctx, u.ID)
+	settle := func(side string, u store.User, opp int) deal {
+		prev := 0
+		if won[side] && !friendly {
+			prev, _ = s.Store.WinStreak(ctx, u.ID)
 			ex.Streak[side] = prev + 1
-			ex.StreakBonus[side] = trophy.StreakBonus(prev + 1)
 			ex.Boosted[side] = prev+1 >= trophy.StreakBoostAt
-			d += ex.StreakBonus[side]
 		}
-		return d
+		return s.dealOf(m, u.Trophies, opp, prev)
 	}
-	hd := settle("home", homeU, oppTrophies)
-	ad := 0
+	deals := map[string]deal{"home": settle("home", homeU, oppTrophies)}
 	if awayU != nil {
-		ad = settle("away", *awayU, homeU.Trophies)
+		deals["away"] = settle("away", *awayU, homeU.Trophies)
 	}
 	// Captain reputation: +1 per match, +1 for a win, +1 per two good reads.
 	for _, side := range []string{"home", "away"} {
@@ -567,13 +557,26 @@ func (s *Service) finishMatch(ctx context.Context, m store.MatchRow, res engine.
 	// Promotion is immediate; demotion waits for the 100-trophy buffer; arenas
 	// reached for the first time (above the personal best) earn a milestone card.
 	milestones := map[string][]trophy.Arena{}
-	applied := map[string]int{"home": hd, "away": ad}
-	apply := func(side string, u store.User, delta int) error {
-		before, after, err := s.Store.ApplyTrophies(ctx, u.ID, delta, func(arena string, t int) string { return trophy.Resolve(arena, t).Name })
+	applied := map[string]int{} // the real changes, after any floor; none if it failed
+	apply := func(side string, u store.User) error {
+		var p payout
+		before, after, err := s.Store.ApplyTrophies(ctx, u.ID, func(now store.TrophyState) (int, bool) {
+			p = payout{total: now.Trophies} // a tie moves nothing and uses up no placement
+			if res.Winner != "tie" {
+				p = deals[side].pays(now, won[side])
+			}
+			return p.total, p.placement > 0
+		}, resolveArena)
 		if err != nil {
 			return err
 		}
-		applied[side] = after.Trophies - before.Trophies // the real change, after the floor at 0
+		applied[side] = after.Trophies - before.Trophies
+		if won[side] {
+			ex.StreakBonus[side] = p.streak
+		}
+		if p.placement > 0 {
+			ex.Placement[side] = p.placement
+		}
 		rb, ra := trophy.RankOf(before.Arena, before.Trophies), trophy.RankOf(after.Arena, after.Trophies)
 		ex.RankBefore[side], ex.RankAfter[side] = rb, ra
 		ex.RankMove[side] = rankMove(rb, ra)
@@ -590,18 +593,16 @@ func (s *Service) finishMatch(ctx context.Context, m store.MatchRow, res engine.
 	if !friendly {
 		// A failed trophy update is logged, not fatal: the match still finishes
 		// rather than sticking mid-simulation.
-		if err := apply("home", homeU, hd); err != nil {
+		if err := apply("home", homeU); err != nil {
 			log.Printf("match %s: home trophies: %v", m.ID, err)
-			applied["home"] = 0
 		}
 		if awayU != nil {
-			if err := apply("away", *awayU, ad); err != nil {
+			if err := apply("away", *awayU); err != nil {
 				log.Printf("match %s: away trophies: %v", m.ID, err)
-				applied["away"] = 0
 			}
 		}
-		hd, ad = applied["home"], applied["away"]
 	}
+	hd, ad := applied["home"], applied["away"]
 
 	var winner *uuid.UUID
 	if won["home"] {

@@ -251,7 +251,7 @@ func TestLockedTeamKeepsOldPath(t *testing.T) {
 		}
 	}
 	setPath(t, s, ctx, u, id, "power")
-	m, err := s.CreateBotMatch(ctx, u)
+	m, _, err := s.CreateBotMatch(ctx, u)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +282,7 @@ func TestMatchXPKeepsPath(t *testing.T) {
 	id := newCard(t, s, ctx, u, engine.RarityGold, 1, 0)
 	setPath(t, s, ctx, u, id, "power")
 	setPath(t, s, ctx, u, id, "pace")
-	m, err := s.CreateBotMatch(ctx, u)
+	m, _, err := s.CreateBotMatch(ctx, u)
 	if err != nil {
 		t.Fatal(err)
 	}

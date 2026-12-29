@@ -191,7 +191,7 @@ func TestServiceMatchXPKeepsTraining(t *testing.T) {
 	s, ctx := testService(t)
 	u := richPlayer(t, s, ctx, 150)
 	id := newCard(t, s, ctx, u, engine.RarityGold, 1, 0)
-	m, err := s.CreateBotMatch(ctx, u)
+	m, _, err := s.CreateBotMatch(ctx, u)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +216,7 @@ func TestServiceTrainWhileMatchFinishes(t *testing.T) {
 	for round := 0; round < 25; round++ {
 		u := richPlayer(t, s, ctx, 150)
 		a, b := newCard(t, s, ctx, u, engine.RarityGold, 1, 0), newCard(t, s, ctx, u, engine.RarityGold, 1, 0)
-		m, err := s.CreateBotMatch(ctx, u)
+		m, _, err := s.CreateBotMatch(ctx, u)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -128,7 +128,7 @@ func TestRepeatedCricketerRefused(t *testing.T) {
 	for _, mode := range []string{"bot", ModeRanked, ModeFriendly, ModeTournament} {
 		m := store.MatchRow{HomeUserID: u.ID, AwayUserID: &rival.ID, Status: StatusLineup, Mode: mode, Seed: 7}
 		if mode == "bot" {
-			m, err = s.CreateBotMatch(ctx, u)
+			m, _, err = s.CreateBotMatch(ctx, u)
 		} else {
 			m, err = s.Store.InsertMatch(ctx, m)
 		}

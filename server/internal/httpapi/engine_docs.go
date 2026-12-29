@@ -37,7 +37,23 @@ func seasonRules(c season.Calendar) any {
 	return map[string]any{
 		"now": dates.Now, "next": dates.Next, "weeks": season.Weeks, "size": season.Size, "weekLimits": season.WeekLimits,
 		"rolePlaces": roles, "rarityPlaces": rarities, "botLegends": season.RarityPlaces[0].Total,
-		"creditShare": season.CreditShare, "creditMax": season.CreditMax,
+		"creditShare": season.CreditShare, "creditMax": season.CreditMax, "trophies": seasonTrophies(),
+	}
+}
+
+// seasonTrophies is how trophies work during a season, with worked examples.
+func seasonTrophies() any {
+	examples, starts := []map[string]int{}, []map[string]int{}
+	for _, lead := range []int{-200, 0, 100, 200, 400} { // over the opponent
+		examples = append(examples, map[string]int{"lead": lead, "win": trophy.SeasonDelta(lead, 0, true), "loss": trophy.SeasonDelta(lead, 0, false)})
+	}
+	for _, old := range []int{600, 1200, 2000, 3000, 4000, 5000, 17000} {
+		starts = append(starts, map[string]int{"before": old, "after": trophy.SeasonStart(old)})
+	}
+	return map[string]any{
+		"exchange": trophy.Exchange, "examples": examples, "botCeiling": trophy.BotCeiling, "streakBelow": trophy.StreakBelow,
+		"resetLine": trophy.ResetLine, "resetCap": trophy.ResetCap, "starts": starts, "placementSteps": trophy.PlacementSteps,
+		"maxMeetings": match.MaxMeetings, "meetingHours": int(match.MeetingWindow.Hours()),
 	}
 }
 

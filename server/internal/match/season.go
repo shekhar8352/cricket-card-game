@@ -11,6 +11,7 @@ import (
 	"github.com/sudhanshushekhar/cricket-card-game/internal/engine"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/season"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/store"
+	"github.com/sudhanshushekhar/cricket-card-game/internal/trophy"
 )
 
 // SeasonNow is the season being played.
@@ -38,6 +39,15 @@ type SeasonState struct {
 	Now  *SeasonNow  `json:"now"`  // null before Season 1
 	Next *SeasonNext `json:"next"` // null until three weeks before it starts
 	Owes bool        `json:"owes"` // the player has to choose their 14 for Now
+	// Placement is null for a player with no placement matches to play.
+	Placement *PlacementNow `json:"placement"`
+}
+
+// PlacementNow is how far a player is with a season's placement matches.
+type PlacementNow struct {
+	Played int `json:"played"`
+	Of     int `json:"of"`
+	Step   int `json:"step"` // trophies the next one moves, up or down
 }
 
 // SeasonView is what the page for choosing needs. Suggestion and Barred are for
@@ -50,6 +60,13 @@ type SeasonView struct {
 	CreditShare int               `json:"creditShare"`
 	CreditMax   int               `json:"creditMax"`
 	TrainingXP  int               `json:"trainingXp"`
+	Trophies    *SeasonTrophies   `json:"trophies"` // null when there is nothing to choose
+}
+
+// SeasonTrophies is what a reset does to a player's trophies.
+type SeasonTrophies struct {
+	Before int `json:"before"`
+	After  int `json:"after"`
 }
 
 type SeasonSuggestion struct {
@@ -73,6 +90,9 @@ type SeasonOutcome struct {
 	Kept      int `json:"kept"`      // cards that stay trained
 	Reset     int `json:"reset"`
 	Lost      int `json:"lost"`
+
+	TrophiesBefore int `json:"trophiesBefore"`
+	TrophiesAfter  int `json:"trophiesAfter"`
 }
 
 // SeasonRefusal is a choice that can't be accepted, with a reason for the
@@ -147,13 +167,41 @@ func (s *Service) playable(ctx context.Context, user store.User, t time.Time) ([
 	return out, nil
 }
 
-// botLimits hold bots back in the weeks when players' cards are held back.
-func (s *Service) botLimits() bot.Limits {
-	now, on := s.Store.Season.At(time.Now())
-	if _, _, limited := now.NextLimit(); on && limited {
-		return bot.Limits{Level: now.LevelLimit(), Legends: season.RarityPlaces[0].Total}
+// placementAt is the player's placement matches for the season running at t, nil
+// if they have none left to play.
+func (s *Service) placementAt(ctx context.Context, user store.User, t time.Time) (*PlacementNow, error) {
+	now, on := s.Store.Season.At(t)
+	if !on {
+		return nil, nil
 	}
-	return bot.Limits{}
+	row, err := s.Store.SeasonRow(ctx, user.ID, now.Number)
+	if err != nil || row == nil || row.Placed >= len(trophy.PlacementSteps) {
+		return nil, err
+	}
+	return &PlacementNow{Played: row.Placed, Of: len(trophy.PlacementSteps), Step: trophy.PlacementSteps[row.Placed]}, nil
+}
+
+// botLimits hold bots back in the weeks when players' cards are held back. The
+// bots in placement matches stay at week 1's limits whenever they are played,
+// because the player's cards have just gone back to level 1.
+func (s *Service) botLimits(ctx context.Context, user store.User) (bot.Limits, error) {
+	t := time.Now()
+	now, on := s.Store.Season.At(t)
+	if !on {
+		return bot.Limits{}, nil
+	}
+	p, err := s.placementAt(ctx, user, t)
+	if err != nil {
+		return bot.Limits{}, err
+	}
+	if p != nil {
+		now.Week = 1
+	}
+	out := bot.Limits{Trophies: trophy.BotCeiling}
+	if _, _, limited := now.NextLimit(); limited {
+		out.Level, out.Legends = now.LevelLimit(), season.RarityPlaces[0].Total
+	}
+	return out, nil
 }
 
 // SeasonState is the season, the next one, and whether the player owes a choice.
@@ -165,7 +213,8 @@ func (s *Service) SeasonState(ctx context.Context, user store.User) (SeasonState
 	}
 	out := SeasonDates(s.Store.Season, t)
 	out.Owes = owes
-	return out, nil
+	out.Placement, err = s.placementAt(ctx, user, t)
+	return out, err
 }
 
 // SeasonDates is the season running at t and the next one, the same for everyone.
@@ -202,6 +251,7 @@ func (s *Service) SeasonFor(ctx context.Context, user store.User) (SeasonView, e
 	default:
 		return out, nil
 	}
+	out.Trophies = &SeasonTrophies{user.Trophies, trophy.SeasonStart(user.Trophies)}
 	if number == 1 {
 		out.CreditShare, out.CreditMax = season.CreditShare, season.CreditMax
 	}
@@ -254,8 +304,9 @@ func (s *Service) ensureSeven(ctx context.Context, user store.User) error {
 var errDryRun = errors.New("dry run")
 
 // ChooseSquad starts a season for a player: the chosen cards go back to level 1,
-// apart from the kept ones, and the rest are lost for good. With dryRun it only
-// checks the choice and says what would happen.
+// apart from the kept ones, the rest are lost for good, and the trophies above
+// trophy.ResetLine are halved. With dryRun it only checks the choice and says
+// what would happen.
 func (s *Service) ChooseSquad(ctx context.Context, user store.User, c SeasonChoice, dryRun bool) (SeasonOutcome, error) {
 	now, on := s.Store.Season.At(time.Now())
 	switch {
@@ -267,12 +318,17 @@ func (s *Service) ChooseSquad(ctx context.Context, user store.User, c SeasonChoi
 		return SeasonOutcome{}, stale("You don't need to choose cards for Season %d", now.Number)
 	}
 	var out SeasonOutcome
-	err := s.Store.ResetForSeason(ctx, user.ID, now.Number, func(rows []store.CardRow, trainingXP int) (store.ResetPlan, error) {
+	err := s.Store.ResetForSeason(ctx, user.ID, now.Number, func(rows []store.CardRow, had store.Balance) (store.ResetPlan, error) {
 		plan, err := planReset(rows, c, now.Number)
 		if err != nil {
 			return plan, err
 		}
-		out = SeasonOutcome{Credit: plan.Credit, XPDropped: trainingXP, Kept: len(plan.Trained), Reset: len(plan.Reset), Lost: len(plan.Lost)}
+		plan.After.Trophies = trophy.SeasonStart(had.Trophies)
+		out = SeasonOutcome{
+			Credit: plan.After.TrainingXP, XPDropped: had.TrainingXP,
+			Kept: len(plan.Trained), Reset: len(plan.Reset), Lost: len(plan.Lost),
+			TrophiesBefore: had.Trophies, TrophiesAfter: plan.After.Trophies,
+		}
 		if dryRun {
 			return plan, errDryRun
 		}
@@ -285,6 +341,10 @@ func (s *Service) ChooseSquad(ctx context.Context, user store.User, c SeasonChoi
 		return SeasonOutcome{}, stale("You have already chosen your 14 for Season %d", now.Number)
 	case err != nil:
 		return SeasonOutcome{}, err
+	}
+	if s.Q != nil {
+		_ = s.Q.Dequeue(ctx, trophy.Band(out.TrophiesBefore), user.ID)
+		_ = s.Q.SetScore(ctx, user.ID, out.TrophiesAfter)
 	}
 	return out, nil
 }
@@ -334,7 +394,7 @@ func planReset(rows []store.CardRow, c SeasonChoice, number int) (store.ResetPla
 		notKept = append(notKept, owned[i])
 	}
 	if number == 1 {
-		plan.Credit = season.Credit(notKept)
+		plan.After.TrainingXP = season.Credit(notKept)
 	}
 	return plan, nil
 }

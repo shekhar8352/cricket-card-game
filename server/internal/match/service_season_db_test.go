@@ -99,7 +99,7 @@ func TestMatchXPIsSavedAtTheLimit(t *testing.T) {
 	first := during(s, 1, 1)
 	u := newPlayer(t, s, ctx)
 	id := newCard(t, s, ctx, u, engine.RarityGold, 4, 300)
-	m, err := first.CreateBotMatch(ctx, u)
+	m, _, err := first.CreateBotMatch(ctx, u)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +254,7 @@ func TestMustChooseFirst(t *testing.T) {
 	}
 	waiting := between(t, s, ctx, friend, u, ModeRanked, 1)
 	tries := map[string]func(*Service) error{
-		"a bot match":    func(s *Service) error { _, err := s.CreateBotMatch(ctx, u); return err },
+		"a bot match":    func(s *Service) error { _, _, err := s.CreateBotMatch(ctx, u); return err },
 		"a ranked match": func(s *Service) error { _, _, err := s.CreatePvPMatch(ctx, u); return err },
 		"opening a room": func(s *Service) error { _, err := s.CreateRoom(ctx, u); return err },
 		"joining a room": func(s *Service) error { _, err := s.JoinRoom(ctx, u, *room.RoomCode); return err },
@@ -522,7 +522,7 @@ func TestStaleBotMatchIsCancelled(t *testing.T) {
 	s := during(off, 1, 1)
 	u, _, _, _ := club(t, s, ctx)
 	playing := botMatchAtCall(t, off, ctx, u)
-	waiting, err := off.CreateBotMatch(ctx, u)
+	waiting, _, err := off.CreateBotMatch(ctx, u)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -554,10 +554,7 @@ func TestBotMatchesFollowTheWeek(t *testing.T) {
 		}
 		top, most := 0, 0
 		for range 100 { // without limits, one bot in four has three Legends or more
-			m, err := s.CreateBotMatch(ctx, u)
-			if err != nil {
-				t.Fatal(err)
-			}
+			m := freshBot(t, s, ctx, u)
 			_, team := sideOf(t, s, ctx, m.ID, "bot")
 			legends := 0
 			for _, c := range team {
