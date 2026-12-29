@@ -49,6 +49,7 @@ type ResultExtras struct {
 	RankMove   map[string]string      `json:"rankMove,omitempty"`  // side -> "up", "down", "protected" or "" (same)
 	NewBest    map[string]bool        `json:"newBest,omitempty"`   // side -> beat their personal best
 	NewArenas  map[string][]string    `json:"newArenas,omitempty"` // side -> arenas reached for the first time (milestone cards)
+	Goals      map[string][]GoalStep  `json:"goals,omitempty"`     // side -> the season goals this match moved
 }
 
 // rankMove describes how a rank changed: "up", "down", "protected" (still in
@@ -603,6 +604,20 @@ func (s *Service) finishMatch(ctx context.Context, m store.MatchRow, res engine.
 		}
 	}
 	hd, ad := applied["home"], applied["away"]
+
+	// Only the winner's season goals can move, and only a player has any.
+	if !friendly && (won["home"] || won["away"] && awayU != nil) {
+		side, u, team := "home", homeU, home
+		if won["away"] {
+			side, u, team = "away", *awayU, away
+		}
+		steps, err := s.countGoals(ctx, m, res, side, u, team, ex.Reads[side])
+		if err != nil {
+			log.Printf("match %s: %s goals: %v", m.ID, side, err)
+		} else if len(steps) > 0 {
+			ex.Goals = map[string][]GoalStep{side: steps}
+		}
+	}
 
 	var winner *uuid.UUID
 	if won["home"] {

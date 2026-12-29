@@ -11,6 +11,7 @@ import (
 	"github.com/sudhanshushekhar/cricket-card-game/internal/engine"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/match"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/season"
+	"github.com/sudhanshushekhar/cricket-card-game/internal/seedcatalog"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/trophy"
 )
 
@@ -34,10 +35,22 @@ func seasonRules(c season.Calendar) any {
 	for _, p := range season.RarityPlaces { // running totals
 		rarities[p.Rarity], before = p.Total-before, p.Total
 	}
+	goals := []map[string]any{}
+	for _, g := range season.Goals {
+		goals = append(goals, map[string]any{"id": g.ID, "week": g.Week, "times": g.Times, "text": g.Text})
+	}
+	number := 0 // the season being played, or else the one announced
+	if dates.Next != nil {
+		number = dates.Next.Number
+	}
+	if dates.Now != nil {
+		number = dates.Now.Number
+	}
 	return map[string]any{
 		"now": dates.Now, "next": dates.Next, "weeks": season.Weeks, "size": season.Size, "weekLimits": season.WeekLimits,
 		"rolePlaces": roles, "rarityPlaces": rarities, "botLegends": season.RarityPlaces[0].Total,
 		"creditShare": season.CreditShare, "creditMax": season.CreditMax, "trophies": seasonTrophies(),
+		"goals": map[string]any{"need": season.GoalsNeeded, "list": goals}, "legends": legendCards(seedcatalog.LegendsOf(number)),
 	}
 }
 

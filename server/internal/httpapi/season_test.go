@@ -142,7 +142,7 @@ func TestSeasonEndpointOff(t *testing.T) {
 	s := testServer(t)
 	_, me := signUp(t, s)
 	for _, got := range []map[string]any{getJSON(t, s, "/season", me.Token), getJSON(t, s, "/me", me.Token)["season"].(map[string]any)} {
-		if got["now"] != nil || got["next"] != nil || got["owes"] != false || got["suggestion"] != nil || got["trophies"] != nil {
+		if got["now"] != nil || got["next"] != nil || got["owes"] != false || got["suggestion"] != nil || got["trophies"] != nil || got["goals"] != nil || len(got["claims"].([]any)) != 0 {
 			t.Errorf("no seasons, but got %v", got)
 		}
 	}
@@ -377,5 +377,153 @@ func TestSeasonBoardEndpoint(t *testing.T) {
 	r := send(t, off, "GET", "/me/stats", old.Token, nil)
 	if !strings.Contains(r.Body, `"season":null`) {
 		t.Error("a season in the account outside a season")
+	}
+}
+
+// earned signs a player up who finished the first n goals of Season 1, which is over.
+func earned(t *testing.T, s *Server, n int) (name string, me reply) {
+	t.Helper()
+	name, me = signUp(t, s)
+	for _, g := range season.Goals[:n] {
+		if _, err := s.Store.Pool.Exec(context.Background(), `INSERT INTO season_goals (user_id, season, goal, key)
+			SELECT id, 1, $2, n::text FROM users, generate_series(1, $3) n WHERE username = $1`, name, g.ID, g.Times); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return name, me
+}
+
+func TestSeasonLegendEndpoint(t *testing.T) {
+	s := seasonServer(t, time.Now().Add(-season.Length-time.Hour)) // Season 2
+	name, me := earned(t, s, 16)
+	_, short := earned(t, s, 15)
+	mine := getJSON(t, s, "/me", me.Token)["season"].(map[string]any)
+	if g, _ := mine["goals"].(map[string]any); g["done"] != 0.0 || g["need"] != 16.0 || g["total"] != 24.0 {
+		t.Errorf("/me has goals %v", mine["goals"])
+	}
+	if c, _ := mine["claims"].([]any); len(c) != 1 || c[0] != 1.0 {
+		t.Errorf("/me has claims %v, want Season 1", mine["claims"])
+	}
+	page := getJSON(t, s, "/season", me.Token)
+	to, _ := page["toClaim"].([]any)
+	if len(to) != 1 {
+		t.Fatalf("to claim: %v", page["toClaim"])
+	}
+	one := to[0].(map[string]any)
+	cards := one["legends"].([]any)
+	if one["season"] != 1.0 || len(cards) != 3 || len(one["owned"].([]any)) != 0 {
+		t.Errorf("to claim: %v", one)
+	}
+	if c := cards[2].(map[string]any); c["playerId"] != "shane-warne" || c["id"] != "shane-warne" || c["overall"] != 87.0 || c["level"] != 1.0 || c["retired"] != true || c["rarity"] != "Legend" {
+		t.Errorf("the bowler is %v", c)
+	}
+
+	claim := func(token string, body any) reply { return send(t, s, "POST", "/season/legend", token, body) }
+	body := map[string]any{"season": 1, "playerId": "shane-warne"}
+	want(t, "signed out", claim("", body), 401)
+	want(t, "not JSON for a claim", claim(me.Token, "x"), 400)
+	want(t, "one goal short", claim(short.Token, body), 400)
+	want(t, "another season's legend", claim(me.Token, map[string]any{"season": 1, "playerId": "ab-de-villiers"}), 400)
+	want(t, "a season under way", claim(me.Token, map[string]any{"season": 2, "playerId": "ab-de-villiers"}), 400)
+	r := claim(me.Token, body)
+	want(t, "claim", r, 200)
+	var c map[string]any
+	if err := json.Unmarshal([]byte(r.Body), &c); err != nil || c["playerId"] != "shane-warne" || c["retired"] != true || c["id"] == "shane-warne" {
+		t.Errorf("claimed %v, %v", c, err)
+	}
+	r = claim(me.Token, map[string]any{"season": 1, "playerId": "jacques-kallis"})
+	want(t, "claim again", r, 409)
+	if got := strings.TrimSpace(r.Body); got != "You have already chosen your legend for Season 1" {
+		t.Errorf("claiming again says %q", got)
+	}
+	if mine := getJSON(t, s, "/me", me.Token)["season"].(map[string]any); len(mine["claims"].([]any)) != 0 {
+		t.Errorf("claims left: %v", mine["claims"])
+	}
+	found := false
+	for _, id := range cardIDsOf(t, s, me.Token) {
+		found = found || id == c["id"]
+	}
+	if !found {
+		t.Error("the card isn't in the collection")
+	}
+
+	owing, late := earned(t, s, 16)
+	if _, err := s.Store.Pool.Exec(context.Background(), `UPDATE users SET created_at = now() - interval '1 year' WHERE username = $1`, owing); err != nil {
+		t.Fatal(err)
+	}
+	want(t, "before choosing the 14", claim(late.Token, body), 409)
+
+	// Marks for finished seasons, on the account and to everyone else.
+	id := getJSON(t, s, "/me", me.Token)["user"].(map[string]any)["id"].(string)
+	for path, token := range map[string]string{"/me/stats": me.Token, "/users/" + id: short.Token} {
+		b, _ := json.Marshal(getJSON(t, s, path, token)["account"].(map[string]any)["goalMarks"])
+		if string(b) != `[{"all":false,"season":1}]` {
+			t.Errorf("%s (%s) has marks %s", path, name, b)
+		}
+	}
+	_, full := earned(t, s, 24)
+	for token, want := range map[string]string{full.Token: `[{"all":true,"season":1}]`, short.Token: `[]`} {
+		if b, _ := json.Marshal(getJSON(t, s, "/me/stats", token)["account"].(map[string]any)["goalMarks"]); string(b) != want {
+			t.Errorf("marks %s, want %s", b, want)
+		}
+	}
+}
+
+// Goals of the weeks to come aren't on the season page, only when they open.
+func TestLaterWeeksHidden(t *testing.T) {
+	s := seasonServer(t, time.Now().Add(-8*24*time.Hour)) // week 2
+	_, me := signUp(t, s)
+	r := send(t, s, "GET", "/season", me.Token, nil)
+	want(t, "season", r, 200)
+	for _, g := range season.Goals {
+		if shown := strings.Contains(r.Body, `"`+g.Text+`"`); shown != (g.Week <= 2) {
+			t.Errorf("week %d's %q shown: %v", g.Week, g.Text, shown)
+		}
+	}
+	var page struct {
+		Weeks []struct {
+			Week    int
+			OpensAt string
+			Goals   []map[string]any
+		}
+	}
+	if err := json.Unmarshal([]byte(r.Body), &page); err != nil || len(page.Weeks) != 6 {
+		t.Fatalf("%d weeks, %v", len(page.Weeks), err)
+	}
+	if g := page.Weeks[1].Goals[0]; g["id"] != "captains" || g["text"] != "Win with different captains" || g["now"] != 0.0 || g["of"] != 4.0 {
+		t.Errorf("week 2 starts with %v", g)
+	}
+	if !strings.Contains(r.Body, `"goals":null`) {
+		t.Error("later weeks have no goals: null")
+	}
+}
+
+func TestSeasonGoalRules(t *testing.T) {
+	for first, start := range map[string]time.Time{
+		"sachin-tendulkar": time.Now().Add(10 * 24 * time.Hour),        // Season 1 is announced
+		"ab-de-villiers":   time.Now().Add(-season.Length - time.Hour), // Season 2
+	} {
+		s := &Server{Store: &store.Store{Season: season.Calendar{Start: start}}}
+		got, _ := getJSON(t, s, "/engine/model", "")["season"].(map[string]any)
+		goals, _ := got["goals"].(map[string]any)
+		list, _ := goals["list"].([]any)
+		if goals["need"] != 16.0 || len(list) != 24 {
+			t.Fatalf("goals %v", goals)
+		}
+		if g := list[4].(map[string]any); g["id"] != "captains" || g["week"] != 2.0 || g["times"] != 4.0 || g["text"] != "Win with different captains" {
+			t.Errorf("the fifth goal is %v", g)
+		}
+		legends, _ := got["legends"].([]any)
+		if len(legends) != 3 || legends[0].(map[string]any)["playerId"] != first {
+			t.Errorf("legends %v, want %s first", legends, first)
+		}
+	}
+}
+
+func TestCardsShowRetired(t *testing.T) {
+	for id, want := range map[string]bool{"shane-warne": true, "virat-kohli": false} {
+		if got := mapCard(store.CardRow{PlayerID: id})["retired"]; got != want {
+			t.Errorf("%s: retired %v, want %v", id, got, want)
+		}
 	}
 }

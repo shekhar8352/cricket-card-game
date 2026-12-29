@@ -21,6 +21,7 @@ import (
 	"github.com/sudhanshushekhar/cricket-card-game/internal/engine"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/match"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/matchmaking"
+	"github.com/sudhanshushekhar/cricket-card-game/internal/seedcatalog"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/store"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/tournament"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/trophy"
@@ -84,6 +85,7 @@ func (s *Server) Router() http.Handler {
 		r.Get("/me/trophies", s.myTrophies)
 		r.Get("/season", s.getSeason)
 		r.Post("/season/choose", s.chooseSquad)
+		r.Post("/season/legend", s.claimLegend)
 		r.Get("/cards", s.listCards)
 		r.Post("/cards/{id}/train", s.train)
 		r.Get("/cards/{id}/paths", s.pathOptions)
@@ -786,6 +788,7 @@ func mapCard(c store.CardRow) map[string]any {
 		"captaincy": engine.CaptaincyOf(e), "captainRep": c.CaptainRep, "partners": e.Partners,
 		"fullyTrained": c.FullyTrained, "path": c.Path, "pathChanged": c.PathChanged,
 		"levelLimit": c.LevelLimit, "keptSeason": c.KeptSeason,
+		"retired": seedcatalog.IsRetired(e.PlayerID),
 	}
 }
 

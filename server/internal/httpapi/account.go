@@ -3,13 +3,16 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/engine"
+	"github.com/sudhanshushekhar/cricket-card-game/internal/season"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/stats"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/store"
 )
@@ -122,6 +125,22 @@ func uuids(ids []string) []uuid.UUID {
 	return out
 }
 
+// goalMarks are the seasons in which a player finished enough goals for a retired
+// legend, oldest first. All is for finishing every one.
+func (s *Server) goalMarks(ctx context.Context, u store.User) ([]map[string]any, error) {
+	progress, err := s.Store.GoalProgress(ctx, u.ID)
+	if err != nil {
+		return nil, err
+	}
+	out := []map[string]any{}
+	for _, n := range slices.Sorted(maps.Keys(progress)) {
+		if done := season.Finished(progress[n]); done >= season.GoalsNeeded {
+			out = append(out, map[string]any{"season": n, "all": done == len(season.Goals)})
+		}
+	}
+	return out, nil
+}
+
 // career builds the account, collection and stats sections shared by the
 // Account page and public profiles. It also returns the user's cards.
 func (s *Server) career(ctx context.Context, u store.User) (map[string]any, []store.CardRow, error) {
@@ -209,6 +228,9 @@ func (s *Server) career(ctx context.Context, u store.User) (map[string]any, []st
 	}
 	account["rank"] = rank // null for a player who isn't on the season's leaderboard
 	account["totalPlayers"] = total
+	if account["goalMarks"], err = s.goalMarks(ctx, u); err != nil {
+		return nil, nil, err
+	}
 
 	return map[string]any{
 		"account": account,
