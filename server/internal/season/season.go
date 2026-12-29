@@ -71,6 +71,11 @@ func (c Calendar) Next(t time.Time) (number int, startsAt time.Time, ok bool) {
 	return number, startsAt, true
 }
 
+// Opens is when a week of the season starts.
+func (s Season) Opens(number int) time.Time {
+	return s.Start.Add(time.Duration(number-1) * week)
+}
+
 // WeekLimits is the highest level cards can reach in the first weeks of a season.
 var WeekLimits = []int{4, 6, 8}
 

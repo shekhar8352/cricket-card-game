@@ -301,3 +301,18 @@ func TestLimitsKeepTheTeam(t *testing.T) {
 		}
 	}
 }
+
+// Retired legends are only for players who earned one. Bots draw from the
+// catalogue, so none may be in it.
+func TestLegendsStayOut(t *testing.T) {
+	cat := seedcatalog.All()
+	for _, trophies := range []int{0, 500, 900, 1400, 2000, 2700, 3300, 4200, 6000} {
+		for seed := int64(1); seed <= 350; seed++ {
+			for _, c := range Generate(seed, trophies, cat, Limits{}).Lineup.Cards {
+				if seedcatalog.IsRetired(c.PlayerID) {
+					t.Fatalf("a bot at %d trophies fields %s", trophies, c.Name)
+				}
+			}
+		}
+	}
+}

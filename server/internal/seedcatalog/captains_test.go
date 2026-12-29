@@ -8,7 +8,7 @@ import (
 
 func TestCuratedIDsExist(t *testing.T) {
 	ids := map[string]bool{}
-	for _, c := range All() {
+	for _, c := range append(All(), Legends()...) {
 		ids[c.ID] = true
 	}
 	for id, cp := range captains {

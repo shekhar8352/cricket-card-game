@@ -61,6 +61,20 @@ var captains = map[string]engine.Captaincy{
 	"jacob-bethell":         {Aggression: 74, Tactics: 66, Calm: 72, Flair: 62, Masterstroke: "all_out_attack"},
 	"gulbadin-naib":         {Aggression: 72, Tactics: 62, Calm: 60, Flair: 82, Masterstroke: "wildcard"},
 	"ibrahim-zadran":        {Aggression: 50, Tactics: 62, Calm: 75, Flair: 40, Masterstroke: "steady_hands"},
+
+	// Retired legends (see legends.go).
+	"sachin-tendulkar":     {Aggression: 55, Tactics: 78, Calm: 82, Flair: 50, Masterstroke: "steady_hands"},
+	"jacques-kallis":       {Aggression: 40, Tactics: 76, Calm: 92, Flair: 30, Masterstroke: "steady_hands"},
+	"shane-warne":          {Aggression: 85, Tactics: 92, Calm: 78, Flair: 95, Masterstroke: "spin_web"},
+	"ab-de-villiers":       {Aggression: 82, Tactics: 78, Calm: 84, Flair: 88, Masterstroke: "wildcard"},
+	"yuvraj-singh":         {Aggression: 84, Tactics: 70, Calm: 74, Flair: 80, Masterstroke: "all_out_attack"},
+	"muttiah-muralitharan": {Aggression: 60, Tactics: 78, Calm: 80, Flair: 70, Masterstroke: "spin_web"},
+	"virender-sehwag":      {Aggression: 95, Tactics: 60, Calm: 72, Flair: 85, Masterstroke: "all_guns"},
+	"andrew-flintoff":      {Aggression: 90, Tactics: 64, Calm: 66, Flair: 82, Masterstroke: "all_out_attack"},
+	"dale-steyn":           {Aggression: 85, Tactics: 66, Calm: 68, Flair: 55, Masterstroke: "pace_barrage"},
+	"kumar-sangakkara":     {Aggression: 50, Tactics: 86, Calm: 90, Flair: 45, Masterstroke: "trap_set"},
+	"kapil-dev":            {Aggression: 82, Tactics: 82, Calm: 84, Flair: 75, Masterstroke: "all_guns"},
+	"glenn-mcgrath":        {Aggression: 50, Tactics: 84, Calm: 88, Flair: 35, Masterstroke: "patient_trap"},
 }
 
 // Well-known batting partnerships. Partners run and rotate strike better together.
@@ -90,6 +104,8 @@ var partnerships = [][2]string{
 	{"priyansh-arya", "prabhsimran-singh"},
 	{"virat-kohli", "rajat-patidar"},
 	{"shashank-singh", "ashutosh-sharma"},
+	{"sachin-tendulkar", "virender-sehwag"},
+	{"ab-de-villiers", "virat-kohli"},
 }
 
 var partnerIndex = func() map[string][]string {
