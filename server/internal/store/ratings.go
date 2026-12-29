@@ -138,10 +138,30 @@ func (s *Store) MatchXP(ctx context.Context, matchID, userID uuid.UUID) (map[str
 }
 
 // TrainPlan decides the outcome of a training session from locked card rows and
-// the player's training XP balance. spent is how much of the balance it uses.
-type TrainPlan func(target CardRow, sacrifices []CardRow, balance int) (newLevel, newXP, gained, spent int, err error)
+// the player's training XP balance.
+type TrainPlan func(target CardRow, sacrifices []CardRow, balance int) (TrainOutcome, error)
+
+// TrainOutcome is the target after training, and what the session gave and cost.
+type TrainOutcome struct {
+	Level, XP int
+	Path      string
+	Gained    int
+	Spent     int // training XP taken from the player's balance
+}
 
 var ErrNotOwned = errors.New("not your card")
+
+// lockCard reads one of the player's cards and holds it until tx ends.
+func lockCard(ctx context.Context, tx pgx.Tx, userID, id uuid.UUID) (CardRow, error) {
+	c, err := scanCard(tx.QueryRow(ctx, cardSelect+` WHERE c.id=$1 FOR UPDATE OF c`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return c, fmt.Errorf("card %s not found", id)
+	}
+	if err == nil && c.UserID != userID {
+		return c, ErrNotOwned
+	}
+	return c, err
+}
 
 // Train locks the player, the target and the sacrifice cards, applies plan, and
 // commits the XP update, the charge, the deletions and the log together, so a
@@ -157,17 +177,7 @@ func (s *Store) Train(ctx context.Context, userID, targetID uuid.UUID, sacIDs []
 	if err != nil {
 		return 0, err
 	}
-	lock := func(id uuid.UUID) (CardRow, error) {
-		c, err := scanCard(tx.QueryRow(ctx, cardSelect+` WHERE c.id=$1 FOR UPDATE OF c`, id))
-		if errors.Is(err, pgx.ErrNoRows) {
-			return c, fmt.Errorf("card %s not found", id)
-		}
-		if err == nil && c.UserID != userID {
-			return c, ErrNotOwned
-		}
-		return c, err
-	}
-	target, err := lock(targetID)
+	target, err := lockCard(ctx, tx, userID, targetID)
 	if err != nil {
 		return 0, err
 	}
@@ -176,20 +186,20 @@ func (s *Store) Train(ctx context.Context, userID, targetID uuid.UUID, sacIDs []
 	}
 	sacs := make([]CardRow, 0, len(sacIDs))
 	for _, id := range sacIDs {
-		c, err := lock(id)
+		c, err := lockCard(ctx, tx, userID, id)
 		if err != nil {
 			return 0, err
 		}
 		sacs = append(sacs, c)
 	}
-	lvl, xp, gained, spent, err := plan(target, sacs, balance)
+	out, err := plan(target, sacs, balance)
 	if err != nil {
 		return 0, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE cards SET xp=$2, level=$3 WHERE id=$1`, targetID, xp, lvl); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE cards SET xp=$2, level=$3, path=$4 WHERE id=$1`, targetID, out.XP, out.Level, out.Path); err != nil {
 		return 0, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE users SET training_xp = training_xp - $2 WHERE id=$1`, userID, spent); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE users SET training_xp = training_xp - $2 WHERE id=$1`, userID, out.Spent); err != nil {
 		return 0, err
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM cards WHERE id = ANY($1)`, sacIDs); err != nil {
@@ -197,8 +207,33 @@ func (s *Store) Train(ctx context.Context, userID, targetID uuid.UUID, sacIDs []
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO training_log (user_id, target_card_id, sacrifice_ids, xp_gained, new_level)
-		VALUES ($1,$2,$3,$4,$5)`, userID, targetID, sacIDs, gained, lvl); err != nil {
+		VALUES ($1,$2,$3,$4,$5)`, userID, targetID, sacIDs, out.Gained, out.Level); err != nil {
 		return 0, err
 	}
-	return gained, tx.Commit(ctx)
+	return out.Gained, tx.Commit(ctx)
+}
+
+// SetPath saves the training path that choose picks for one of the player's
+// cards. The card is locked, so two requests at once can't both use its change.
+func (s *Store) SetPath(ctx context.Context, userID, cardID uuid.UUID, choose func(CardRow) (path string, changed bool, err error)) error {
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := lockUser(ctx, tx, userID); err != nil {
+		return err
+	}
+	c, err := lockCard(ctx, tx, userID, cardID)
+	if err != nil {
+		return err
+	}
+	path, changed, err := choose(c)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE cards SET path=$2, path_changed=$3 WHERE id=$1`, cardID, path, changed); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }

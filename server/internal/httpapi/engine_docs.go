@@ -110,6 +110,7 @@ func (s *Server) engineModel(w http.ResponseWriter, r *http.Request) {
 			"lossXP":            cards.LossXP(),
 			"xpPerLevel":        cards.XPToNext(1), // XP to next level = level x this
 			"growthShare":       engine.GrowthShare,
+			"paths":             engine.Paths(),
 			"winTrainingXP":     cards.WinTrainingXP,
 			"levelCaps":         levelCaps,
 			"performanceXP": map[string]float64{

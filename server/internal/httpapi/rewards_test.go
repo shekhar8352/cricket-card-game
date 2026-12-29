@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/sudhanshushekhar/cricket-card-game/internal/engine"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/match"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/store"
 )
@@ -113,7 +114,14 @@ func TestTrainEndpointSpendsXP(t *testing.T) {
 		}
 	}
 	check("preview", train(map[string]any{"trainingXp": 60, "dryRun": true}, 200), 60, 40)
-	check("train", train(map[string]any{"trainingXp": 60}, 200), 60, 40)
+	train(map[string]any{"trainingXp": 60}, 400) // no path yet
+	path1 := ""
+	for _, p := range engine.Paths() {
+		if p.Role == cs[0].Player.Role {
+			path1 = p.ID
+		}
+	}
+	check("train", train(map[string]any{"trainingXp": 60, "path": path1}, 200), 60, 40)
 	train(map[string]any{"trainingXp": 41}, 400)
 	train(map[string]any{}, 400) // no cards and no XP
 	if got := getJSON(t, s, "/me", me.Token)["trainingXp"]; got != 40.0 {
@@ -121,10 +129,68 @@ func TestTrainEndpointSpendsXP(t *testing.T) {
 	}
 }
 
+func TestPathEndpoints(t *testing.T) {
+	s, ctx := testServer(t), context.Background()
+	name, me := signUp(t, s)
+	_, other := signUp(t, s)
+	u, err := s.Store.UserByName(ctx, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := s.Store.InsertCard(ctx, u.ID, "virat-kohli", engine.RarityLegend, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := "/cards/" + c.ID.String()
+
+	opts, _ := getJSON(t, s, base+"/paths", me.Token)["options"].([]any)
+	if len(opts) != 5 {
+		t.Fatalf("%d options for a batter, want 5", len(opts))
+	}
+	for _, k := range []string{"id", "now", "full"} {
+		if !hasKey(opts[1], k) {
+			t.Errorf("an option has no %q: %v", k, opts[1])
+		}
+	}
+
+	put := func(token string, body any, status int) map[string]any {
+		t.Helper()
+		r := send(t, s, "PUT", base+"/path", token, body)
+		want(t, "set path", r, status)
+		var out struct {
+			Card map[string]any `json:"card"`
+		}
+		_ = json.Unmarshal([]byte(r.Body), &out)
+		return out.Card
+	}
+	if got := put(me.Token, map[string]any{"path": "power"}, 200); got["path"] != "power" || got["pathChanged"] != false {
+		t.Errorf("first pick: path %v, change used %v", got["path"], got["pathChanged"])
+	}
+	if got := put(me.Token, map[string]any{"path": "spin"}, 200); got["path"] != "spin" || got["pathChanged"] != true {
+		t.Errorf("the change: path %v, change used %v", got["path"], got["pathChanged"])
+	}
+	put(me.Token, map[string]any{"path": "pace"}, 400)
+	put(me.Token, "not an object", 400)
+	put(other.Token, map[string]any{"path": "pace"}, 400)
+	want(t, "another player's options", send(t, s, "GET", base+"/paths", other.Token, nil), 400)
+	want(t, "signed out", send(t, s, "PUT", base+"/path", "", map[string]any{"path": "pace"}), 401)
+	want(t, "bad id", send(t, s, "PUT", "/cards/x/path", me.Token, map[string]any{"path": "pace"}), 400)
+	want(t, "bad id", send(t, s, "GET", "/cards/x/paths", me.Token, nil), 400)
+}
+
 func TestEngineModelHasTrainingRules(t *testing.T) {
 	p, _ := getJSON(t, &Server{}, "/engine/model", "")["progression"].(map[string]any)
 	if p["growthShare"] != 40.0 || p["winTrainingXP"] != 150.0 {
 		t.Errorf("growthShare %v, winTrainingXP %v, want 40 and 150", p["growthShare"], p["winTrainingXP"])
+	}
+	paths, _ := p["paths"].([]any)
+	if len(paths) != 12 {
+		t.Fatalf("%d training paths, want 12", len(paths))
+	}
+	for _, k := range []string{"id", "role", "name", "blurb", "skills", "main", "other"} {
+		if !hasKey(paths[0], k) {
+			t.Errorf("a path has no %q", k)
+		}
 	}
 	if hasKey(p, "levelBonus") {
 		t.Error("the rules still give the old +2 per level")

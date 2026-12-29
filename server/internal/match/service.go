@@ -455,8 +455,9 @@ type TrainResult struct {
 
 // planTraining works out a session. The sacrificed cards count first; up to
 // trainingXP of the player's balance then fills the card towards its level cap,
-// and only what it can use is charged.
-func planTraining(target store.CardRow, sacs []store.CardRow, trainingXP, balance int) (TrainResult, error) {
+// and only what it can use is charged. path is the card's first path if it is
+// being picked now, or "".
+func planTraining(target store.CardRow, sacs []store.CardRow, trainingXP, balance int, path string) (TrainResult, error) {
 	if trainingXP < 0 {
 		return TrainResult{}, fmt.Errorf("training XP can't be negative")
 	}
@@ -470,6 +471,10 @@ func planTraining(target store.CardRow, sacs []store.CardRow, trainingXP, balanc
 	if target.Level >= cap {
 		return TrainResult{}, fmt.Errorf("%s is already at the level cap (%d)", target.Player.Name, cap)
 	}
+	path, err := trainingPath(target, path)
+	if err != nil {
+		return TrainResult{}, err
+	}
 	gain := 0
 	for _, c := range sacs {
 		gain += cards.XPForSacrifice(engine.Overall(c.ToEngine()), c.Player.Role, target.Player.Role, c.PlayerID == target.PlayerID)
@@ -479,7 +484,7 @@ func planTraining(target store.CardRow, sacs []store.CardRow, trainingXP, balanc
 	lvl, xp, wasted := cards.ApplyXP(target.Level, target.XP, target.Rarity, gain)
 	before := target.ToEngine()
 	after := before
-	after.Level = lvl
+	after.Level, after.Path = lvl, path
 	return TrainResult{
 		XPGained: gain, LevelBefore: target.Level, LevelAfter: lvl, XPAfter: xp, XPToNext: cards.XPToNext(lvl),
 		Wasted: wasted, OverallBefore: engine.Overall(before), OverallAfter: engine.Overall(after), LevelCap: cap,
@@ -534,8 +539,9 @@ func (s *Service) checkSacrifices(ctx context.Context, user store.User, targetID
 	return keepsATeam(owned, gone)
 }
 
-// PreviewTraining computes the result of a training session without changing anything.
-func (s *Service) PreviewTraining(ctx context.Context, user store.User, targetID uuid.UUID, sacIDs []uuid.UUID, trainingXP int) (TrainResult, error) {
+// PreviewTraining computes the result of a training session without changing
+// anything. It works before a path is picked, with even growth.
+func (s *Service) PreviewTraining(ctx context.Context, user store.User, targetID uuid.UUID, sacIDs []uuid.UUID, trainingXP int, path string) (TrainResult, error) {
 	if err := s.checkSacrifices(ctx, user, targetID, sacIDs); err != nil {
 		return TrainResult{}, err
 	}
@@ -555,23 +561,30 @@ func (s *Service) PreviewTraining(ctx context.Context, user store.User, targetID
 	if err != nil {
 		return TrainResult{}, err
 	}
-	return planTraining(target, sacs, trainingXP, now.TrainingXP)
+	return planTraining(target, sacs, trainingXP, now.TrainingXP, path)
 }
 
 // Train levels up the target with sacrificed cards, training XP or both, all in
-// one transaction.
-func (s *Service) Train(ctx context.Context, user store.User, targetID uuid.UUID, sacIDs []uuid.UUID, trainingXP int) (store.CardRow, TrainResult, error) {
+// one transaction. A card without a path must be given one here.
+func (s *Service) Train(ctx context.Context, user store.User, targetID uuid.UUID, sacIDs []uuid.UUID, trainingXP int, path string) (store.CardRow, TrainResult, error) {
 	if err := s.checkSacrifices(ctx, user, targetID, sacIDs); err != nil {
 		return store.CardRow{}, TrainResult{}, err
 	}
 	var result TrainResult
-	_, err := s.Store.Train(ctx, user.ID, targetID, sacIDs, func(target store.CardRow, sacs []store.CardRow, balance int) (int, int, int, int, error) {
-		r, err := planTraining(target, sacs, trainingXP, balance)
+	_, err := s.Store.Train(ctx, user.ID, targetID, sacIDs, func(target store.CardRow, sacs []store.CardRow, balance int) (store.TrainOutcome, error) {
+		r, err := planTraining(target, sacs, trainingXP, balance, path)
 		if err != nil {
-			return 0, 0, 0, 0, err
+			return store.TrainOutcome{}, err
+		}
+		p, err := trainingPath(target, path)
+		if err != nil {
+			return store.TrainOutcome{}, err
+		}
+		if p == "" {
+			return store.TrainOutcome{}, errNeedsPath
 		}
 		result = r
-		return r.LevelAfter, r.XPAfter, r.XPGained, r.TrainingXPUsed, nil
+		return store.TrainOutcome{Level: r.LevelAfter, XP: r.XPAfter, Path: p, Gained: r.XPGained, Spent: r.TrainingXPUsed}, nil
 	})
 	if err != nil {
 		return store.CardRow{}, TrainResult{}, err

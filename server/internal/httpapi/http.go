@@ -84,6 +84,8 @@ func (s *Server) Router() http.Handler {
 		r.Get("/me/trophies", s.myTrophies)
 		r.Get("/cards", s.listCards)
 		r.Post("/cards/{id}/train", s.train)
+		r.Get("/cards/{id}/paths", s.pathOptions)
+		r.Put("/cards/{id}/path", s.setPath)
 		r.Get("/squad", s.getSquad)
 		r.Put("/squad", s.saveSquad)
 		r.Post("/matches", s.createMatch)
@@ -265,6 +267,7 @@ func (s *Server) train(w http.ResponseWriter, r *http.Request) {
 		SacrificeIDs []string `json:"sacrificeIds"`
 		TrainingXP   int      `json:"trainingXp"` // from the player's balance; only what the card can use is spent
 		DryRun       bool     `json:"dryRun"` // preview only: nothing is changed
+		Path         string   `json:"path"`   // training path, for a card that has none yet
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&body); err != nil {
 		http.Error(w, "invalid body", 400)
@@ -280,7 +283,7 @@ func (s *Server) train(w http.ResponseWriter, r *http.Request) {
 		sids = append(sids, uid)
 	}
 	if body.DryRun {
-		res, err := s.Match.PreviewTraining(r.Context(), userFrom(r), id, sids, body.TrainingXP)
+		res, err := s.Match.PreviewTraining(r.Context(), userFrom(r), id, sids, body.TrainingXP, body.Path)
 		if err != nil {
 			http.Error(w, err.Error(), 400)
 			return
@@ -288,12 +291,49 @@ func (s *Server) train(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"result": res, "xpGained": res.XPGained})
 		return
 	}
-	c, res, err := s.Match.Train(r.Context(), userFrom(r), id, sids, body.TrainingXP)
+	c, res, err := s.Match.Train(r.Context(), userFrom(r), id, sids, body.TrainingXP, body.Path)
 	if err != nil {
 		http.Error(w, err.Error(), 400)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"card": mapCard(c), "result": res, "xpGained": res.XPGained})
+}
+
+// pathOptions shows how a card would rate on each training path of its role.
+func (s *Server) pathOptions(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		http.Error(w, "bad id", 400)
+		return
+	}
+	opts, err := s.Match.PathOptions(r.Context(), userFrom(r), id)
+	if err != nil {
+		http.Error(w, err.Error(), 400)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"options": opts})
+}
+
+// setPath picks or changes a card's training path.
+func (s *Server) setPath(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		http.Error(w, "bad id", 400)
+		return
+	}
+	var body struct {
+		Path string `json:"path"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&body); err != nil {
+		http.Error(w, "invalid body", 400)
+		return
+	}
+	c, err := s.Match.SetPath(r.Context(), userFrom(r), id, body.Path)
+	if err != nil {
+		http.Error(w, err.Error(), 400)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"card": mapCard(c)})
 }
 
 // getSquad returns the user's saved team. If it can't be played as saved, it
@@ -707,7 +747,7 @@ func mapCard(c store.CardRow) map[string]any {
 		"attrs": e.Attrs, "effective": engine.Effective(e), "overall": engine.Overall(e),
 		"traits": e.Traits, "createdAt": c.CreatedAt,
 		"captaincy": engine.CaptaincyOf(e), "captainRep": c.CaptainRep, "partners": e.Partners,
-		"fullyTrained": c.FullyTrained,
+		"fullyTrained": c.FullyTrained, "path": c.Path, "pathChanged": c.PathChanged,
 	}
 }
 

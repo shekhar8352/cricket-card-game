@@ -211,8 +211,8 @@ func playOut(t *testing.T, s *Service, ctx context.Context, u store.User, m stor
 // is the refusal, "" if it should go through.
 func checkTraining(t *testing.T, s *Service, ctx context.Context, u store.User, target, want string, fuel ...string) {
 	t.Helper()
-	_, perr := s.PreviewTraining(ctx, u, parseIDs([]string{target})[0], parseIDs(fuel), 0)
-	_, _, err := s.Train(ctx, u, parseIDs([]string{target})[0], parseIDs(fuel), 0)
+	_, perr := s.PreviewTraining(ctx, u, parseIDs([]string{target})[0], parseIDs(fuel), 0, "power")
+	_, _, err := s.Train(ctx, u, parseIDs([]string{target})[0], parseIDs(fuel), 0, "power")
 	for _, e := range []error{perr, err} {
 		if want == "" && e != nil || want != "" && (e == nil || e.Error() != want) {
 			t.Errorf("got %v, want %q", e, want)

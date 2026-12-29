@@ -260,6 +260,8 @@ type CardRow struct {
 	// FullyTrained is the badge for a card that was at its level limit when
 	// card growth changed (migration 013). It is never given later.
 	FullyTrained bool
+	Path         string // training path (engine.PathDef.ID), "" for none
+	PathChanged  bool   // the one change of path is used
 	Player       engine.Card
 }
 
@@ -272,6 +274,7 @@ func (c CardRow) ToEngine() engine.Card {
 	e.XP = c.XP
 	e.CaptainRep = c.CaptainRep
 	e.Growth = engine.GrowthGap
+	e.Path = c.Path
 	return e
 }
 
@@ -280,7 +283,7 @@ func scanCard(row pgx.Row) (CardRow, error) {
 	var attrs []byte
 	var traits []string
 	var rarity string
-	err := row.Scan(&c.ID, &c.UserID, &c.PlayerID, &rarity, &c.Level, &c.XP, &c.CreatedAt, &c.CaptainRep, &c.FullyTrained,
+	err := row.Scan(&c.ID, &c.UserID, &c.PlayerID, &rarity, &c.Level, &c.XP, &c.CreatedAt, &c.CaptainRep, &c.FullyTrained, &c.Path, &c.PathChanged,
 		&c.Player.Name, &c.Player.Country, &c.Player.Role, &c.Player.BatHand, &c.Player.BowlType, &attrs, &traits)
 	if err != nil {
 		return c, err
@@ -294,7 +297,7 @@ func scanCard(row pgx.Row) (CardRow, error) {
 }
 
 const cardSelect = `
-	SELECT c.id, c.user_id, c.player_id, c.rarity, c.level, c.xp, c.created_at, c.captain_rep, c.fully_trained,
+	SELECT c.id, c.user_id, c.player_id, c.rarity, c.level, c.xp, c.created_at, c.captain_rep, c.fully_trained, c.path, c.path_changed,
 		p.name, p.country, p.role, p.bat_hand, p.bowl_type, p.attrs, p.traits
 	FROM cards c JOIN players p ON p.id = c.player_id`
 
