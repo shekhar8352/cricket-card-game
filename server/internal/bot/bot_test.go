@@ -161,3 +161,33 @@ func TestBotsNeverRepeat(t *testing.T) {
 		}
 	}
 }
+
+// Bots train too, so there is a reason to scout them. Every path turns up.
+func TestBotCardsHavePaths(t *testing.T) {
+	cat := seedcatalog.All()
+	seen := map[string]int{}
+	for seed := int64(1); seed <= 500; seed++ {
+		for _, c := range Generate(seed, 1000, cat).Lineup.Cards {
+			if _, ok := engine.PathFor(c.Role, c.Path); !ok {
+				t.Fatalf("seed %d: %s (%s) has the path %q", seed, c.Name, c.Role, c.Path)
+			}
+			seen[string(c.Role)+" "+c.Path]++
+		}
+	}
+	for _, p := range engine.Paths() {
+		if seen[string(p.Role)+" "+p.ID] < 100 {
+			t.Errorf("%s %s turned up %d times in 500 teams", p.Role, p.ID, seen[string(p.Role)+" "+p.ID])
+		}
+	}
+}
+
+// A match's bot can be made again from its seed, so it must come out the same.
+func TestBotPathsFollowTheSeed(t *testing.T) {
+	cat := seedcatalog.All()
+	a, b := Generate(7, 1000, cat).Lineup.Cards, Generate(7, 1000, cat).Lineup.Cards
+	for i := range a {
+		if a[i].PlayerID != b[i].PlayerID || a[i].Path != b[i].Path {
+			t.Errorf("%s on %q became %s on %q", a[i].Name, a[i].Path, b[i].Name, b[i].Path)
+		}
+	}
+}

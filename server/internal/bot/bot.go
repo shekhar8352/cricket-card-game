@@ -89,6 +89,7 @@ func Generate(seed int64, userTrophies int, catalog []engine.Card) Deck {
 		c.Attrs = scaleAttrs(c.Attrs, jitter)
 		picked = append(picked, c)
 	}
+	givePaths(seed, picked)
 
 	lu := engine.Lineup{
 		UserID:       "bot",
@@ -101,6 +102,24 @@ func Generate(seed int64, userTrophies int, catalog []engine.Card) Deck {
 	// cards a seed produces don't change.
 	lu.CaptainID = pickBotCaptain(rng, picked)
 	return Deck{Profile: p, Lineup: lu}
+}
+
+// givePaths puts each card on a random training path of its role. It draws from
+// its own source, so the players and levels a seed gives don't depend on paths.
+func givePaths(seed int64, cards []engine.Card) {
+	rng := rand.New(rand.NewSource(seed ^ 0x70617468)) // "path"
+	all := engine.Paths()
+	for i := range cards {
+		var ids []string
+		for _, p := range all {
+			if p.Role == cards[i].Role {
+				ids = append(ids, p.ID)
+			}
+		}
+		if len(ids) > 0 {
+			cards[i].Path = ids[rng.Intn(len(ids))]
+		}
+	}
 }
 
 func bowlingPlan(cards []engine.Card, rng *rand.Rand) []string {
