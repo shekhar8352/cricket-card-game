@@ -46,7 +46,7 @@ func main() {
 	sort.Strings(migs)
 	for _, mig := range migs {
 		if err := st.Migrate(ctx, mig); err != nil {
-			log.Printf("migrate %s: %v", filepath.Base(mig), err)
+			log.Fatalf("migrate %s: %v", filepath.Base(mig), err)
 		}
 	}
 	if err := st.Seed(ctx); err != nil {
