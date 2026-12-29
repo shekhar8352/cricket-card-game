@@ -139,6 +139,8 @@ type Card struct {
 	Captaincy  *Captaincy `json:"captaincy,omitempty"`
 	CaptainRep int        `json:"captainRep,omitempty"` // reputation 0-100 earned as captain
 	Partners   []string   `json:"partners,omitempty"`   // player IDs of well-known batting partners
+
+	FullyTrained bool `json:"-"` // has the badge; it has no effect in matches, so match records leave it out
 }
 
 type Lineup struct {
