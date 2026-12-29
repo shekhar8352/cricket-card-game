@@ -3,6 +3,7 @@ package match
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"math/rand"
@@ -429,10 +430,12 @@ func (s *Service) grantMatchXP(ctx context.Context, user store.User, matchID uui
 	return s.Store.RecordMatchXP(ctx, matchID, user.ID, entries, applyMatchXP)
 }
 
-func applyMatchXP(level, xp int, r engine.Rarity, gain int) (int, int) {
-	level, xp, _ = cards.ApplyXP(level, xp, r, gain)
+func applyMatchXP(c store.CardRow, gain int) (level, xp int) {
+	level, xp, _ = cards.ApplyXP(c.Level, c.XP, c.Rarity, gain, c.LevelLimit)
 	return level, xp
 }
+
+var errCardFull = errors.New("This card already has all the XP it can use")
 
 // MaxSacrifices caps one training session.
 const MaxSacrifices = 20
@@ -448,6 +451,7 @@ type TrainResult struct {
 	OverallBefore int `json:"overallBefore"`
 	OverallAfter  int `json:"overallAfter"`
 	LevelCap      int `json:"levelCap"`
+	LevelLimit    int `json:"levelLimit"` // the most it can reach now (store.CardRow.LevelLimit)
 
 	TrainingXPUsed int `json:"trainingXpUsed"` // part of XPGained
 	TrainingXPLeft int `json:"trainingXpLeft"`
@@ -455,7 +459,8 @@ type TrainResult struct {
 
 // planTraining works out a session. The sacrificed cards count first; up to
 // trainingXP of the player's balance then fills the card towards its level cap,
-// and only what it can use is charged. path is the card's first path if it is
+// and only what it can use is charged. Early in a season some of that is saved
+// on the card for later weeks. path is the card's first path if it is
 // being picked now, or "".
 func planTraining(target store.CardRow, sacs []store.CardRow, trainingXP, balance int, path string) (TrainResult, error) {
 	if trainingXP < 0 {
@@ -471,6 +476,9 @@ func planTraining(target store.CardRow, sacs []store.CardRow, trainingXP, balanc
 	if target.Level >= cap {
 		return TrainResult{}, fmt.Errorf("%s is already at the level cap (%d)", target.Player.Name, cap)
 	}
+	if cards.XPToCap(target.Level, target.XP, target.Rarity) == 0 {
+		return TrainResult{}, errCardFull
+	}
 	path, err := trainingPath(target, path)
 	if err != nil {
 		return TrainResult{}, err
@@ -481,13 +489,13 @@ func planTraining(target store.CardRow, sacs []store.CardRow, trainingXP, balanc
 	}
 	used := min(trainingXP, max(0, cards.XPToCap(target.Level, target.XP, target.Rarity)-gain))
 	gain += used
-	lvl, xp, wasted := cards.ApplyXP(target.Level, target.XP, target.Rarity, gain)
+	lvl, xp, wasted := cards.ApplyXP(target.Level, target.XP, target.Rarity, gain, target.LevelLimit)
 	before := target.ToEngine()
 	after := before
 	after.Level, after.Path = lvl, path
 	return TrainResult{
 		XPGained: gain, LevelBefore: target.Level, LevelAfter: lvl, XPAfter: xp, XPToNext: cards.XPToNext(lvl),
-		Wasted: wasted, OverallBefore: engine.Overall(before), OverallAfter: engine.Overall(after), LevelCap: cap,
+		Wasted: wasted, OverallBefore: engine.Overall(before), OverallAfter: engine.Overall(after), LevelCap: cap, LevelLimit: target.LevelLimit,
 		TrainingXPUsed: used, TrainingXPLeft: balance - used,
 	}, nil
 }

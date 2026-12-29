@@ -10,12 +10,16 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/sudhanshushekhar/cricket-card-game/internal/cards"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/engine"
+	"github.com/sudhanshushekhar/cricket-card-game/internal/season"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/seedcatalog"
 )
 
 type Store struct {
 	Pool *pgxpool.Pool
+	// Season sets how far cards can level up this week. Zero means no seasons.
+	Season season.Calendar
 }
 
 func Connect(ctx context.Context, url string) (*Store, error) {
@@ -262,6 +266,8 @@ type CardRow struct {
 	FullyTrained bool
 	Path         string // training path (engine.PathDef.ID), "" for none
 	PathChanged  bool   // the one change of path is used
+	KeptSeason   int    // the last season the card stayed trained in, 0 for never
+	LevelLimit   int    // the level it can reach now: its own maximum, or less early in a season
 	Player       engine.Card
 }
 
@@ -275,20 +281,29 @@ func (c CardRow) ToEngine() engine.Card {
 	e.CaptainRep = c.CaptainRep
 	e.Growth = engine.GrowthGap
 	e.Path = c.Path
+	e.FullyTrained = c.FullyTrained
 	return e
 }
 
-func scanCard(row pgx.Row) (CardRow, error) {
+// scanCard reads a card as it stands now: XP saved while a season held its level
+// down turns into levels once the week allows them.
+func (s *Store) scanCard(row pgx.Row) (CardRow, error) {
 	var c CardRow
 	var attrs []byte
 	var traits []string
 	var rarity string
-	err := row.Scan(&c.ID, &c.UserID, &c.PlayerID, &rarity, &c.Level, &c.XP, &c.CreatedAt, &c.CaptainRep, &c.FullyTrained, &c.Path, &c.PathChanged,
+	var joined time.Time // when the player did
+	var last int         // the last season they chose their cards for
+	err := row.Scan(&c.ID, &c.UserID, &c.PlayerID, &rarity, &c.Level, &c.XP, &c.CreatedAt, &c.CaptainRep, &c.FullyTrained, &c.Path, &c.PathChanged, &c.KeptSeason, &joined, &last,
 		&c.Player.Name, &c.Player.Country, &c.Player.Role, &c.Player.BatHand, &c.Player.BowlType, &attrs, &traits)
 	if err != nil {
 		return c, err
 	}
 	c.Rarity = engine.Rarity(rarity)
+	c.LevelLimit = s.levelLimit(c, joined, last)
+	if c.Level < c.LevelLimit {
+		c.Level, c.XP, _ = cards.ApplyXP(c.Level, c.XP, c.Rarity, 0, c.LevelLimit)
+	}
 	_ = json.Unmarshal(attrs, &c.Player.Attrs)
 	c.Player.Traits = traits
 	c.Player.PlayerID = c.PlayerID
@@ -296,20 +311,37 @@ func scanCard(row pgx.Row) (CardRow, error) {
 	return c, nil
 }
 
+// levelLimit is the level a card can reach now. It is never below the level it
+// has, nor above its own maximum. Cards that stayed trained this season are exempt, and
+// so are players who still have to choose: until then they have last season's cards.
+func (s *Store) levelLimit(c CardRow, joined time.Time, last int) int {
+	most := engine.LevelCap(c.Rarity)
+	now, ok := s.Season.At(time.Now())
+	if !ok || c.KeptSeason == now.Number || OwesSeason(now, joined, last) {
+		return most
+	}
+	return min(most, max(c.Level, now.LevelLimit()))
+}
+
 const cardSelect = `
-	SELECT c.id, c.user_id, c.player_id, c.rarity, c.level, c.xp, c.created_at, c.captain_rep, c.fully_trained, c.path, c.path_changed,
+	SELECT c.id, c.user_id, c.player_id, c.rarity, c.level, c.xp, c.created_at, c.captain_rep, c.fully_trained, c.path, c.path_changed, c.kept_season,
+		u.created_at, (SELECT coalesce(max(us.season), 0) FROM user_seasons us WHERE us.user_id = c.user_id),
 		p.name, p.country, p.role, p.bat_hand, p.bowl_type, p.attrs, p.traits
-	FROM cards c JOIN players p ON p.id = c.player_id`
+	FROM cards c JOIN players p ON p.id = c.player_id JOIN users u ON u.id = c.user_id`
 
 func (s *Store) CardsForUser(ctx context.Context, userID uuid.UUID) ([]CardRow, error) {
 	rows, err := s.Pool.Query(ctx, cardSelect+` WHERE c.user_id=$1 ORDER BY c.created_at DESC`, userID)
 	if err != nil {
 		return nil, err
 	}
+	return s.scanCards(rows)
+}
+
+func (s *Store) scanCards(rows pgx.Rows) ([]CardRow, error) {
 	defer rows.Close()
 	var out []CardRow
 	for rows.Next() {
-		c, err := scanCard(rows)
+		c, err := s.scanCard(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -319,7 +351,7 @@ func (s *Store) CardsForUser(ctx context.Context, userID uuid.UUID) ([]CardRow, 
 }
 
 func (s *Store) CardByID(ctx context.Context, id uuid.UUID) (CardRow, error) {
-	return scanCard(s.Pool.QueryRow(ctx, cardSelect+` WHERE c.id=$1`, id))
+	return s.scanCard(s.Pool.QueryRow(ctx, cardSelect+` WHERE c.id=$1`, id))
 }
 
 func (s *Store) InsertCard(ctx context.Context, userID uuid.UUID, playerID string, rarity engine.Rarity, level int) (CardRow, error) {

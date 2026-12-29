@@ -82,6 +82,15 @@ func TestCardsShowTheFullyTrainedBadge(t *testing.T) {
 	}
 }
 
+// The app shows how far a card can level up now, and whether it stayed trained.
+func TestCardsShowTheirLevelLimit(t *testing.T) {
+	c := store.CardRow{Rarity: engine.RarityGold, Level: 4, LevelLimit: 6, KeptSeason: 2}
+	got := mapCard(c)
+	if got["levelLimit"] != 6 || got["keptSeason"] != 2 || got["levelCap"] != 9 {
+		t.Errorf("levelLimit %v, keptSeason %v, levelCap %v, want 6, 2 and 9", got["levelLimit"], got["keptSeason"], got["levelCap"])
+	}
+}
+
 func TestTrainEndpointSpendsXP(t *testing.T) {
 	s, ctx := testServer(t), context.Background()
 	name, me := signUp(t, s)

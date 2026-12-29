@@ -16,6 +16,7 @@ import (
 	"github.com/sudhanshushekhar/cricket-card-game/internal/httpapi"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/match"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/matchmaking"
+	"github.com/sudhanshushekhar/cricket-card-game/internal/season"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/seedcatalog"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/store"
 )
@@ -29,11 +30,16 @@ func main() {
 	addr := env("HTTP_ADDR", ":8000")
 	secret := env("JWT_SECRET", "dev-cricket-secret-change-me")
 
+	calendar, err := season.FromBuild()
+	if err != nil {
+		log.Fatal(err)
+	}
 	st, err := waitStore(ctx, dbURL)
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer st.Close()
+	st.Season = calendar
 
 	// Apply every migration in name order. Each file is written to be re-runnable.
 	migs, _ := filepath.Glob(filepath.Join(findRoot(), "migrations", "*.sql"))

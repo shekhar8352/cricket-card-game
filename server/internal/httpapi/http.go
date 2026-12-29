@@ -750,6 +750,7 @@ func mapCard(c store.CardRow) map[string]any {
 		"traits": e.Traits, "createdAt": c.CreatedAt,
 		"captaincy": engine.CaptaincyOf(e), "captainRep": c.CaptainRep, "partners": e.Partners,
 		"fullyTrained": c.FullyTrained, "path": c.Path, "pathChanged": c.PathChanged,
+		"levelLimit": c.LevelLimit, "keptSeason": c.KeptSeason,
 	}
 }
 

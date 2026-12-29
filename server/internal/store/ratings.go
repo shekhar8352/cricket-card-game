@@ -7,7 +7,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/sudhanshushekhar/cricket-card-game/internal/engine"
 )
 
 // CardForm summarises a card's match ratings.
@@ -35,10 +34,10 @@ func lockUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID) (trainingXP int,
 
 // RecordMatchXP stores ratings and applies XP for one user's cards in one
 // transaction. It is idempotent per (card, match): a retry never pays twice.
-// apply works out a card's new level and XP from what they are now, so training
-// done since the match ended is kept.
+// apply works out a card's new level and XP from the card as it is now, so
+// training done since the match ended is kept.
 func (s *Store) RecordMatchXP(ctx context.Context, matchID, userID uuid.UUID, entries []MatchXPEntry,
-	apply func(level, xp int, r engine.Rarity, gain int) (newLevel, newXP int)) error {
+	apply func(c CardRow, gain int) (level, xp int)) error {
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -59,12 +58,11 @@ func (s *Store) RecordMatchXP(ctx context.Context, matchID, userID uuid.UUID, en
 		if tag.RowsAffected() == 0 {
 			continue // already recorded, or the card no longer exists
 		}
-		var level, xp int
-		var rarity string
-		if err := tx.QueryRow(ctx, `SELECT level, xp, rarity FROM cards WHERE id=$1 FOR UPDATE`, e.CardID).Scan(&level, &xp, &rarity); err != nil {
+		c, err := s.lockCard(ctx, tx, userID, e.CardID)
+		if err != nil {
 			return err
 		}
-		level, xp = apply(level, xp, engine.Rarity(rarity), e.XP)
+		level, xp := apply(c, e.XP)
 		if _, err := tx.Exec(ctx, `UPDATE cards SET xp=$2, level=$3 WHERE id=$1`, e.CardID, xp, level); err != nil {
 			return err
 		}
@@ -152,8 +150,8 @@ type TrainOutcome struct {
 var ErrNotOwned = errors.New("not your card")
 
 // lockCard reads one of the player's cards and holds it until tx ends.
-func lockCard(ctx context.Context, tx pgx.Tx, userID, id uuid.UUID) (CardRow, error) {
-	c, err := scanCard(tx.QueryRow(ctx, cardSelect+` WHERE c.id=$1 FOR UPDATE OF c`, id))
+func (s *Store) lockCard(ctx context.Context, tx pgx.Tx, userID, id uuid.UUID) (CardRow, error) {
+	c, err := s.scanCard(tx.QueryRow(ctx, cardSelect+` WHERE c.id=$1 FOR UPDATE OF c`, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, fmt.Errorf("card %s not found", id)
 	}
@@ -161,6 +159,16 @@ func lockCard(ctx context.Context, tx pgx.Tx, userID, id uuid.UUID) (CardRow, er
 		return c, ErrNotOwned
 	}
 	return c, err
+}
+
+// lockCards reads all of the player's cards and holds them until tx ends. Lock
+// the player first: that also stops new cards from arriving.
+func (s *Store) lockCards(ctx context.Context, tx pgx.Tx, userID uuid.UUID) ([]CardRow, error) {
+	rows, err := tx.Query(ctx, cardSelect+` WHERE c.user_id=$1 ORDER BY c.id FOR UPDATE OF c`, userID)
+	if err != nil {
+		return nil, err
+	}
+	return s.scanCards(rows)
 }
 
 // Train locks the player, the target and the sacrifice cards, applies plan, and
@@ -177,7 +185,7 @@ func (s *Store) Train(ctx context.Context, userID, targetID uuid.UUID, sacIDs []
 	if err != nil {
 		return 0, err
 	}
-	target, err := lockCard(ctx, tx, userID, targetID)
+	target, err := s.lockCard(ctx, tx, userID, targetID)
 	if err != nil {
 		return 0, err
 	}
@@ -186,7 +194,7 @@ func (s *Store) Train(ctx context.Context, userID, targetID uuid.UUID, sacIDs []
 	}
 	sacs := make([]CardRow, 0, len(sacIDs))
 	for _, id := range sacIDs {
-		c, err := lockCard(ctx, tx, userID, id)
+		c, err := s.lockCard(ctx, tx, userID, id)
 		if err != nil {
 			return 0, err
 		}
@@ -224,7 +232,7 @@ func (s *Store) SetPath(ctx context.Context, userID, cardID uuid.UUID, choose fu
 	if _, err := lockUser(ctx, tx, userID); err != nil {
 		return err
 	}
-	c, err := lockCard(ctx, tx, userID, cardID)
+	c, err := s.lockCard(ctx, tx, userID, cardID)
 	if err != nil {
 		return err
 	}

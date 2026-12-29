@@ -233,7 +233,7 @@ func TestServiceTrainWhileMatchFinishes(t *testing.T) {
 		if trainErr != nil || matchErr != nil {
 			t.Fatalf("round %d: training: %v, match XP: %v", round, trainErr, matchErr)
 		}
-		level, xp := applyMatchXP(1, 0, engine.RarityGold, r.XPGained+5)
+		level, xp := applyMatchXP(store.CardRow{Level: 1, Rarity: engine.RarityGold, LevelLimit: 9}, r.XPGained+5)
 		checkCard(t, s, ctx, a, level, xp)
 		checkBalance(t, s, ctx, u, 0)
 	}

@@ -168,18 +168,18 @@ func XPToCap(level, xp int, rarity engine.Rarity) int {
 	return max(0, need)
 }
 
-// ApplyXP adds gain to a card, levelling up until the rarity's cap. XP that
-// would go past the cap is returned as wasted instead of silently vanishing.
-func ApplyXP(level, xp int, rarity engine.Rarity, gain int) (newLevel, newXP, wasted int) {
+// ApplyXP adds gain to a card, levelling up until limit (a season's weekly limit)
+// or the rarity's cap. XP past the limit stays on the card for later. XP the card
+// can never use is returned as wasted instead of silently vanishing.
+func ApplyXP(level, xp int, rarity engine.Rarity, gain, limit int) (newLevel, newXP, wasted int) {
 	cap := engine.LevelCap(rarity)
 	newLevel, newXP = level, xp+gain
-	for newLevel < cap && newXP >= XPToNext(newLevel) {
+	for newLevel < min(cap, limit) && newXP >= XPToNext(newLevel) {
 		newXP -= XPToNext(newLevel)
 		newLevel++
 	}
-	if newLevel >= cap {
-		wasted = newXP
-		newXP = 0
+	if room := XPToCap(newLevel, 0, rarity); newXP > room {
+		newXP, wasted = room, newXP-room
 	}
 	return newLevel, newXP, wasted
 }
