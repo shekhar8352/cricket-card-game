@@ -40,6 +40,10 @@ export interface PlayerCard {
   xp: number
   xpToNext?: number
   levelCap?: number
+  /** The level it can reach now: its cap, or less in a season's first weeks. */
+  levelLimit?: number
+  /** The last season it stayed trained in, 0 for never. */
+  keptSeason?: number
   attrs: Attributes
   effective?: Attributes
   overall: number
@@ -661,6 +665,23 @@ export interface EngineModel {
     sacrificeXP: { base: number; from: number; growth: number; min: number; sameMult: number; affinity: Record<Role, Record<Role, number>> }
     maxSacrifices: number
   }
+  /** The rules for seasons, once one is announced. */
+  season?: {
+    now: SeasonState['now']
+    next: SeasonState['next']
+    weeks: number
+    /** Cards a player keeps, and the places for them. A lower rarity can fill a higher one's place. */
+    size: number
+    rolePlaces: Record<Role, number>
+    rarityPlaces: Record<Rarity, number>
+    /** The highest level in week 1, week 2 and so on. After that a card's own cap counts. */
+    weekLimits: number[]
+    /** The most Legends a bot fields in those weeks. */
+    botLegends: number
+    /** Season 1 only. */
+    creditShare: number
+    creditMax: number
+  } | null
   ratings: RatingRules
   captain: CaptainRules
   masterstrokes: MasterstrokeDef[]
@@ -875,4 +896,44 @@ export interface TournamentSummary {
   createdAt: string
   yourOpenMatches: number
   youAreHost: boolean
+}
+
+/** Seasons as every page sees them. */
+export interface SeasonState {
+  /** The season being played: null before Season 1. */
+  now: { number: number; week: number; start: string; end: string; levelLimit: number; nextLimit: { level: number; at: string } | null } | null
+  /** The next season: null until three weeks before it starts. */
+  next: { number: number; startsAt: string } | null
+  /** The player has to choose their 14 before they can play. */
+  owes: boolean
+}
+
+/** What the "Choose your 14" page needs, for the current season if a choice is owed, otherwise the next. */
+export interface SeasonView extends SeasonState {
+  suggestion: { cardIds: string[]; keepIds: string[] } | null
+  /** Cards that can't stay trained, because they did last season. */
+  barred: string[]
+  /** Percent of the XP in reset and lost cards that is paid back, and the most it can be. 0 after Season 1. */
+  creditShare: number
+  creditMax: number
+  trainingXp: number
+}
+
+/** A player's 14. It names every card they own, so none is lost that they didn't see. */
+export interface SeasonChoice {
+  season: number
+  cardIds: string[]
+  keepIds: string[]
+  loseIds: string[]
+  /** The suggested 14, unchanged. */
+  auto: boolean
+}
+
+export interface SeasonOutcome {
+  credit: number
+  xpDropped: number
+  /** Cards that stay trained, go back to level 1, and are lost. */
+  kept: number
+  reset: number
+  lost: number
 }

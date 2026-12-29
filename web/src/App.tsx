@@ -9,6 +9,7 @@ import { LineupPage } from './pages/Lineup'
 import { LiveMatchPage } from './pages/LiveMatch'
 import { ResultPage } from './pages/Result'
 import { TrainingPage } from './pages/Training'
+import { SeasonPage } from './pages/Season'
 import { ProfilePage } from './pages/Profile'
 import { LeaderboardPage } from './pages/Leaderboard'
 import { HistoryPage } from './pages/History'
@@ -46,6 +47,7 @@ export default function App() {
         <Route path="/squad" element={<SquadPage />} />
         <Route path="/collection" element={<CollectionPage />} />
         <Route path="/training" element={<TrainingPage />} />
+        <Route path="/season" element={<SeasonPage />} />
         <Route path="/leaderboard" element={<LeaderboardPage />} />
         <Route path="/players/:id" element={<ProfilePage />} />
         <Route path="/history" element={<HistoryPage />} />
