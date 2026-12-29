@@ -2,8 +2,11 @@ package match
 
 import (
 	"context"
+	"maps"
 	"math/rand"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -47,7 +50,13 @@ func (r queueRedis) ProcessHook(redis.ProcessHook) redis.ProcessHook {
 				out = append(out, m)
 			}
 			slices.SortFunc(out, func(x, y string) int { return int(set[x] - set[y]) })
-			cmd.(*redis.StringSliceCmd).SetVal(out)
+			cmd.(*redis.StringSliceCmd).SetVal(out[:min(len(out), int(a[3].(int64))+1)])
+		case "zremrangebyscore": // only "below this", as the queue asks for it
+			below, err := strconv.ParseFloat(strings.TrimPrefix(a[3].(string), "("), 64)
+			if err != nil || a[2] != "-inf" || a[3].(string)[0] != '(' {
+				panic(cmd.String())
+			}
+			maps.DeleteFunc(set, func(_ string, at float64) bool { return at < below })
 		case "zscore":
 			sc, ok := set[a[2].(string)]
 			if !ok {
@@ -249,15 +258,82 @@ func TestSearchFindsAnotherPlayer(t *testing.T) {
 	}
 }
 
-// A search can be older than the reset of the player who joins it: someone looked
-// for a player, closed the page, and is found days later. The match is new.
+// An open search page asks for a bot after 20 seconds, so a player who has waited
+// for minutes has closed it.
+func TestPlayerWhoLeftIsNotPaired(t *testing.T) {
+	off, ctx := testService(t)
+	for name, base := range map[string]*Service{"season": during(off, 1, 4), "no season": off} {
+		s, r := queued(base)
+		search := func(age time.Duration) (store.User, store.MatchRow) {
+			u := newPlayer(t, s, ctx)
+			m, _ := play(t, s, ctx, u, "pvp")
+			r.waits(u, age)
+			dbExec(t, s, `UPDATE matches SET created_at = $2 WHERE id = $1`, m.ID, time.Now().Add(-age))
+			return u, m
+		}
+		// waiting is a queue with one player for each of these times, all of whom
+		// began to search before the others were there.
+		waiting := func(ages ...time.Duration) (us []store.User, ms []store.MatchRow) {
+			r.empty()
+			places := map[string]float64{}
+			for _, age := range ages {
+				u, m := search(age)
+				us, ms = append(us, u), append(ms, m)
+				maps.Copy(places, r.sets["mm:queue:"+trophy.Band(u.Trophies)])
+				r.empty()
+			}
+			r.sets["mm:queue:"+trophy.Band(us[0].Trophies)] = places
+			return us, ms
+		}
+
+		us, ms := waiting(3*time.Minute, 5*time.Second)
+		if m, _ := play(t, s, ctx, newPlayer(t, s, ctx), "pvp"); m.ID != ms[1].ID || m.Status != StatusLineup {
+			t.Errorf("%s: with one who left and one who is there, the player got %s", name, m.Status)
+		}
+		if r.waits(us[0], 0) {
+			t.Errorf("%s: the one who left is still in the queue", name)
+		}
+
+		us, ms = waiting(3 * time.Minute)
+		c := newPlayer(t, s, ctx)
+		own, _ := play(t, s, ctx, c, "pvp")
+		if own.Status != StatusMatching || own.HomeUserID != c.ID {
+			t.Errorf("%s: with only one who left, the player got %s", name, own.Status)
+		}
+		// The one who left is back. They are looking for a player like anyone else.
+		if m, open := play(t, s, ctx, us[0], "pvp"); open || m.ID != own.ID || m.Status != StatusLineup {
+			t.Errorf("%s: back again, they got %s, open %v", name, m.Status, open)
+		}
+
+		us, ms = waiting(3 * time.Minute)
+		m, open := play(t, s, ctx, us[0], "pvp")
+		if open || m.ID == ms[0].ID || m.Status != StatusMatching || !r.waits(us[0], 0) {
+			t.Errorf("%s: back again with nobody there, they got %s, open %v", name, m.Status, open)
+		}
+
+		// Just under the limit is still there.
+		_, ms = waiting(SearchLeft - 5*time.Second)
+		if m, _ := play(t, s, ctx, newPlayer(t, s, ctx), "pvp"); m.ID != ms[0].ID {
+			t.Errorf("%s: a player who waited just under two minutes wasn't found", name)
+		}
+
+		// However many have left, they don't hide the one who is there.
+		_, ms = waiting(append(slices.Repeat([]time.Duration{time.Hour}, 25), time.Second)...)
+		if m, _ := play(t, s, ctx, newPlayer(t, s, ctx), "pvp"); m.ID != ms[25].ID {
+			t.Errorf("%s: 25 players who left hide the one who is there", name)
+		}
+	}
+}
+
+// A search can be older than the reset of the player who joins it. The match is
+// new all the same.
 func TestJoiningAnOldSearch(t *testing.T) {
 	off, ctx := testService(t)
 	s, _ := queued(during(off, 1, 4))
 	a, b := started(t, s, ctx, 3000), started(t, s, ctx, 3000)
-	dbExec(t, s, `UPDATE user_seasons SET placed = 5, chosen_at = now() - interval '1 day' * CASE user_id WHEN $1 THEN 9 ELSE 1 END WHERE user_id IN ($1, $2)`, a.ID, b.ID)
+	dbExec(t, s, `UPDATE user_seasons SET placed = 5, chosen_at = now() - interval '1 second' * CASE user_id WHEN $1 THEN 900 ELSE 30 END WHERE user_id IN ($1, $2)`, a.ID, b.ID)
 	search, _ := play(t, s, ctx, a, "pvp")
-	dbExec(t, s, `UPDATE matches SET created_at = now() - interval '3 days' WHERE id = $1`, search.ID)
+	dbExec(t, s, `UPDATE matches SET created_at = now() - interval '90 seconds' WHERE id = $1`, search.ID)
 
 	m, _ := play(t, s, ctx, b, "pvp")
 	if m.ID != search.ID || m.Status != StatusLineup {

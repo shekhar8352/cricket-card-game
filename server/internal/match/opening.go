@@ -15,6 +15,10 @@ const (
 	// SearchTime is how long a player waits for another one before a bot steps in.
 	SearchTime = 20 * time.Second
 
+	// SearchLeft is how old a search has to be for its player to have gone away.
+	// An open search page asks for a bot long before that.
+	SearchLeft = 2 * time.Minute
+
 	// Two players meet at most MaxMeetings times in ranked matches in a
 	// MeetingWindow, so that nobody can win trophies from a friend all day.
 	MaxMeetings   = 3
@@ -103,6 +107,12 @@ func (s *Service) CreatePvPMatch(ctx context.Context, user store.User) (m store.
 	} else if p != nil {
 		return s.CreateBotMatch(ctx, user)
 	}
+	// First of all, forget the players who went away. That can include this one,
+	// who then searches again from the start.
+	band := trophy.Band(user.Trophies)
+	if err := s.Q.DequeueOld(ctx, band, t.Add(-SearchLeft)); err != nil {
+		return m, false, err
+	}
 	since, err := s.openSince(ctx, user, t)
 	if err != nil {
 		return m, false, err
@@ -130,7 +140,6 @@ func (s *Service) CreatePvPMatch(ctx context.Context, user store.User) (m store.
 		}
 	}
 
-	band := trophy.Band(user.Trophies)
 	waiting, err := s.Q.Waiting(ctx, band)
 	if err != nil {
 		return m, false, err

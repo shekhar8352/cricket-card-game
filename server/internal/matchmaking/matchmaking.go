@@ -25,6 +25,11 @@ func (q *Queue) Dequeue(ctx context.Context, band string, userID uuid.UUID) erro
 	return q.R.ZRem(ctx, key(band), userID.String()).Err()
 }
 
+// DequeueOld takes everyone out of a band's queue who joined it before t.
+func (q *Queue) DequeueOld(ctx context.Context, band string, t time.Time) error {
+	return q.R.ZRemRangeByScore(ctx, key(band), "-inf", fmt.Sprintf("(%d", t.Unix())).Err()
+}
+
 // Waiting is the players looking for an opponent in a band, the longest waiting
 // first. They stay in the queue.
 func (q *Queue) Waiting(ctx context.Context, band string) ([]uuid.UUID, error) {
