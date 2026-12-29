@@ -6,7 +6,9 @@ import { useEffect, useState } from 'react'
 import { Bot, ChevronRight, DoorOpen, Handshake, LogIn, Play, Swords, Trophy, Users } from 'lucide-react'
 import { SeasonPanel } from '../components/season/SeasonPanel'
 import { useSeasonGate } from '../components/season/useSeasonGate'
-import { tournamentStatusLabel } from '../lib/labels'
+import { PlacementSteps } from '../components/trophy/PlacementSteps'
+import { matchPath, tournamentStatusLabel } from '../lib/labels'
+import { placementText } from '../lib/trophies'
 
 export function PlayPage() {
   const nav = useNavigate()
@@ -38,7 +40,11 @@ export function PlayPage() {
       setBusy(null)
     }
   }
-  const toLineup = (make: () => ReturnType<typeof api.createRoom>) => async () => `/match/${(await make()).id}/lineup`
+  const toMatch = (make: () => ReturnType<typeof api.createRoom>) => async () => matchPath(await make())
+
+  // During a season: the match to finish first, or the placement match that comes next.
+  const open = me.data?.openMatch
+  const placement = me.data?.season?.placement
 
   const cleanCode = code.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6)
 
@@ -49,36 +55,58 @@ export function PlayPage() {
         lede="Pick an opponent, set your seven, and watch five overs of live action."
       />
       {me.data?.season?.owes && <div className="mb-4"><SeasonPanel season={me.data.season} /></div>}
-      <div className="grid md:grid-cols-2 gap-4">
+      {open || placement ? (
         <button
           type="button"
           disabled={!!busy}
-          onClick={() => run('bot', toLineup(() => api.createMatch('bot')))}
-          className="game-tile hero-stadium text-left rounded-3xl p-6 min-h-64 cursor-pointer flex flex-col focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-cta disabled:opacity-60"
+          onClick={() => (open ? nav(matchPath(open)) : run('bot', toMatch(() => api.createMatch('bot'))))}
+          className="game-tile hero-stadium w-full text-left rounded-3xl p-6 min-h-64 cursor-pointer flex flex-col focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-cta disabled:opacity-60"
         >
-          <span className="relative z-10 grid place-items-center w-14 h-14 rounded-2xl bg-white/15"><Bot size={30} aria-hidden /></span>
-          <span className="relative z-10 mt-4 text-xs font-bold uppercase tracking-[0.18em] text-[#ffd166]">Instant · Trophies on the line</span>
-          <h2 className="relative z-10 font-display text-4xl font-bold uppercase mt-1">Quick match</h2>
-          <p className="relative z-10 text-white/80 mt-1 max-w-sm">Jump straight in against a bot. Perfect for testing a new lineup.</p>
+          {placement
+            ? <span className="relative z-10"><PlacementSteps placement={placement} dark /></span>
+            : <span className="relative z-10 grid place-items-center w-14 h-14 rounded-2xl bg-white/15"><Swords size={30} aria-hidden /></span>}
+          <h2 className="relative z-10 font-display text-4xl font-bold uppercase mt-4">{open ? 'Finish your match' : placementText(placement!)}</h2>
+          <p className="relative z-10 text-white/80 mt-1 mb-5 max-w-xl">
+            {open
+              ? `${open.status === 'MATCHING' ? 'You’re still looking for an opponent.' : 'You have a ranked match to finish.'} You can start another after this one.`
+              : `You play a bot. Win to gain ${placement!.step} trophies; lose and you drop up to ${placement!.step}. Matches against players open after your placements.`}
+          </p>
           <span className="relative z-10 btn-cta mt-auto self-start inline-flex items-center gap-2 rounded-xl px-6 py-3 font-display text-xl font-bold uppercase">
-            <Play size={18} fill="currentColor" aria-hidden /> {busy === 'bot' ? 'Starting…' : 'Play now'}
+            <Play size={18} fill="currentColor" aria-hidden /> {busy === 'bot' ? 'Starting…' : open ? 'Continue' : 'Play now'}
           </span>
         </button>
-        <button
-          type="button"
-          disabled={!!busy}
-          onClick={() => run('pvp', toLineup(() => api.createMatch('pvp')))}
-          className="game-tile text-left rounded-3xl p-6 min-h-64 cursor-pointer flex flex-col text-white focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-cta disabled:opacity-60 bg-[radial-gradient(ellipse_at_top_right,rgba(196,165,255,0.35),transparent_55%),linear-gradient(160deg,#2a1660,#0f0a24)] shadow-[0_24px_48px_-20px_rgba(60,20,120,0.6)]"
-        >
-          <span className="grid place-items-center w-14 h-14 rounded-2xl bg-white/15"><Swords size={30} aria-hidden /></span>
-          <span className="mt-4 text-xs font-bold uppercase tracking-[0.18em] text-[#c4a5ff]">Real opponents · Trophies on the line</span>
-          <h2 className="font-display text-4xl font-bold uppercase mt-1">Versus player</h2>
-          <p className="text-white/80 mt-1 max-w-sm">Face a real opponent. If nobody shows up in 20 seconds, you'll get a bot.</p>
-          <span className="btn-pitch mt-auto self-start inline-flex items-center gap-2 rounded-xl px-6 py-3 font-display text-xl font-bold uppercase">
-            <Users size={18} aria-hidden /> {busy === 'pvp' ? 'Searching…' : 'Find opponent'}
-          </span>
-        </button>
-      </div>
+      ) : (
+        <div className="grid md:grid-cols-2 gap-4">
+          <button
+            type="button"
+            disabled={!!busy}
+            onClick={() => run('bot', toMatch(() => api.createMatch('bot')))}
+            className="game-tile hero-stadium text-left rounded-3xl p-6 min-h-64 cursor-pointer flex flex-col focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-cta disabled:opacity-60"
+          >
+            <span className="relative z-10 grid place-items-center w-14 h-14 rounded-2xl bg-white/15"><Bot size={30} aria-hidden /></span>
+            <span className="relative z-10 mt-4 text-xs font-bold uppercase tracking-[0.18em] text-[#ffd166]">Instant · Trophies on the line</span>
+            <h2 className="relative z-10 font-display text-4xl font-bold uppercase mt-1">Quick match</h2>
+            <p className="relative z-10 text-white/80 mt-1 max-w-sm">Jump straight in against a bot. Perfect for testing a new lineup.</p>
+            <span className="relative z-10 btn-cta mt-auto self-start inline-flex items-center gap-2 rounded-xl px-6 py-3 font-display text-xl font-bold uppercase">
+              <Play size={18} fill="currentColor" aria-hidden /> {busy === 'bot' ? 'Starting…' : 'Play now'}
+            </span>
+          </button>
+          <button
+            type="button"
+            disabled={!!busy}
+            onClick={() => run('pvp', toMatch(() => api.createMatch('pvp')))}
+            className="game-tile text-left rounded-3xl p-6 min-h-64 cursor-pointer flex flex-col text-white focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-cta disabled:opacity-60 bg-[radial-gradient(ellipse_at_top_right,rgba(196,165,255,0.35),transparent_55%),linear-gradient(160deg,#2a1660,#0f0a24)] shadow-[0_24px_48px_-20px_rgba(60,20,120,0.6)]"
+          >
+            <span className="grid place-items-center w-14 h-14 rounded-2xl bg-white/15"><Swords size={30} aria-hidden /></span>
+            <span className="mt-4 text-xs font-bold uppercase tracking-[0.18em] text-[#c4a5ff]">Real opponents · Trophies on the line</span>
+            <h2 className="font-display text-4xl font-bold uppercase mt-1">Versus player</h2>
+            <p className="text-white/80 mt-1 max-w-sm">Face a real opponent. If nobody shows up in 20 seconds, you'll get a bot.</p>
+            <span className="btn-pitch mt-auto self-start inline-flex items-center gap-2 rounded-xl px-6 py-3 font-display text-xl font-bold uppercase">
+              <Users size={18} aria-hidden /> {busy === 'pvp' ? 'Searching…' : 'Find opponent'}
+            </span>
+          </button>
+        </div>
+      )}
 
       <section
         id="friendly"
@@ -96,7 +124,7 @@ export function PlayPage() {
             <button
               type="button"
               disabled={!!busy}
-              onClick={() => run('room', toLineup(api.createRoom))}
+              onClick={() => run('room', toMatch(api.createRoom))}
               className="btn-cta mt-auto inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3 min-h-12 font-display text-xl font-bold uppercase disabled:opacity-60 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-white/60"
             >
               <DoorOpen size={20} aria-hidden /> {busy === 'room' ? 'Opening…' : 'Create a room'}

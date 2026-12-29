@@ -15,6 +15,7 @@ import { MobileTabs } from '../components/ui/MobileTabs'
 import { cn } from '../lib/cn'
 import { SeasonPanel } from '../components/season/SeasonPanel'
 import { useSeasonGate } from '../components/season/useSeasonGate'
+import { Stakes } from '../components/trophy/Stakes'
 import { WaitingRoom } from '../components/match/WaitingRoom'
 import { compareForm } from '../lib/ratings'
 import { pickValue } from '../lib/strategy'
@@ -134,6 +135,8 @@ export function LineupPage() {
         lede={<>vs {match.data?.opponent.name ?? 'opponent'}{match.data?.opponent.trophies != null ? ` · ${match.data.opponent.trophies} trophies` : ''}<span className="hidden sm:inline">. Check the pitch and their captain, pick your captain and orders, then lock in.</span></>}
         action={<div className="hidden lg:block">{fillTools}</div>}
       />
+
+      <Stakes stakes={match.data?.stakes} />
 
       {me.data?.season?.owes && <SeasonPanel season={me.data.season} />}
 

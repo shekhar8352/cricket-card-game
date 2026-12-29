@@ -7,6 +7,7 @@ import { RankPanel } from '../components/trophy/RankPanel'
 import { PlayerCard } from '../components/card/PlayerCard'
 import { SeasonPanel } from '../components/season/SeasonPanel'
 import { useSeasonGate } from '../components/season/useSeasonGate'
+import { nextWin, placementText } from '../lib/trophies'
 import { matchPath, statusLabel } from '../lib/labels'
 import { ratingsNoticeDue, skipRatingsNotice } from '../lib/ratingsNotice'
 import { useUI } from '../store/ui'
@@ -35,14 +36,18 @@ export function HomePage() {
   const played = done.length
   const wins = done.filter((m) => m.winnerUserId === user?.id).length
   const streak = me.data?.streak
-  const paused = (hist.data ?? []).filter((m) => m.status === 'INNINGS_BREAK' || m.status === 'SUPER_OVER' || (m.status === 'AWAITING_CALL' && m.pending?.yourTurn))
+  // During a season: the ranked match to finish first, or the placement match that comes next.
+  const open = me.data?.openMatch
+  const placement = me.data?.season?.placement
+  const extra = streak && nextWin(streak)
+  const paused = (hist.data ?? []).filter((m) => m.id !== open?.id && (m.status === 'INNINGS_BREAK' || m.status === 'SUPER_OVER' || (m.status === 'AWAITING_CALL' && m.pending?.yourTurn)))
 
   async function start(mode: 'bot' | 'pvp') {
     setBusy(mode)
     setErr('')
     try {
       const m = await api.createMatch(mode)
-      nav(`/match/${m.id}/lineup`)
+      nav(matchPath(m))
     } catch (e) {
       if (await choosing(e)) return
       setErr((e as Error).message)
@@ -103,14 +108,16 @@ export function HomePage() {
             </h1>
             <p className="text-white/80 mt-3 max-w-md text-lg">Seven cards. Five overs. Every ball can swing it. Win to climb the arenas and earn new players.</p>
             <div className="flex flex-wrap gap-3 mt-6">
-              <Button className="min-h-14 px-7 text-2xl" disabled={!!busy} onClick={() => start('bot')}>
+              <Button className="min-h-14 px-7 text-2xl" disabled={!!busy} onClick={() => (open ? nav(matchPath(open)) : start('bot'))}>
                 <Play size={22} fill="currentColor" aria-hidden />
-                {busy === 'bot' ? 'Starting…' : 'Quick match'}
+                {busy === 'bot' ? 'Starting…' : open ? 'Finish your match' : placement ? placementText(placement) : 'Quick match'}
               </Button>
-              <Button variant="pitch" className="min-h-14 px-6 text-xl" disabled={!!busy} onClick={() => start('pvp')}>
-                <Swords size={20} aria-hidden />
-                {busy === 'pvp' ? 'Searching…' : 'Versus player'}
-              </Button>
+              {!open && !placement && (
+                <Button variant="pitch" className="min-h-14 px-6 text-xl" disabled={!!busy} onClick={() => start('pvp')}>
+                  <Swords size={20} aria-hidden />
+                  {busy === 'pvp' ? 'Searching…' : 'Versus player'}
+                </Button>
+              )}
               <Button variant="outline" className="min-h-14 px-5 text-lg !bg-white/10 !border-white/25 text-white" disabled={!!busy} onClick={() => nav('/play#friendly')}>
                 <Handshake size={20} aria-hidden /> Play friends
               </Button>
@@ -164,7 +171,7 @@ export function HomePage() {
           <div className="flex-1 min-w-[12rem]">
             <p className="font-display text-2xl font-bold">{streak.current}-win streak</p>
             <p className="text-sm text-muted">
-              Next win: <b className="text-fg">+{streak.nextWinBonus} bonus trophies</b>{streak.nextWinBoosted ? ' and a boosted reward card' : ''}.
+              {extra ? <>Next win: <b className="text-fg">{extra[0]}</b>{extra[1]}.</> : `Win ${streak.boostAt} in a row for a boosted reward card.`}
             </p>
           </div>
           <Button onClick={() => start('bot')} disabled={!!busy}>Keep it going</Button>

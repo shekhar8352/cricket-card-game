@@ -65,7 +65,7 @@ export const api = {
     req<{ token: string; user: User; recoveryCode: string }>('/auth/recover', {
       method: 'POST', body: JSON.stringify({ username, code, password }),
     }),
-  me: () => req<{ user: User; streak?: Streak; hasRecoveryCode?: boolean; trainingXp?: number; season?: SeasonState }>('/me'),
+  me: () => req<{ user: User; streak?: Streak; hasRecoveryCode?: boolean; trainingXp?: number; season?: SeasonState; openMatch?: { id: string; status: string } | null }>('/me'),
   /** Signs out every other device. This one carries on with the token that comes back. */
   changePassword: (current: string, password: string) =>
     req<{ token: string }>('/me/password', { method: 'POST', body: JSON.stringify({ current, password }) }),

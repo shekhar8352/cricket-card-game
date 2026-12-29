@@ -236,6 +236,17 @@ export interface ResultExtras {
   newBest?: Record<string, boolean>
   /** Arenas reached for the first time: each earned a milestone card. */
   newArenas?: Record<string, string[]>
+  /** Which placement match this was, 1 to 5. Not set for other matches or a tie. */
+  placement?: Record<string, number>
+}
+
+/** What your trophies do after a match, with the streak bonus in the win. All 0 for a match from before your season's reset. */
+export interface MatchStakes {
+  win: number
+  loss: number
+  streak: number
+  /** Which placement match this is, or 0. */
+  placement: number
 }
 
 export interface CardForm {
@@ -332,7 +343,8 @@ export interface TrophyProgress {
   road: TrophyStep[]
   buffer: number
   start: number
-  history: { matchId: string; at: string; delta: number; trophies: number }[]
+  /** Oldest first. A season's reset has no match, and the number of the season it started (0 for a match). */
+  history: { matchId: string; at: string; delta: number; trophies: number; season: number }[]
   rank: ArenaRank
   best: number
 }
@@ -382,6 +394,8 @@ export interface MatchDTO {
     extras?: ResultExtras
   }
   ballLog?: BallEvent[]
+  /** Before a ranked match in a season ends. Missing from lists of matches. */
+  stakes?: MatchStakes | null
   trophyDeltaHome?: number
   trophyDeltaAway?: number
   rewards?: PlayerCard[]
@@ -526,7 +540,8 @@ export interface TeamScore {
 }
 
 export interface AccountStats {
-  account: User & { createdAt: string; rank: number; totalPlayers: number }
+  /** rank: null for a player who isn't on the season's leaderboard. season: null outside one. founder: has the Founder badge. */
+  account: User & { createdAt: string; rank: number | null; totalPlayers: number; season: number | null; founder: boolean }
   collection: {
     total: number
     byRarity: Record<Rarity, number>
@@ -681,6 +696,24 @@ export interface EngineModel {
     /** Season 1 only. */
     creditShare: number
     creditMax: number
+    trophies: {
+      /** A win and the matching loss add up to this. */
+      exchange: number
+      /** What a match pays with this many more trophies than the opponent. */
+      examples: { lead: number; win: number; loss: number }[]
+      /** The most trophies a bot counts as having. */
+      botCeiling: number
+      /** Streaks pay trophies only below this. */
+      streakBelow: number
+      /** At a new season trophies above resetLine are halved, and those above resetCap don't count. */
+      resetLine: number
+      resetCap: number
+      starts: { before: number; after: number }[]
+      placementSteps: number[]
+      /** How often the same two players can meet in ranked matches. */
+      maxMeetings: number
+      meetingHours: number
+    }
   } | null
   ratings: RatingRules
   captain: CaptainRules
@@ -740,6 +773,8 @@ export interface ChemistryRules {
 
 export interface Streak {
   current: number
+  /** Whether wins in a row pay trophies: not in placement matches, nor high up in a season. */
+  pays: boolean
   nextWinBonus: number
   boostAt: number
   nextWinBoosted: boolean
@@ -906,6 +941,8 @@ export interface SeasonState {
   next: { number: number; startsAt: string } | null
   /** The player has to choose their 14 before they can play. */
   owes: boolean
+  /** Placement matches finished, how many there are, and the trophies the next one moves. Null for a player with none to play. */
+  placement: { played: number; of: number; step: number } | null
 }
 
 /** What the "Choose your 14" page needs, for the current season if a choice is owed, otherwise the next. */
@@ -917,6 +954,8 @@ export interface SeasonView extends SeasonState {
   creditShare: number
   creditMax: number
   trainingXp: number
+  /** Your trophies now and at the start of the season. Null when there is nothing to choose. */
+  trophies: { before: number; after: number } | null
 }
 
 /** A player's 14. It names every card they own, so none is lost that they didn't see. */
@@ -936,4 +975,6 @@ export interface SeasonOutcome {
   kept: number
   reset: number
   lost: number
+  trophiesBefore: number
+  trophiesAfter: number
 }
