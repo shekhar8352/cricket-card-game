@@ -1,4 +1,4 @@
-import { grown, nextLevelXP, skillRises, sliderSteps, stepXP, xpToCap, teamCards } from './training'
+import { grown, nextLevelXP, sliderSteps, stepXP, withCard, xpToCap, teamCards } from './training'
 import type { Attributes, PlayerCard, Rarity, Role } from '../types/engine'
 
 function eq(actual: unknown, expected: unknown, what: string) {
@@ -31,14 +31,6 @@ eq(nextLevelXP(gold, 20, 0), 30, 'chosen cards count first')
 eq(nextLevelXP(gold, 0, 50), 210, 'tapping again goes for level 3')
 eq(nextLevelXP(card('Bronze', 4, 300), 0, 20), null, 'nothing above the limit')
 
-// Only skills that rise are listed, with the card's own numbers.
-const bowler = card('Legend', 1, 0, { accuracy: 80, variation: 82, wicket_taking: 99, movement: 79, death_bowling: 80, technique: 20 })
-eq(skillRises(bowler, 10), [
-  { name: 'Accuracy', from: 80, to: 88 }, { name: 'Variation', from: 82, to: 89 }, { name: 'Movement', from: 79, to: 87 }, { name: 'Death bowling', from: 80, to: 88 },
-], 'a Legend bowler fully trained')
-eq(skillRises({ ...bowler, level: 5 }, 10)[0], { name: 'Accuracy', from: 83, to: 88 }, 'from the current level')
-const best = { accuracy: 95, variation: 95, wicket_taking: 95, movement: 95, death_bowling: 95 }
-eq(skillRises(card('Legend', 1, 0, best), 2), [], 'a level can raise nothing')
 // Without a saved team, quick picks leave the best seven different cricketers alone.
 const own = (id: string, role: Role, overall: number, playerId = id) => ({ ...card('Bronze', 1, 0, {}, role), id, playerId, overall })
 const club = [own('b1', 'BAT', 80), own('b1-copy', 'BAT', 78, 'b1'), own('b2', 'BAT', 70), own('b3', 'BAT', 60), own('b4', 'BAT', 55),
@@ -46,3 +38,12 @@ const club = [own('b1', 'BAT', 80), own('b1-copy', 'BAT', 78, 'b1'), own('b2', '
 eq([...teamCards(club, new Set())].sort(), ['ar', 'b1', 'b2', 'b3', 'p1', 'p2', 'wk'], 'no team saved')
 eq([...teamCards(club, new Set(['b4']))], ['b4'], 'a saved team is what is kept')
 console.log('training ok')
+
+// A saved card replaces the old one in place. Replies about one card leave out its match form, which stays.
+const form = { avg: 7.1, last: 7.1, best: 7.1, matches: 1, recent: [7.1] } as unknown as PlayerCard['form']
+const held = [{ ...gold, id: 'a' }, { ...gold, id: 'b', form, path: 'power' }]
+const swapped = withCard(held, { ...gold, id: 'b', path: 'spin', pathChanged: true })
+eq(swapped?.map((c) => [c.id, c.path, c.pathChanged]), [['a', undefined, undefined], ['b', 'spin', true]], 'only the saved card changes')
+eq(swapped?.[1].form, form, 'its form stays')
+eq(held[1].path, 'power', 'the old list is left alone')
+eq(withCard(undefined, gold), undefined, 'cards not loaded yet')

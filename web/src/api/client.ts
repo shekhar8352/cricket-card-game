@@ -1,5 +1,5 @@
 import type { SavedDefault } from '../lib/plan'
-import type { AccountStats, CallBody, PublicProfile, EngineModel, LeaderRow, MatchDTO, OddsRequest, OddsResult, PlayerCard, Streak, SuperOverPicks, Tournament, TournamentSummary, TrainResult, TrophyProgress, User } from '../types/engine'
+import type { AccountStats, CallBody, PublicProfile, EngineModel, LeaderRow, MatchDTO, OddsRequest, OddsResult, PathOption, PlayerCard, Streak, SuperOverPicks, Tournament, TournamentSummary, TrainResult, TrophyProgress, User } from '../types/engine'
 
 /** Before a match the player picks the seven, the captain, the orders and a game plan for each discipline. */
 export interface LineupBody {
@@ -73,15 +73,20 @@ export const api = {
   engineModel: () => req<EngineModel>('/engine/model'),
   engineOdds: (body: OddsRequest) => req<OddsResult>('/engine/odds', { method: 'POST', body: JSON.stringify(body) }),
   cards: () => req<PlayerCard[]>('/cards'),
-  /** Spends up to `trainingXp` of the balance: only what the card can use is charged. */
-  train: (id: string, sacrificeIds: string[], trainingXp: number) =>
+  /** Spends up to `trainingXp` of the balance: only what the card can use is charged. `path` is a card's first path, '' if it has one. */
+  train: (id: string, sacrificeIds: string[], trainingXp: number, path: string) =>
     req<{ card: PlayerCard; result: TrainResult; xpGained: number }>(`/cards/${id}/train`, {
-      method: 'POST', body: JSON.stringify({ sacrificeIds, trainingXp }),
+      method: 'POST', body: JSON.stringify({ sacrificeIds, trainingXp, path }),
     }),
-  previewTraining: (id: string, sacrificeIds: string[], trainingXp: number) =>
+  previewTraining: (id: string, sacrificeIds: string[], trainingXp: number, path: string) =>
     req<{ result: TrainResult; xpGained: number }>(`/cards/${id}/train`, {
-      method: 'POST', body: JSON.stringify({ sacrificeIds, trainingXp, dryRun: true }),
+      method: 'POST', body: JSON.stringify({ sacrificeIds, trainingXp, path, dryRun: true }),
     }),
+  /** How a card would rate on each training path. */
+  pathOptions: (id: string) => req<{ options: PathOption[] }>(`/cards/${id}/paths`),
+  /** Picks a card's first path, or uses its one change. */
+  setPath: (id: string, path: string) =>
+    req<{ card: PlayerCard }>(`/cards/${id}/path`, { method: 'PUT', body: JSON.stringify({ path }) }),
   squad: () => req<SavedDefault>('/squad'),
   saveSquad: (body: LineupBody) =>
     req<{ ok: string }>('/squad', { method: 'PUT', body: JSON.stringify(body) }),

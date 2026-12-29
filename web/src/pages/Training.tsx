@@ -1,16 +1,19 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { AlertTriangle, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronDown, Lock, Sparkles, Wand2, X, Zap } from 'lucide-react'
 import { api } from '../api/client'
 import { PlayerCard } from '../components/card/PlayerCard'
 import { PlayerAvatar } from '../components/card/PlayerAvatar'
+import { ConfirmSheet } from '../components/training/ConfirmSheet'
+import { PathPanel, Step } from '../components/training/PathPicker'
 import { Button } from '../components/ui/button'
 import { EmptyState, PageHeader, Panel } from '../components/ui/chrome'
 import { shortName } from '../lib/cardStats'
 import { cn } from '../lib/cn'
 import { ROLE_LABEL } from '../lib/labels'
-import { applyXP, byFodderValue, roleFit, capOf, isPrecious, nextLevelXP, sacXP, skillRises, sliderSteps, smartPick, stepXP, teamCards, xpNeeded, xpToCap, type Progression } from '../lib/training'
+import { pathOf, pathsFor, skillChanges } from '../lib/paths'
+import { applyXP, byFodderValue, roleFit, capOf, isPrecious, nextLevelXP, sacXP, sliderSteps, smartPick, stepXP, teamCards, xpNeeded, xpToCap, type Progression } from '../lib/training'
 import type { PlayerCard as Card } from '../types/engine'
 
 type Done = { name: string; from: number; to: number; ovFrom: number; ovTo: number; xp: number; maxed: boolean }
@@ -68,10 +71,11 @@ function TargetPicker({ all, loading, inSquad, prog, balance = 0, onPick }: { al
     <div className="grid grid-cols-4 sm:grid-cols-5 lg:grid-cols-7 gap-x-2 gap-y-3 sm:gap-3">
       {list.map(({ c, maxed, ready, copies }) => (
         <div key={c.id} className="relative">
-          <PlayerCard card={c} size="sm" className="w-full max-w-none" disabled={maxed} status={maxed ? 'Max level' : undefined} onClick={() => onPick(c.id)} />
+          <PlayerCard card={c} size="sm" className="w-full max-w-none" status={maxed ? 'Max level' : undefined} onClick={() => onPick(c.id)} />
           <span className="mt-1 flex flex-wrap justify-center gap-1 min-h-5">
             {ready && <Chip tone="good"><Zap size={11} aria-hidden /> Ready</Chip>}
             {copies > 0 && <Chip tone="cta">{copies}× copy</Chip>}
+            {maxed && pathsFor(c.role, prog).length > 0 && !pathOf(c, prog) && <Chip tone="cta">Pick a path</Chip>}
             {!maxed && !ready && !copies && <Chip>Lv {c.level}/{capOf(c, prog)}</Chip>}
           </span>
         </div>
@@ -85,7 +89,7 @@ function TargetPicker({ all, loading, inSquad, prog, balance = 0, onPick }: { al
         title="Training"
         lede={
           <>
-            Pick a player, then use training XP or spare cards to level up. Each level closes part of the gap to 99.{' '}
+            Pick a player and a training path, then use training XP or spare cards to level up. Each level closes part of the gap to 99.{' '}
             <span className="hidden sm:inline">Higher-rated cards and cards of the same role give more XP, and copies of the same player give the most.</span>
           </>
         }
@@ -134,6 +138,10 @@ function Workbench({ target: t, all, inSquad, prog, balance, onBack }: { target:
   const qc = useQueryClient()
   const [sac, setSac] = useState<string[]>([])
   const [wantXP, setWantXP] = useState(0)
+  // A picked path not saved yet. It lapses if the card's path changes, here or on another device.
+  const [picked, setPicked] = useState({ id: '', from: '' })
+  const pick = picked.from === (t.path ?? '') && !t.pathChanged ? picked.id : ''
+  const setPick = (id: string) => setPicked({ id, from: t.path ?? '' })
   const [showValuable, setShowValuable] = useState(false)
   const [ask, setAsk] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -170,23 +178,24 @@ function Workbench({ target: t, all, inSquad, prog, balance, onBack }: { target:
   const nextOK = nextPick.length > 0 && levelWith(nextPick) > t.level
 
   const levelsGained = after.level - t.level
+  // A card needs a path before it can be trained. The first one goes with the session.
+  const paths = pathsFor(t.role, prog)
+  const onPath = pathOf(t, prog)
+  const firstPath = onPath ? undefined : paths.find((x) => x.id === pick)
+  const needsPath = paths.length > 0 && !onPath && !firstPath
+  const lastName = t.name.split(' ').slice(-1)[0]
+  const ratings = useQuery({ queryKey: ['card-paths', t.id, t.level], queryFn: () => api.pathOptions(t.id), enabled: paths.length > 0 })
   // The server works out the overall. It depends only on the level reached, so
   // dragging the XP slider asks once per level, not once per step.
   const preview = useQuery({
-    queryKey: ['train-preview', t.id, after.level],
-    queryFn: () => api.previewTraining(t.id, sac, spendXP),
+    queryKey: ['train-preview', t.id, after.level, onPath?.id ?? pick],
+    queryFn: () => api.previewTraining(t.id, sac, spendXP, firstPath?.id ?? ''),
     enabled: levelsGained > 0 && !maxed,
     placeholderData: keepPreviousData,
     retry: false,
   })
   const ovrAfter = levelsGained > 0 && preview.data && !preview.isPlaceholderData ? preview.data.result.overallAfter : null
-
-  useEffect(() => {
-    if (!ask) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setAsk(false)
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [ask])
+  const ovrOnPath = firstPath && ratings.data?.options.find((o) => o.id === firstPath.id)?.now
 
   function select(ids: string[]) {
     setErr('')
@@ -212,10 +221,11 @@ function Workbench({ target: t, all, inSquad, prog, balance, onBack }: { target:
     setBusy(true)
     setErr('')
     try {
-      const r = await api.train(t.id, sac, spendXP)
+      const r = await api.train(t.id, sac, spendXP, firstPath?.id ?? '')
       setDone({ name: t.name, from: r.result.levelBefore, to: r.result.levelAfter, ovFrom: r.result.overallBefore, ovTo: r.result.overallAfter, xp: r.result.xpGained, maxed: r.result.levelAfter >= r.result.levelCap })
       setSac([])
       setWantXP(0)
+      setPick('')
       setAsk(false)
       window.scrollTo({ top: 0, behavior: 'smooth' })
     } catch (e) {
@@ -230,7 +240,7 @@ function Workbench({ target: t, all, inSquad, prog, balance, onBack }: { target:
   }
 
   const shownLevel = levelsGained > 0 ? after.level : t.level + 1
-  const rises = maxed ? [] : skillRises(t, shownLevel, prog)
+  const changes = maxed ? [] : skillChanges(t, shownLevel, prog, onPath?.id ?? pick)
 
   return (
     <div className="pb-28 md:pb-24">
@@ -242,12 +252,12 @@ function Workbench({ target: t, all, inSquad, prog, balance, onBack }: { target:
         {/* Who's training and what they get */}
         <Panel className="lg:sticky lg:top-24 !p-3 sm:!p-4">
           {done ? (
-            <div className="fade-up text-center py-1" role="status">
+            <div id="train-result" tabIndex={-1} className="fade-up text-center py-1 focus:outline-none" role="status">
               <Sparkles className="mx-auto text-cta" size={28} aria-hidden />
               <p className="font-display text-3xl font-bold uppercase mt-1">{done.to > done.from ? 'Level up!' : `+${done.xp} XP`}</p>
               <p className="text-sm text-muted">{done.name}</p>
               {done.to > done.from && (
-                <p className="font-display text-xl font-bold mt-1">Lv {done.from} <ArrowRight size={16} className="inline -mt-1" aria-hidden /> <span className="text-success">Lv {done.to}</span> · OVR {done.ovFrom} → <span className="text-success">{done.ovTo}</span></p>
+                <p className="font-display text-xl font-bold mt-1">Lv {done.from} <ArrowRight size={16} className="inline -mt-1" aria-hidden /> <span className="text-success">Lv {done.to}</span> · OVR <Step from={done.ovFrom} to={done.ovTo} /></p>
               )}
               {done.maxed && <p className="text-sm text-success font-semibold mt-1">Max level reached.</p>}
             </div>
@@ -279,20 +289,20 @@ function Workbench({ target: t, all, inSquad, prog, balance, onBack }: { target:
               <div className="flex items-center gap-2 font-display font-bold">
                 <span className="text-xs uppercase tracking-wider text-muted font-sans">Overall</span>
                 <span className="text-xl">{t.overall}</span>
-                {levelsGained > 0 && (
+                {(levelsGained > 0 || (ovrOnPath !== undefined && ovrOnPath !== t.overall)) && (
                   <>
                     <ArrowRight size={16} aria-hidden />
-                    <span className="text-2xl text-success">{ovrAfter ?? '…'}</span>
+                    <span className={cn('text-2xl', ((levelsGained > 0 ? ovrAfter : ovrOnPath) ?? t.overall) < t.overall ? 'text-wicket' : 'text-success')}>{(levelsGained > 0 ? ovrAfter : ovrOnPath) ?? '…'}</span>
                   </>
                 )}
               </div>
-              <p className="text-xs font-semibold text-muted mt-1">Skills at Lv {shownLevel}</p>
-              {rises.length > 0 ? (
+              <p className="text-xs font-semibold text-muted mt-1">Skills at Lv {shownLevel}{firstPath && ` on ${firstPath.name}`}</p>
+              {changes.length > 0 ? (
                 <ul className="mt-0.5 grid grid-cols-2 gap-x-3 text-xs">
-                  {rises.map((s) => (
+                  {changes.map((s) => (
                     <li key={s.name} className="flex justify-between gap-1">
                       <span className="text-muted truncate">{s.name}</span>
-                      <span className="tabular whitespace-nowrap">{s.from} → <b className={levelsGained > 0 ? 'text-success' : undefined}>{s.to}</b></span>
+                      <span className="tabular"><Step from={s.from} to={s.to} /></span>
                     </li>
                   ))}
                 </ul>
@@ -308,10 +318,11 @@ function Workbench({ target: t, all, inSquad, prog, balance, onBack }: { target:
         </Panel>
 
         <section className="min-w-0">
+          {paths.length > 0 && <PathPanel card={t} prog={prog} options={ratings.data?.options} pick={pick} onPick={setPick} training={!!using} />}
           {maxed ? (
             <EmptyState
               title={`${t.name} is maxed out`}
-              body={`${t.rarity} cards stop at level ${cap}. Pick someone else to train.`}
+              body={`${t.rarity} cards stop at level ${cap}. ${!paths.length || t.pathChanged ? 'Pick someone else to train.' : onPath ? 'You can still change its training path once.' : 'You can still choose its training path.'}`}
               action={<Button onClick={onBack}>Choose another player</Button>}
             />
           ) : (
@@ -394,51 +405,55 @@ function Workbench({ target: t, all, inSquad, prog, balance, onBack }: { target:
                 <p className="text-sm text-muted">Choose training XP, tap cards, or use a quick pick.</p>
               )}
             </div>
-            <Button className="shrink-0" disabled={!using || busy} onClick={() => setAsk(true)}>
-              Train
-            </Button>
+            {using && needsPath ? (
+              <Button className="shrink-0" onClick={showPaths}>Choose a path</Button>
+            ) : (
+              <Button className="shrink-0" disabled={!using || busy} onClick={() => setAsk(true)}>Train</Button>
+            )}
           </div>
         </div>
       )}
 
       {ask && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4" onClick={() => !busy && setAsk(false)}>
-          <div
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="train-title"
-            className="fade-up w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl bg-[var(--card-bg)] border border-border p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 id="train-title" className="font-display text-2xl font-bold uppercase">
-              {levelsGained > 0 ? `Train ${t.name.split(' ').slice(-1)[0]} to Lv ${after.level}?` : `Give ${t.name.split(' ').slice(-1)[0]} +${gain} XP?`}
-            </h3>
-            {spendXP > 0 && <p className="text-sm text-muted mt-1">This spends <b className="text-fg">{spendXP} training XP</b> and leaves you {(balance ?? 0) - spendXP}.</p>}
-            {sac.length > 0 && <p className="text-sm text-muted mt-1">{sac.length === 1 ? 'This card' : `These ${sac.length} cards`} will be used up for good:</p>}
-            {sac.length > 0 && <div className="chip-scroll flex gap-2 overflow-x-auto mt-2 pb-1">
-              {chosen.map((c) => (
-                <span key={c.id} className="flex flex-col items-center min-w-14 shrink-0">
-                  <span className="relative">
-                    <PlayerAvatar name={c.name} rarity={c.rarity} />
-                    {isPrecious(c) && <AlertTriangle size={14} className="absolute -top-1 -right-1 text-cta fill-[var(--card-bg)]" aria-label="Valuable" />}
-                  </span>
-                  <span className="font-display text-xs font-semibold mt-0.5 whitespace-nowrap">{shortName(c.name, chosen.map((x) => x.name))}</span>
+        <ConfirmSheet
+          title={levelsGained > 0 ? `Train ${lastName} to Lv ${after.level}?` : `Give ${lastName} +${gain} XP?`}
+          action="Train now"
+          busyText="Training…"
+          fallback="train-result"
+          busy={busy}
+          danger={precious.length > 0}
+          onConfirm={confirm}
+          onClose={() => setAsk(false)}
+        >
+          {firstPath && <p className="text-sm text-muted mt-1">{lastName} takes the <b className="text-fg">{firstPath.name}</b> path. You can change it once.</p>}
+          {onPath && pick && <p className="text-sm text-muted mt-1">This trains on the <b className="text-fg">{onPath.name}</b> path. Your path change isn’t saved yet.</p>}
+          {spendXP > 0 && <p className="text-sm text-muted mt-1">This spends <b className="text-fg">{spendXP} training XP</b> and leaves you {(balance ?? 0) - spendXP}.</p>}
+          {sac.length > 0 && <p className="text-sm text-muted mt-1">{sac.length === 1 ? 'This card' : `These ${sac.length} cards`} will be used up for good:</p>}
+          {sac.length > 0 && <div className="chip-scroll flex gap-2 overflow-x-auto mt-2 pb-1">
+            {chosen.map((c) => (
+              <span key={c.id} className="flex flex-col items-center min-w-14 shrink-0">
+                <span className="relative">
+                  <PlayerAvatar name={c.name} rarity={c.rarity} />
+                  {isPrecious(c) && <AlertTriangle size={14} className="absolute -top-1 -right-1 text-cta fill-[var(--card-bg)]" aria-label="Valuable" />}
                 </span>
-              ))}
-            </div>}
-            {precious.length > 0 && (
-              <p className="text-sm text-wicket mt-2 flex gap-1.5"><AlertTriangle size={16} className="shrink-0 mt-0.5" aria-hidden />Includes {precious.length} valuable card{precious.length === 1 ? '' : 's'}: {precious.map((c) => `${c.name} (${c.rarity}, Lv ${c.level})`).join(', ')}.</p>
-            )}
-            {after.wasted > 0 && <p className="text-sm text-wicket mt-2">{after.wasted} XP will be wasted past the cap.</p>}
-            <div className="grid grid-cols-2 gap-2 mt-4">
-              <Button variant="outline" disabled={busy} onClick={() => setAsk(false)}>Back</Button>
-              <Button variant={precious.length ? 'danger' : 'primary'} disabled={busy} onClick={confirm} autoFocus>{busy ? 'Training…' : 'Train now'}</Button>
-            </div>
-          </div>
-        </div>
+                <span className="font-display text-xs font-semibold mt-0.5 whitespace-nowrap">{shortName(c.name, chosen.map((x) => x.name))}</span>
+              </span>
+            ))}
+          </div>}
+          {precious.length > 0 && (
+            <p className="text-sm text-wicket mt-2 flex gap-1.5"><AlertTriangle size={16} className="shrink-0 mt-0.5" aria-hidden />Includes {precious.length} valuable card{precious.length === 1 ? '' : 's'}: {precious.map((c) => `${c.name} (${c.rarity}, Lv ${c.level})`).join(', ')}.</p>
+          )}
+          {after.wasted > 0 && <p className="text-sm text-wicket mt-2">{after.wasted} XP will be wasted past the cap.</p>}
+        </ConfirmSheet>
       )}
     </div>
   )
+}
+
+function showPaths() {
+  const title = document.getElementById('path-title')
+  title?.scrollIntoView({ block: 'start' })
+  title?.focus({ preventScroll: true })
 }
 
 const same = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x))

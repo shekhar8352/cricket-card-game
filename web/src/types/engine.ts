@@ -52,6 +52,30 @@ export interface PlayerCard {
   partners?: string[] | null
   /** The Fully Trained badge: this card was at its level limit when ratings changed. */
   fullyTrained?: boolean
+  /** Training path (PathDef.id), empty for none. */
+  path?: string
+  /** The card's one change of path is used. */
+  pathChanged?: boolean
+}
+
+/** A training path: which skills a card's levels raise most. */
+export interface PathDef {
+  id: string
+  role: Role
+  name: string
+  blurb: string
+  /** Main skills. */
+  skills: (keyof Attributes)[]
+  /** Percent of the gap to 99 a fully trained card closes, in the main skills and in the role's others. */
+  main: number
+  other: number
+}
+
+/** How a card would rate on a path ('' for even growth): at its level, and fully trained. */
+export interface PathOption {
+  id: string
+  now: number
+  full: number
 }
 
 export interface Captaincy {
@@ -627,6 +651,8 @@ export interface EngineModel {
     xpPerLevel: number
     /** Percent of the gap to 99 that a fully trained card has closed. */
     growthShare: number
+    /** Every training path, grouped by role. */
+    paths?: PathDef[]
     /** Training XP a win pays. */
     winTrainingXP: number
     levelCaps: Record<Rarity, number>
