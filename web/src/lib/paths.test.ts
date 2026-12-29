@@ -1,4 +1,5 @@
 import { pathName, pathOf, pathShort, pathsFor, skillChanges, skillNames, skillsAt, type PathDef } from './paths'
+import { scoutPaths } from './strategy'
 import type { Progression } from './training'
 import type { Attributes, PlayerCard, Rarity, Role } from '../types/engine'
 
@@ -57,4 +58,10 @@ const SHORT = { power: 'PWR', technician: 'TEC', pace: 'PACE', spin: 'SPIN', glo
 for (const [id, short] of Object.entries(SHORT)) eq(pathShort(id), short, `short name of ${id}`)
 eq([pathShort(''), pathShort(undefined), pathShort('nonsense')], ['', '', ''], 'no short name')
 eq([pathName('death'), pathName('spin'), pathName(''), pathName('nonsense')], ['Death overs', 'Matchup: spin', '', ''], 'full names')
+
+// The scouting report names the cards on a path, and tells shared surnames apart.
+const opp = (name: string, path = '') => ({ ...card('BOWL', 'Gold', 5, {}, path), name })
+eq(scoutPaths([opp('Jasprit Bumrah', 'death'), opp('Alzarri Joseph', 'control'), opp('Shamar Joseph'), opp('Reece Topley', 'nonsense')]),
+  [{ who: 'Bumrah', path: 'Death overs' }, { who: 'A. Joseph', path: 'Control' }], 'opponents on a path')
+eq(scoutPaths([opp('Shamar Joseph')]), [], 'no opponent on a path')
 console.log('paths ok')

@@ -7,6 +7,7 @@ import { Button } from '../components/ui/button'
 import { Choice, EmptyState, PageHeader, controlClass } from '../components/ui/chrome'
 import { ROLE_LABEL } from '../lib/labels'
 import { cn } from '../lib/cn'
+import { copyKey } from '../lib/cardStats'
 import { compareForm } from '../lib/ratings'
 import type { PlayerCard as Card, Role, Rarity } from '../types/engine'
 
@@ -33,7 +34,7 @@ export function CollectionPage() {
     })
     const groups = new Map<string, { card: Card; n: number }>()
     for (const c of items) {
-      const k = c.form ? c.id : `${c.playerId}-${c.rarity}-${c.level}`
+      const k = copyKey(c)
       const g = groups.get(k)
       if (g) g.n++
       else groups.set(k, { card: c, n: 1 })

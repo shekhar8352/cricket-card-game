@@ -1,3 +1,5 @@
+import { shortName } from './cardStats'
+import { pathName } from './paths'
 import type { Approach, BowlType, FieldPlan, PitchDef, PlayerCard, Tactics } from '../types/engine'
 
 export const PHASES = [
@@ -52,6 +54,12 @@ export function scoutBatters(cards: PlayerCard[]): ScoutLine[] {
       if (a.vs_spin >= MATCHUP_STRONG_AT_LEAST) notes.push({ text: 'Strong vs spin', tone: 'strong' })
       return { card: c, vsPace: a.vs_pace, vsSpin: a.vs_spin, notes }
     })
+}
+
+/** The opponents on a training path. */
+export function scoutPaths(cards: PlayerCard[]) {
+  const names = cards.map((c) => c.name)
+  return cards.filter((c) => pathName(c.path)).map((c) => ({ who: shortName(c.name, names), path: pathName(c.path) }))
 }
 
 export function attackMix(cards: PlayerCard[]) {

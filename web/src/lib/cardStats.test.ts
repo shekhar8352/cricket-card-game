@@ -1,4 +1,4 @@
-import { cardLabel, nameSize, shortName, styleLines } from './cardStats'
+import { cardLabel, copyKey, nameSize, shortName, styleLines } from './cardStats'
 import type { Attributes, PlayerCard } from '../types/engine'
 
 function eq(actual: unknown, expected: unknown, what: string) {
@@ -19,6 +19,15 @@ const batter: PlayerCard = {
 const said = 'Technique 91, Power 92, Timing 93, vs Pace 94, vs Spin 95, Running 96'
 eq(cardLabel(batter), `Test Batter, India, Batter, overall 90, Gold, level 9. ${said}`, 'card')
 eq(cardLabel({ ...batter, fullyTrained: true }), `Test Batter, India, Batter, overall 90, Gold, level 9, Fully Trained. ${said}`, 'card with the badge')
+
+eq(cardLabel({ ...batter, path: 'spin' }), `Test Batter, India, Batter, overall 90, Gold, level 9, Matchup: spin path. ${said}`, 'card on a path')
+eq(cardLabel({ ...batter, role: 'BOWL', path: 'death' }).includes('level 9, Death overs path.'), true, 'bowler on a path')
+eq(cardLabel({ ...batter, path: '' }), cardLabel(batter), 'no path is not mentioned')
+
+// The collection shows copies that look the same once. A different path is a different card.
+eq(copyKey(batter), copyKey({ ...batter, id: 'other', path: '' }), 'two copies')
+eq(copyKey(batter) === copyKey({ ...batter, path: 'spin' }), false, 'copies on different paths')
+eq(copyKey(batter) === copyKey({ ...batter, level: 8 }), false, 'copies at different levels')
 
 // Long names are set smaller so they fit the card, instead of being cut short.
 eq(nameSize('Virat Kohli', 1.75), 1.75, 'a name that fits keeps its size')

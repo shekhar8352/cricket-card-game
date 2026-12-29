@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import { Brain, CloudSun, Eye, Info, Leaf, Mountain, Sparkles, Sun, Swords, Target, WalletCards } from 'lucide-react'
 import { cn } from '../../lib/cn'
-import { APPROACH, FIELD, attackMix, scoutBatters } from '../../lib/strategy'
+import { APPROACH, FIELD, attackMix, scoutBatters, scoutPaths } from '../../lib/strategy'
 import { PlayerAvatar } from '../card/PlayerAvatar'
 import type { Approach, FieldPlan, OpponentCaptain, PitchDef, PlayerCard, Rivalry } from '../../types/engine'
 import { CaptainProfile } from '../card/CaptainProfile'
@@ -100,6 +100,7 @@ export function ScoutingPanel({ pitch, captain, oppCards, myCards = [], rivalrie
   const mine = new Set(myCards.map((c) => c.playerId))
   const rivals = (rivalries ?? []).filter((r) => names[r.bowler] && names[r.batter]).slice(0, 4)
   const mix = attackMix(oppCards)
+  const paths = scoutPaths(oppCards)
   const flagged = scout.filter((s) => s.notes.length > 0)
   return (
     <div className="grid lg:grid-cols-2 gap-4">
@@ -138,6 +139,9 @@ export function ScoutingPanel({ pitch, captain, oppCards, myCards = [], rivalrie
         {oppCards.length > 0 && (
           <div className="mt-4 pt-3 border-t border-border">
             <p className="text-sm"><Target size={14} className="inline mr-1 -mt-0.5" aria-hidden />Their attack: <b>{mix.pace}</b> pace, <b>{mix.spin}</b> spin</p>
+            {paths.length > 0 && (
+              <p className="text-sm mt-1">Their training paths: <span className="text-muted">{paths.map((x) => `${x.who} (${x.path})`).join(', ')}</span></p>
+            )}
             {flagged.length === 0 ? (
               <p className="text-sm text-muted mt-1">No obvious weaknesses against pace or spin in their batting.</p>
             ) : (

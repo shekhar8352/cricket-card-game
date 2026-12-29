@@ -1,6 +1,7 @@
 import type { Attributes, PlayerCard } from '../types/engine'
 import { countryName } from './countries'
 import { ROLE_LABEL } from './labels'
+import { pathName } from './paths'
 import { formText } from './ratings'
 
 export interface CardStat {
@@ -56,10 +57,13 @@ export function cardStats(card: PlayerCard): CardStat[] {
 
 /** The whole card in words, for screen readers. */
 export function cardLabel(card: PlayerCard) {
-  return `${card.name}, ${countryName(card.country)}, ${ROLE_LABEL[card.role]}, overall ${card.overall}, ${card.rarity}, level ${card.level}${card.fullyTrained ? ', Fully Trained' : ''}. ` +
+  return `${card.name}, ${countryName(card.country)}, ${ROLE_LABEL[card.role]}, overall ${card.overall}, ${card.rarity}, level ${card.level}${pathName(card.path) && `, ${pathName(card.path)} path`}${card.fullyTrained ? ', Fully Trained' : ''}. ` +
     (card.form ? `${formText(card.form)}. ` : '') +
     cardStats(card).map((st) => `${st.label} ${st.value}`).join(', ')
 }
+
+/** Cards with the same key look the same, so the collection shows them once. One that has played has its own rating. */
+export const copyKey = (c: PlayerCard) => (c.form ? c.id : [c.playerId, c.rarity, c.level, c.path ?? ''].join('-'))
 
 export const ROLE_SHORT: Record<PlayerCard['role'], string> = { BAT: 'BAT', WK: 'WK', AR: 'AR', BOWL: 'BWL' }
 

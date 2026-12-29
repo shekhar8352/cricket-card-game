@@ -10,6 +10,7 @@ import { useQuery } from '@tanstack/react-query'
 import { api } from '../../api/client'
 import { captainTendency } from '../../lib/captaincy'
 import { ROLE_LABEL } from '../../lib/labels'
+import { pathName } from '../../lib/paths'
 import { useNavigate } from 'react-router-dom'
 
 function bars(card: PlayerCard, keys: { k: keyof PlayerCard['attrs']; label: string }[]) {
@@ -53,7 +54,7 @@ export function CardDetail({ card, open, onOpenChange, readOnly }: { card: Playe
             <div>
               <Dialog.Title className="font-display text-3xl font-semibold leading-none">{card.name}</Dialog.Title>
               <Dialog.Description className="mt-2 text-base text-muted">
-                {ROLE_LABEL[card.role]} · {card.country} · {card.rarity} · Level {card.level}
+                {ROLE_LABEL[card.role]} · {card.country} · {card.rarity} · Level {card.level}{pathName(card.path) && ` · ${pathName(card.path)} path`}
               </Dialog.Description>
             </div>
             <Dialog.Close className="inline-flex items-center justify-center w-11 h-11 rounded-xl cursor-pointer hover:bg-black/5 dark:hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent" aria-label="Close player details">
