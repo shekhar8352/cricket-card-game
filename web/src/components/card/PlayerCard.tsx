@@ -49,6 +49,13 @@ function Front({ card, size, status, play }: { card: Card; size: keyof typeof wi
         </span>
       )}
 
+      {/* Retired legend: a gold plate on the foot of the picture. Small cards have room for one word. */}
+      {card.retired && (
+        <span className={cn('pc-retired', compact ? 'left-1/2 bottom-[2.6em] text-[1.8em]' : 'left-[10.1em] top-[10.7em] text-[1em]')} aria-hidden>
+          {compact ? 'Retired' : 'Retired legend'}
+        </span>
+      )}
+
       {/* left rail: rating, role, flag */}
       <span className="absolute left-[0.6em] w-[4em] top-[1.1em] z-10 flex flex-col items-center gap-[0.25em]" aria-hidden>
         <span className="font-display font-bold tabular leading-[0.85] text-[3.7em]">{card.overall}</span>

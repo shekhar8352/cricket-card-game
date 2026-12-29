@@ -103,6 +103,9 @@ export const api = {
   /** Starts the season with 14 cards. The ones in `loseIds` are lost for good. */
   chooseSquad: (choice: SeasonChoice) =>
     req<SeasonOutcome>('/season/choose', { method: 'POST', body: JSON.stringify(choice) }),
+  /** Takes one of the retired legends earned in an ended season. It can't be changed. */
+  claimLegend: (season: number, playerId: string) =>
+    req<PlayerCard>('/season/legend', { method: 'POST', body: JSON.stringify({ season, playerId }) }),
   squad: () => req<SavedDefault>('/squad'),
   saveSquad: (body: LineupBody) =>
     req<{ ok: string }>('/squad', { method: 'PUT', body: JSON.stringify(body) }),

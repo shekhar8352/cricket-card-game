@@ -5,10 +5,11 @@ import { PlayerCard } from '../components/card/PlayerCard'
 import { Button } from '../components/ui/button'
 import { Panel } from '../components/ui/chrome'
 import { useState } from 'react'
-import { Award, Brain, Crown, Flame, Handshake, Sparkles, Target, Trophy, Zap } from 'lucide-react'
+import { Award, Brain, Check, Crown, Flame, Handshake, Sparkles, Target, Trophy, Zap } from 'lucide-react'
 import { cn } from '../lib/cn'
 import { ratingBand } from '../lib/ratings'
 import { boostedCardLabel, matchPath, STAGE_LABEL } from '../lib/labels'
+import { goalStep } from '../lib/goals'
 import { nextWin, placedText, PLACEMENTS } from '../lib/trophies'
 import { RatingBadge } from '../components/card/RatingBadge'
 import { PlayerAvatar } from '../components/card/PlayerAvatar'
@@ -73,6 +74,7 @@ export function ResultPage() {
   const cond = model.data?.conditions.find((c) => c.code === res.conditions)
   const trainingXp = m.trainingXpEarned ?? 0
   const newCards = m.rewards ?? []
+  const goals = ex?.goals?.[yourSide] ?? []
   const streakBonus = ex?.streakBonus?.[yourSide] ?? 0
   const placement = ex?.placement?.[yourSide] ?? 0
   const morePlacements = !friendly && !!me.data?.season?.placement && placement < PLACEMENTS
@@ -224,6 +226,25 @@ export function ResultPage() {
       />
 
       <div className={cn('space-y-4 lg:space-y-6', only('summary'))}>
+      {goals.length > 0 && (
+        <Panel>
+          <div className="flex flex-wrap items-center justify-between gap-x-4">
+            <h2 className="font-display text-2xl font-bold uppercase">Season goals</h2>
+            <Link to="/season" className="inline-flex min-h-11 items-center font-semibold text-accent underline underline-offset-2">See all goals</Link>
+          </div>
+          <ul className="grid gap-x-8 gap-y-2 sm:grid-cols-2">
+            {goals.map((g) => (
+              <li key={g.id} className="flex items-start gap-2">
+                <span className={cn('mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full', g.now >= g.of ? 'bg-success text-white dark:text-black' : 'border-2 border-border')} aria-hidden>
+                  {g.now >= g.of && <Check size={13} strokeWidth={3.5} />}
+                </span>
+                <span className="tabular">{goalStep(g)}{g.now >= g.of && <b className="text-success"> Done</b>}</span>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
+
       {captaincyReport()}
 
       {res.superOver && (

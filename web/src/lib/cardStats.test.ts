@@ -23,6 +23,8 @@ eq(cardLabel({ ...batter, fullyTrained: true }), `Test Batter, India, Batter, ov
 eq(cardLabel({ ...batter, path: 'spin' }), `Test Batter, India, Batter, overall 90, Gold, level 9, Matchup: spin path. ${said}`, 'card on a path')
 eq(cardLabel({ ...batter, role: 'BOWL', path: 'death' }).includes('level 9, Death overs path.'), true, 'bowler on a path')
 eq(cardLabel({ ...batter, path: '' }), cardLabel(batter), 'no path is not mentioned')
+eq(cardLabel({ ...batter, rarity: 'Legend', retired: true }), `Test Batter, India, Batter, overall 90, Retired legend, level 9. ${said}`, 'retired legend')
+eq(cardLabel({ ...batter, retired: false }), cardLabel(batter), 'any other card')
 
 // The collection shows copies that look the same once. A different path is a different card.
 eq(copyKey(batter), copyKey({ ...batter, id: 'other', path: '' }), 'two copies')

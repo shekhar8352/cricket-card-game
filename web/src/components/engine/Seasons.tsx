@@ -1,5 +1,6 @@
 import { CalendarDays } from 'lucide-react'
 import { cn } from '../../lib/cn'
+import { goalText } from '../../lib/goals'
 import { day } from '../../lib/season'
 import type { EngineModel } from '../../types/engine'
 import { Panel } from '../ui/chrome'
@@ -35,7 +36,7 @@ export function Seasons({ m }: { m: EngineModel }) {
     now && `Season ${now.number} runs until ${day(now.end)}.`,
     next && `Season ${next.number} starts on ${day(next.startsAt)}.`,
   ].filter(Boolean).join(' ')
-  const { rarityPlaces: r, rolePlaces: p, trophies: t } = s
+  const { rarityPlaces: r, rolePlaces: p, trophies: t, goals, legends } = s
   const steps = t.placementSteps
 
   return (
@@ -120,7 +121,47 @@ export function Seasons({ m }: { m: EngineModel }) {
             The season’s leaderboard shows players who have finished their placement matches and accounts made during the season.
           </p>
         </Panel>
+        {goals && legends && <GoalRules goals={goals} legends={legends} size={s.size} running={!!now} />}
       </div>
     </Section>
+  )
+}
+
+type SeasonRules = NonNullable<EngineModel['season']>
+
+function GoalRules({ goals, legends, size, running }: { goals: NonNullable<SeasonRules['goals']>; legends: NonNullable<SeasonRules['legends']>; size: number; running: boolean }) {
+  const goalWeeks = [...new Set(goals.list.map((g) => g.week))]
+  const names = legends.map((c) => c.name)
+  return (
+    <>
+      <Panel className="md:col-span-2">
+        <h3 className="font-bold">Season goals</h3>
+        <p className="text-sm text-muted mt-1">
+          Every season has {goals.list.length} goals, and new ones open each week. Only ranked wins count, against players or bots, placement matches included. One win can count towards several goals. A match counts only towards goals that were open when it was made. Goals stay open until the season ends.
+        </p>
+        <p className="text-sm text-muted mt-2">
+          Goals pay no trophies, cards or XP. {goals.need} finished goals put a mark on your profile and earn a retired legend. All {goals.list.length} make the mark gold.
+        </p>
+        <div className="mt-4 grid gap-x-8 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">
+          {goalWeeks.map((week) => (
+            <div key={week}>
+              <h4 className="font-semibold">Week {week}</h4>
+              <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-muted">
+                {goals.list.filter((g) => g.week === week).map((g) => <li key={g.id}>{goalText({ text: g.text, of: g.times })}</li>)}
+              </ul>
+            </div>
+          ))}
+        </div>
+      </Panel>
+      <Panel className="md:col-span-2">
+        <h3 className="font-bold">Retired legends</h3>
+        <p className="text-sm text-muted mt-1">
+          If you finish {goals.need} goals, you choose one of the season’s {legends.length} retired legends once the next season has started and you have chosen your {size}. {running ? 'This season' : 'In the coming season'} they are {names.slice(0, -1).join(', ')} and {names.at(-1)}. There is no deadline, but the choice is final.
+        </p>
+        <p className="text-sm text-muted mt-2">
+          Retired legends can’t be won in any other way, and bots never have them. A retired legend is a Legend card that starts at level 1. At a new season it is lost like any other card, unless it is in your {size}.
+        </p>
+      </Panel>
+    </>
   )
 }

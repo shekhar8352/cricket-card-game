@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { PolarAngleAxis, PolarGrid, Radar, RadarChart, ResponsiveContainer } from 'recharts'
 import { X } from 'lucide-react'
@@ -9,6 +10,7 @@ import { CaptainProfile } from './CaptainProfile'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../../api/client'
 import { captainTendency } from '../../lib/captaincy'
+import { rarityName } from '../../lib/cardStats'
 import { ROLE_LABEL } from '../../lib/labels'
 import { pathName } from '../../lib/paths'
 import { useNavigate } from 'react-router-dom'
@@ -20,6 +22,7 @@ function bars(card: PlayerCard, keys: { k: keyof PlayerCard['attrs']; label: str
 
 export function CardDetail({ card, open, onOpenChange, readOnly }: { card: PlayerCard | null; open: boolean; onOpenChange: (o: boolean) => void; readOnly?: boolean }) {
   const nav = useNavigate()
+  const opener = useRef<HTMLElement | null>(null)
   const model = useQuery({ queryKey: ['engine-model'], queryFn: api.engineModel, staleTime: Infinity })
   if (!card) return null
   const stroke = model.data?.masterstrokes.find((m) => m.code === card.captaincy?.masterstroke)
@@ -49,12 +52,17 @@ export function CardDetail({ card, open, onOpenChange, readOnly }: { card: Playe
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 bg-black/50 z-50" />
-        <Dialog.Content className="fixed right-0 top-0 h-full w-full max-w-md bg-card border-l border-border z-50 overflow-y-auto p-6 focus:outline-none">
+        {/* It has no trigger of its own, so it gives the focus back to whatever opened it. */}
+        <Dialog.Content
+          onOpenAutoFocus={() => { opener.current = document.activeElement as HTMLElement | null }}
+          onCloseAutoFocus={(e) => { e.preventDefault(); opener.current?.focus() }}
+          className="fixed right-0 top-0 h-full w-full max-w-md bg-card border-l border-border z-50 overflow-y-auto p-6 focus:outline-none"
+        >
           <div className="flex items-start justify-between gap-3">
             <div>
               <Dialog.Title className="font-display text-3xl font-semibold leading-none">{card.name}</Dialog.Title>
               <Dialog.Description className="mt-2 text-base text-muted">
-                {ROLE_LABEL[card.role]} · {card.country} · {card.rarity} · Level {card.level}{pathName(card.path) && ` · ${pathName(card.path)} path`}
+                {ROLE_LABEL[card.role]} · {card.country} · {rarityName(card)} · Level {card.level}{pathName(card.path) && ` · ${pathName(card.path)} path`}
               </Dialog.Description>
               {!!card.keptSeason && <p className="text-base text-muted">Stayed trained in Season {card.keptSeason}</p>}
             </div>

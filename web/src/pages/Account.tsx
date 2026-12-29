@@ -5,6 +5,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Award, CalendarDays, Crown, Flame, Hand, LogOut, Medal, Target, TrendingUp, Trophy, Zap } from 'lucide-react'
 import { ArenaBadge } from '../components/trophy/ArenaBadge'
 import { FounderBadge } from '../components/trophy/FounderBadge'
+import { GoalMarks } from '../components/trophy/GoalMarks'
 import { RankPanel } from '../components/trophy/RankPanel'
 import { TrophyRoad } from '../components/trophy/TrophyRoad'
 import { TrophyHistoryChart } from '../components/trophy/TrophyHistoryChart'
@@ -62,6 +63,7 @@ export function AccountPage() {
               <p className="text-xs font-bold uppercase tracking-[0.18em] text-white/60">Club captain</p>
               <h1 className="font-display text-4xl sm:text-5xl font-bold uppercase leading-none truncate">{a.username}</h1>
               {a.founder && <FounderBadge />}
+              <GoalMarks marks={a.goalMarks} />
               <p className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-2 text-white/75 text-sm">
                 <span className="inline-flex items-center gap-1.5"><CalendarDays size={15} aria-hidden /> Joined {date(a.createdAt)}</span>
                 <span className="inline-flex items-center gap-1.5"><ArenaBadge arena={a.arena} division={a.arenaRank?.division} size="xs" /> {a.arenaRank?.label ?? a.arena} · {a.arena} arena</span>

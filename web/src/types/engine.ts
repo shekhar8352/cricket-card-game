@@ -54,6 +54,8 @@ export interface PlayerCard {
   captaincy?: Captaincy
   captainRep?: number
   partners?: string[] | null
+  /** A cricketer who can only be earned with a season's goals. */
+  retired?: boolean
   /** The Fully Trained badge: this card was at its level limit when ratings changed. */
   fullyTrained?: boolean
   /** Training path (PathDef.id), empty for none. */
@@ -238,6 +240,17 @@ export interface ResultExtras {
   newArenas?: Record<string, string[]>
   /** Which placement match this was, 1 to 5. Not set for other matches or a tie. */
   placement?: Record<string, number>
+  /** The season goals this match moved, for the winner. */
+  goals?: Record<string, GoalStep[]>
+}
+
+/** How far a player is with a goal: `now` of the `of` times it asks for. */
+export interface GoalStep {
+  id: string
+  /** What one win has to do. */
+  text: string
+  now: number
+  of: number
 }
 
 /** What your trophies do after a match, with the streak bonus in the win. All 0 for a match from before your season's reset. */
@@ -539,9 +552,12 @@ export interface TeamScore {
   playedAt: string
 }
 
+/** A season in which a player finished enough goals for a retired legend. `all`: every one of them. */
+export interface GoalMark { season: number; all: boolean }
+
 export interface AccountStats {
   /** rank: null for a player who isn't on the season's leaderboard. season: null outside one. founder: has the Founder badge. */
-  account: User & { createdAt: string; rank: number | null; totalPlayers: number; season: number | null; founder: boolean }
+  account: User & { createdAt: string; rank: number | null; totalPlayers: number; season: number | null; founder: boolean; goalMarks: GoalMark[] }
   collection: {
     total: number
     byRarity: Record<Rarity, number>
@@ -714,6 +730,10 @@ export interface EngineModel {
       maxMeetings: number
       meetingHours: number
     }
+    /** Every goal, and how many earn a retired legend. Servers before season goals don't send these two. */
+    goals?: { need: number; list: { id: string; week: number; times: number; text: string }[] }
+    /** The retired legends of the season being played, or else of the one announced. */
+    legends?: PlayerCard[]
   } | null
   ratings: RatingRules
   captain: CaptainRules
@@ -943,9 +963,23 @@ export interface SeasonState {
   owes: boolean
   /** Placement matches finished, how many there are, and the trophies the next one moves. Null for a player with none to play. */
   placement: { played: number; of: number; step: number } | null
+  /** Goals finished this season, how many earn a retired legend, and how many there are. Null outside a season. */
+  goals: GoalCount | null
+  /** The ended seasons with a retired legend to choose now. Servers before season goals don't send it. */
+  claims?: number[]
 }
 
-/** What the "Choose your 14" page needs, for the current season if a choice is owed, otherwise the next. */
+export interface GoalCount { done: number; need: number; total: number }
+
+/** The three retired legends of an ended season, one of which the player can choose. */
+export interface LegendClaim {
+  season: number
+  legends: PlayerCard[]
+  /** The cricketers among them the player has a card of. */
+  owned: string[]
+}
+
+/** What the season page needs. The choice of 14 is for the current season if one is owed, otherwise the next. */
 export interface SeasonView extends SeasonState {
   suggestion: { cardIds: string[]; keepIds: string[] } | null
   /** Cards that can't stay trained, because they did last season. */
@@ -956,6 +990,12 @@ export interface SeasonView extends SeasonState {
   trainingXp: number
   /** Your trophies now and at the start of the season. Null when there is nothing to choose. */
   trophies: { before: number; after: number } | null
+  /** Every week of the season being played. The goals are null until the week opens. */
+  weeks: { week: number; opensAt: string; goals: GoalStep[] | null }[]
+  /** The retired legends on offer this season, or else in the one announced. */
+  legends: PlayerCard[]
+  /** Servers before season goals don't send it. */
+  toClaim?: LegendClaim[]
 }
 
 /** A player's 14. It names every card they own, so none is lost that they didn't see. */

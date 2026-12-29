@@ -1,39 +1,105 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, Wand2 } from 'lucide-react'
 import { api, ApiError } from '../api/client'
+import { CardDetail } from '../components/card/CardDetail'
+import { PlayerCard } from '../components/card/PlayerCard'
 import { CardPicker } from '../components/season/CardPicker'
+import { GoalTrack, GoalWeeks } from '../components/season/GoalList'
+import { LegendChoice } from '../components/season/LegendChoice'
 import { LossList } from '../components/season/LossList'
 import { CHOICE_KEY, clearDraft, draftFor, loadChoice, saveDraft } from '../components/season/seasonChoice'
+import { ClaimNotice } from '../components/season/SeasonPanel'
 import { SquadPlaces } from '../components/season/SquadPlaces'
+import { useStepHeading } from '../components/season/useStepHeading'
 import { Button } from '../components/ui/button'
 import { Choice, EmptyState, PageHeader, Panel, controlClass } from '../components/ui/chrome'
 import { cn } from '../lib/cn'
-import { byWorth, check, day, lost, moment, places, SQUAD_SIZE, STAYS, stayTrained, stillOwned, toggled, unfilledStays, whyNot, type Picks } from '../lib/season'
+import { goalsLine } from '../lib/goals'
+import { byWorth, check, day, lost, moment, places, SQUAD_SIZE, STAYS, stayTrained, stillOwned, toggled, unfilledStays, weekday, whyNot, type Picks } from '../lib/season'
 import { PLACEMENTS, resetText } from '../lib/trophies'
-import type { PlayerCard as Card, Role, SeasonChoice, SeasonOutcome, SeasonView } from '../types/engine'
+import type { GoalCount, PlayerCard as Card, Role, SeasonChoice, SeasonOutcome, SeasonView } from '../types/engine'
 
 const some = (n: number, what: string) => `${n.toLocaleString()} ${what}${n === 1 ? '' : 's'}`
 
 export function SeasonPage() {
+  const qc = useQueryClient()
+  const [params] = useSearchParams()
   const q = useQuery({ queryKey: CHOICE_KEY, queryFn: loadChoice })
-  const [done, setDone] = useState<{ season: number; outcome: SeasonOutcome } | null>(null)
+  const [done, setDone] = useState<{ season: number; outcome: SeasonOutcome; ready: boolean } | null>(null)
+  const [later, setLater] = useState(false) // the legend can wait
+  const [choosing, setChoosing] = useState(false) // a legend is being saved, or the new card shown
 
-  if (done) return <Done season={done.season} outcome={done.outcome} />
-  if (q.isError && !q.data) {
-    return <EmptyState title="Couldn't load your cards" body={q.error.message} action={<Button onClick={() => q.refetch()}>Try again</Button>} />
+  /** The 14 are saved. A legend can only be chosen after that, so what comes next has to be asked. */
+  async function saved(season: number, outcome: SeasonOutcome) {
+    setDone({ season, outcome, ready: false })
+    await qc.invalidateQueries({ queryKey: CHOICE_KEY })
+    setDone({ season, outcome, ready: true })
   }
-  if (!q.data) return <p className="text-muted">Loading your cards…</p>
+
+  if (done && !done.ready) return <p className="text-muted" role="status">Your 14 are saved. Loading your season…</p>
+  if (q.isError && !q.data) {
+    return <EmptyState title="Couldn't load your season" body={q.error.message} action={<Button onClick={() => q.refetch()}>Try again</Button>} />
+  }
+  if (!q.data) return <p className="text-muted">Loading your season…</p>
 
   const { view, cards } = q.data
-  const { now, next, owes } = view
-  if (owes && now) return <Choose key={now.number} season={now.number} view={view} cards={cards} onDone={(outcome) => setDone({ season: now.number, outcome })} />
-  if (next) return <Choose key={next.number} season={next.number} startsAt={next.startsAt} view={view} cards={cards} />
-  if (now) {
-    return <EmptyState title={`Season ${now.number} is under way`} body={`You don't need to choose any cards now. Season ${now.number + 1} starts on ${moment(now.end)}, and you can plan your 14 here three weeks before that.`} />
+  const { now, next, owes, toClaim = [] } = view
+  const planning = !done && !owes && !!next && params.has('plan')
+  if (choosing || (toClaim.length > 0 && !later && !planning)) {
+    return <LegendChoice claims={toClaim} onConfirm={() => setChoosing(true)} onLeave={() => { setChoosing(false); setLater(true) }} />
   }
+  if (done) return <Done season={done.season} outcome={done.outcome} />
+  if (owes && now) return <Choose key={now.number} season={now.number} view={view} cards={cards} onDone={(outcome) => saved(now.number, outcome)} />
+  if (next && (planning || !now)) return <Choose key={next.number} season={next.number} startsAt={next.startsAt} view={view} cards={cards} />
+  if (now && view.goals) return <Goals now={now} count={view.goals} view={view} onChoose={() => setLater(false)} />
   return <EmptyState title="No season yet" body="Once the first season has a date, you can plan here which 14 cards to keep." />
+}
+
+/** The season being played: its goals, and the retired legends they can earn. */
+function Goals({ now, count, view, onChoose }: { now: NonNullable<SeasonView['now']>; count: GoalCount; view: SeasonView; onChoose: () => void }) {
+  const nav = useNavigate()
+  const [detail, setDetail] = useState<Card | null>(null)
+  const { done, need, total } = count
+  const when = `when Season ${now.number + 1} starts, after you've picked your 14`
+  return (
+    <div className="space-y-8">
+      <PageHeader
+        title={`Season ${now.number} goals`}
+        lede={`Week ${now.week} of ${view.weeks.length}. The season ends on ${weekday(now.end)}. Only ranked wins count, placement matches included.`}
+        action={view.next && <Button variant="outline" onClick={() => nav('/season?plan')}>Plan your 14</Button>}
+      />
+
+      {!!view.claims?.length && <ClaimNotice claims={view.claims} onChoose={onChoose} />}
+
+      <Panel>
+        <h2 className="font-display text-3xl font-bold leading-none tabular">{goalsLine(count)}</h2>
+        <p className="mt-1 mb-4 text-muted">
+          {done < need
+            ? `Finish any ${need} of the season's ${total} goals to choose a retired legend.`
+            : done < total
+              ? `You choose it ${when}. ${total - done} more for a gold mark on your profile.`
+              : `You choose your retired legend ${when}. Your profile has a gold mark for this season.`}
+        </p>
+        <GoalTrack count={count} />
+      </Panel>
+
+      <section>
+        <h2 className="font-display text-xl sm:text-2xl font-bold uppercase">Retired legends this season</h2>
+        <p className="mb-3 text-sm text-muted">You choose one of the three. They can't be won in any other way.</p>
+        <div className="felt-tray flex gap-3 overflow-x-auto pb-3">
+          {view.legends.map((c) => <PlayerCard key={c.id} card={c} className="shrink-0" onClick={() => setDetail(c)} />)}
+        </div>
+      </section>
+
+      <section>
+        <h2 className="mb-3 font-display text-xl sm:text-2xl font-bold uppercase">Goals</h2>
+        <GoalWeeks weeks={view.weeks} />
+      </section>
+      <CardDetail card={detail} open={!!detail} onOpenChange={(open) => { if (!open) setDetail(null) }} readOnly />
+    </div>
+  )
 }
 
 type Review = { choice: SeasonChoice; cards: Card[]; gone: Card[]; outcome: SeasonOutcome }
@@ -107,7 +173,7 @@ function Choose({ season, startsAt, view, cards, onDone }: { season: number; sta
       const outcome = await api.chooseSquad(review.choice)
       clearDraft()
       onDone?.(outcome)
-      for (const key of [CHOICE_KEY, ['cards'], ['me'], ['squad']]) qc.invalidateQueries({ queryKey: key })
+      for (const key of [['cards'], ['me'], ['squad']]) qc.invalidateQueries({ queryKey: key })
     } catch (e) {
       await refused(e)
     } finally {
@@ -119,6 +185,11 @@ function Choose({ season, startsAt, view, cards, onDone }: { season: number; sta
 
   return (
     <div className="pb-36 md:pb-28">
+      {startsAt && view.now && (
+        <Link to="/season" className="inline-flex items-center gap-1 min-h-10 -ml-1 px-1 text-sm font-semibold text-accent">
+          <ArrowLeft size={16} aria-hidden /> Season {view.now.number} goals
+        </Link>
+      )}
       <PageHeader
         title="Choose your 14"
         lede={
@@ -218,16 +289,6 @@ function ActionBar({ children }: { children: ReactNode }) {
       <div className="max-w-6xl mx-auto flex flex-wrap items-center gap-x-3 gap-y-2 px-3 sm:px-4 py-2 sm:py-3">{children}</div>
     </div>
   )
-}
-
-/** Shows a new step from the top, and tells a screen reader about it. */
-function useStepHeading() {
-  const heading = useRef<HTMLHeadingElement>(null)
-  useEffect(() => {
-    window.scrollTo({ top: 0 })
-    heading.current?.focus({ preventScroll: true })
-  }, [])
-  return { ref: heading, tabIndex: -1, className: 'font-display text-3xl sm:text-5xl font-bold uppercase tracking-tight focus:outline-none' }
 }
 
 function ReviewStep({ season, review, view, busy, error, onBack, onConfirm }: { season: number; review: Review; view: SeasonView; busy: boolean; error: string; onBack: () => void; onConfirm: () => void }) {

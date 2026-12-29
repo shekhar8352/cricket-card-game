@@ -55,9 +55,12 @@ export function cardStats(card: PlayerCard): CardStat[] {
   return DEFS[card.role].map(([key, label, fn]) => ({ key, label, value: fn(a) }))
 }
 
+/** The card's rarity in words. A retired legend can only be earned, so it says so. */
+export const rarityName = (card: Pick<PlayerCard, 'rarity' | 'retired'>) => (card.retired ? 'Retired legend' : card.rarity)
+
 /** The whole card in words, for screen readers. */
 export function cardLabel(card: PlayerCard) {
-  return `${card.name}, ${countryName(card.country)}, ${ROLE_LABEL[card.role]}, overall ${card.overall}, ${card.rarity}, level ${card.level}${pathName(card.path) && `, ${pathName(card.path)} path`}${card.fullyTrained ? ', Fully Trained' : ''}. ` +
+  return `${card.name}, ${countryName(card.country)}, ${ROLE_LABEL[card.role]}, overall ${card.overall}, ${rarityName(card)}, level ${card.level}${pathName(card.path) && `, ${pathName(card.path)} path`}${card.fullyTrained ? ', Fully Trained' : ''}. ` +
     (card.form ? `${formText(card.form)}. ` : '') +
     cardStats(card).map((st) => `${st.label} ${st.value}`).join(', ')
 }

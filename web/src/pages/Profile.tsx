@@ -1,5 +1,6 @@
 import { ArenaBadge } from '../components/trophy/ArenaBadge'
 import { FounderBadge } from '../components/trophy/FounderBadge'
+import { GoalMarks } from '../components/trophy/GoalMarks'
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router-dom'
@@ -54,6 +55,7 @@ export function ProfilePage() {
               <p className="text-xs font-bold uppercase tracking-[0.18em] text-white/60">{p.me ? 'Your public profile' : 'Club captain'}</p>
               <h1 className="font-display text-3xl sm:text-5xl font-bold uppercase leading-none break-all">{a.username}</h1>
               {a.founder && <FounderBadge />}
+              <GoalMarks marks={a.goalMarks} />
               <p className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-2 text-white/75 text-sm">
                 <span className="inline-flex items-center gap-1.5"><CalendarDays size={15} aria-hidden /> Joined {date(a.createdAt)}</span>
                 <span className="inline-flex items-center gap-1.5"><ArenaBadge arena={a.arena} division={a.arenaRank?.division} size="xs" /> {a.arenaRank?.label ?? a.arena} · {a.arena} arena</span>
