@@ -1,8 +1,28 @@
 import { CalendarDays } from 'lucide-react'
+import { cn } from '../../lib/cn'
 import { day } from '../../lib/season'
 import type { EngineModel } from '../../types/engine'
 import { Panel } from '../ui/chrome'
 import { Section } from './parts'
+
+const n = (x: number) => x.toLocaleString()
+
+/** A small table: the first column names the row, the others are numbers. */
+function Rows({ head, rows }: { head: string[]; rows: string[][] }) {
+  return (
+    <table className="text-sm w-full tabular mt-2">
+      <thead><tr className="text-xs uppercase text-muted">{head.map((h, i) => <th key={h} scope="col" className={cn('py-1', i ? 'text-right' : 'text-left')}>{h}</th>)}</tr></thead>
+      <tbody>
+        {rows.map(([name, ...cells]) => (
+          <tr key={name} className="border-t border-border">
+            <th scope="row" className="text-left py-1 font-medium">{name}</th>
+            {cells.map((c, i) => <td key={i} className="text-right">{c}</td>)}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
 
 /** The rules for seasons. Shown once a season is announced. */
 export function Seasons({ m }: { m: EngineModel }) {
@@ -15,7 +35,8 @@ export function Seasons({ m }: { m: EngineModel }) {
     now && `Season ${now.number} runs until ${day(now.end)}.`,
     next && `Season ${next.number} starts on ${day(next.startsAt)}.`,
   ].filter(Boolean).join(' ')
-  const { rarityPlaces: r, rolePlaces: p } = s
+  const { rarityPlaces: r, rolePlaces: p, trophies: t } = s
+  const steps = t.placementSteps
 
   return (
     <Section id="seasons" icon={<CalendarDays size={20} />} title="Seasons" lede={`A season lasts ${s.weeks} weeks, and the next one follows straight away. ${when}`}>
@@ -58,6 +79,45 @@ export function Seasons({ m }: { m: EngineModel }) {
           <p className="text-sm text-muted mt-1">
             Training XP you haven’t spent is lost when you confirm your {s.size}.
             {first && ` For Season 1 you get back ${s.creditShare}% of the XP in the cards that don’t stay trained, up to ${s.creditMax.toLocaleString()} training XP.`}
+          </p>
+        </Panel>
+        <Panel>
+          <h3 className="font-bold">Trophies in a season</h3>
+          <p className="text-sm text-muted mt-1">
+            Beating a stronger opponent pays more, and losing to a weaker one costs more. A win and the matching loss add up to {t.exchange}. A tie changes nothing.
+          </p>
+          <Rows
+            head={['Your lead over the opponent', 'Win', 'Loss']}
+            rows={t.examples.map((e) => [e.lead < 0 ? `${-e.lead} behind` : e.lead ? `${e.lead} ahead` : 'Level', `+${e.win}`, `${e.loss}`])}
+          />
+          <p className="text-sm text-muted mt-2">
+            A bot counts as having your trophies, give or take 30, but never more than about {n(t.botCeiling)}. Above that you gain less for each win against a bot and lose more for each loss. Win streaks add trophies only while you have fewer than {n(t.streakBelow)}; the better reward card stays.
+          </p>
+        </Panel>
+        <Panel>
+          <h3 className="font-bold">Your trophies at a new season</h3>
+          <p className="text-sm text-muted mt-1">
+            When you confirm your {s.size} you keep everything up to {n(t.resetLine)} trophies and half of the rest. Trophies above {n(t.resetCap)} don’t count. Your personal best stays.
+          </p>
+          <Rows head={['Before', 'Season start']} rows={t.starts.map((x) => [n(x.before), n(x.after)])} />
+          <p className="text-sm text-muted mt-2">If you miss a season, this happens once when you come back, not once for each season.</p>
+        </Panel>
+        <Panel>
+          <h3 className="font-bold">Placement matches</h3>
+          <p className="text-sm text-muted mt-1">
+            After you choose your {s.size}, your first {steps.length} ranked matches are placement matches against bots. They move you up or down by {steps.slice(0, -1).join(', ')} and then {steps[steps.length - 1]} trophies, whoever the opponent is.
+          </p>
+          <p className="text-sm text-muted mt-2">
+            You can’t fall below the start of the arena under the one you began in. A tie doesn’t use up a placement match. Win streaks add no trophies here, and the bots keep to week 1’s level limit whenever you play. Accounts made during a season have no placement matches.
+          </p>
+        </Panel>
+        <Panel>
+          <h3 className="font-bold">Fair play and the leaderboard</h3>
+          <p className="text-sm text-muted mt-1">
+            You can have one unfinished ranked match at a time, and Play takes you back to it. The same two players can meet in at most {t.maxMeetings} ranked matches in {t.meetingHours} hours. Friendlies and tournaments have no such limits.
+          </p>
+          <p className="text-sm text-muted mt-2">
+            The season’s leaderboard shows players who have finished their placement matches and accounts made during the season.
           </p>
         </Panel>
       </div>

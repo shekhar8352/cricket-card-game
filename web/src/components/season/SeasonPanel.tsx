@@ -3,7 +3,9 @@ import { Link, useNavigate } from 'react-router-dom'
 import { CalendarDays } from 'lucide-react'
 import { cn } from '../../lib/cn'
 import { day, levelWords, weekday } from '../../lib/season'
+import { placementProgress } from '../../lib/trophies'
 import type { SeasonState } from '../../types/engine'
+import { PlacementSteps } from '../trophy/PlacementSteps'
 import { Button } from '../ui/button'
 
 /**
@@ -13,7 +15,7 @@ import { Button } from '../ui/button'
 export function SeasonPanel({ season }: { season?: SeasonState }) {
   const nav = useNavigate()
   if (!season) return null
-  const { now, next, owes } = season
+  const { now, next, owes, placement } = season
   const show = (title: string, body: ReactNode, action?: string) => (
     <section className={cn('flex flex-wrap items-center gap-x-4 gap-y-3 rounded-2xl border p-4 sm:p-5', owes ? 'border-2 border-cta/60 bg-cta/10' : 'border-border bg-card')}>
       <CalendarDays size={24} className="shrink-0 text-cta" aria-hidden />
@@ -21,6 +23,7 @@ export function SeasonPanel({ season }: { season?: SeasonState }) {
         <h2 className="font-bold text-lg leading-tight">{title}</h2>
         <p className={owes ? undefined : 'text-muted'}>{body}</p>
       </div>
+      {placement && <PlacementSteps placement={placement} />}
       {action && <Button variant={owes ? 'primary' : 'outline'} className="w-full sm:w-auto" onClick={() => nav('/season')}>{action}</Button>}
     </section>
   )
@@ -30,16 +33,17 @@ export function SeasonPanel({ season }: { season?: SeasonState }) {
     const levels = now.nextLimit
       ? `Cards can reach level ${now.levelLimit} this week, and ${levelWords(now.nextLimit.level)} from ${weekday(now.nextLimit.at)}.`
       : 'Cards can reach their own maximum level.'
+    const news = placement ? `${placementProgress(placement)} ${levels}` : levels
     return show(
       `Season ${now.number}, week ${now.week}`,
-      next ? `${levels} Season ${next.number} starts on ${day(next.startsAt)}, when you choose 14 cards to keep again.` : levels,
+      next ? `${news} Season ${next.number} starts on ${day(next.startsAt)}, when you choose 14 cards to keep again.` : news,
       next ? 'Plan your 14' : undefined,
     )
   }
   if (next) {
     return show(
       `Season ${next.number} starts on ${day(next.startsAt)}`,
-      'You choose 14 cards to keep. The rest are lost for good. Keep at least 4 Silver and 2 Bronze cards to fill every place.',
+      'You choose 14 cards to keep. The rest are lost for good. Keep at least 4 Silver and 2 Bronze cards to fill every place. Trophies above 1,200 are halved, to at most 3,100, and five placement matches set your start.',
       'Plan your 14',
     )
   }

@@ -11,6 +11,7 @@ import { Button } from '../components/ui/button'
 import { Choice, EmptyState, PageHeader, Panel, controlClass } from '../components/ui/chrome'
 import { cn } from '../lib/cn'
 import { byWorth, check, day, lost, moment, places, SQUAD_SIZE, STAYS, stayTrained, stillOwned, toggled, unfilledStays, whyNot, type Picks } from '../lib/season'
+import { PLACEMENTS, resetText } from '../lib/trophies'
 import type { PlayerCard as Card, Role, SeasonChoice, SeasonOutcome, SeasonView } from '../types/engine'
 
 const some = (n: number, what: string) => `${n.toLocaleString()} ${what}${n === 1 ? '' : 's'}`
@@ -137,6 +138,8 @@ function Choose({ season, startsAt, view, cards, onDone }: { season: number; sta
         <p className="mb-4 rounded-xl border border-border bg-card px-4 py-3">Your cards can't make a team of seven within these limits yet. When the season starts you get level 1 Bronze cards for the missing places.</p>
       )}
 
+      {view.trophies && resetText(view.trophies, season) && <p className="mb-4 font-semibold tabular">{resetText(view.trophies, season)}</p>}
+
       <SquadPlaces chosen={chosen} keep={picks.keep} onRemove={toggle} />
 
       <section className="mt-5">
@@ -234,6 +237,7 @@ function ReviewStep({ season, review, view, busy, error, onBack, onConfirm }: { 
   const stay = cards.filter((c) => choice.keepIds.includes(c.id))
   const others = cards.filter((c) => !choice.keepIds.includes(c.id))
   const unfilled = unfilledStays(cards, choice.keepIds, view.barred)
+  const trophies = resetText({ before: outcome.trophiesBefore, after: outcome.trophiesAfter }, season)
   return (
     <div className="pb-44 md:pb-24">
       <button type="button" disabled={busy} onClick={onBack} className="inline-flex items-center gap-1 min-h-10 -ml-1 px-1 text-sm font-semibold text-accent cursor-pointer">
@@ -252,6 +256,7 @@ function ReviewStep({ season, review, view, busy, error, onBack, onConfirm }: { 
         {outcome.credit > 0 && (
           <p>You get <b>{outcome.credit.toLocaleString()} training XP</b> to start Season {season}. That is {view.creditShare}% of the XP in the cards that are lost or go back to level 1, up to {view.creditMax.toLocaleString()}.</p>
         )}
+        {trophies && <p className="tabular">{trophies}</p>}
         {(gone.length > 0 || outcome.xpDropped > 0) && (
           <p><Link to="/training" className="font-semibold text-accent underline underline-offset-2">Use spare cards and XP first</Link></p>
         )}
@@ -284,6 +289,7 @@ function Done({ season, outcome }: { season: number; outcome: SeasonOutcome }) {
       <Panel className="mt-3 space-y-2 max-w-2xl">
         <p>{some(outcome.kept, 'card')} stayed trained and {some(outcome.reset, 'card')} went back to level 1.{outcome.lost > 0 && ` ${some(outcome.lost, 'card')} ${outcome.lost === 1 ? 'was' : 'were'} lost.`}</p>
         {outcome.credit > 0 && <p>You have <b>{outcome.credit.toLocaleString()} training XP</b> to spend.</p>}
+        <p>You start on <b>{outcome.trophiesAfter.toLocaleString()} trophies</b>. Your next {PLACEMENTS} ranked matches are placement matches against bots, and they move you quickly towards your level.</p>
         <div className="flex flex-wrap gap-2 pt-2">
           <Button onClick={() => nav('/squad')}>Pick your team</Button>
           <Button variant="outline" onClick={() => nav('/training')}>Train your cards</Button>

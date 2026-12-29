@@ -101,7 +101,7 @@ export function EnginePage() {
             <Ratings m={m} />
             <After m={m} />
             <Seasons m={m} />
-            <Fairness />
+            <Fairness m={m} />
           </>
         )}
       </article>
@@ -706,7 +706,7 @@ function BreakAndSuperOver({ m }: { m: EngineModel }) {
       <Panel>
         <h3 className="font-bold">Win streaks and captain reputation</h3>
         <p className="text-sm text-muted mt-1">
-          Win streaks add bonus trophies: {Object.entries(m.streak.bonus).map(([n, b]) => `${n} wins +${b}`).join(', ')} (5 or more stays at +{m.streak.bonus['5']}). From {m.streak.boostAt} wins in a row, the reward card is rolled with the next arena’s odds.
+          Win streaks add bonus trophies: {Object.entries(m.streak.bonus).map(([n, b]) => `${n} wins +${b}`).join(', ')} (5 or more stays at +{m.streak.bonus['5']}). From {m.streak.boostAt} wins in a row, the reward card is rolled with the next arena’s odds.{m.season?.now && ` During a season the bonus trophies stop at ${m.season.trophies.streakBelow.toLocaleString()} trophies, and placement matches pay none.`}{' '}
           Captains gain {m.reputation.perMatch} reputation per match, +{m.reputation.perWin} for a win and +1 for every {m.reputation.readsPerPoint} good reads (up to {m.reputation.max}); every {m.reputation.perTactics} points is +1 Tactics, up to +{m.reputation.maxTactics}.
         </p>
       </Panel>
@@ -761,6 +761,7 @@ then kept between ${r.min} and ${r.max} and rounded to one decimal`}</Formula>
 
 function After({ m }: { m: EngineModel }) {
   const p = m.progression
+  const { now, next, trophies: inSeason } = m.season ?? {}
   const rarities = ['Bronze', 'Silver', 'Gold', 'Legend'] as const
   return (
     <Section id="after" icon={<Trophy size={20} />} title="After the match">
@@ -775,9 +776,16 @@ fielding = 12 × catches + 16 × stumpings + 14 × run-outs
         </Panel>
         <Panel>
           <h3 className="font-bold">Trophies</h3>
-          <Formula>{`change = 30 + (opponent trophies − your trophies) ÷ 20
+          <Formula>{now && inSeason
+            ? `win  = ${inSeason.exchange} ÷ (1 + 10^((your trophies − opponent trophies) ÷ 400))
+loss = ${inSeason.exchange} ÷ (1 + 10^((opponent trophies − your trophies) ÷ 400))
+rounded, and at least 1 for a win`
+            : `change = 30 + (opponent trophies − your trophies) ÷ 20
 kept between 20 and 40, added on a win, taken on a loss, 0 on a tie`}</Formula>
-          <p className="text-sm text-muted mt-2">Trophies never go below 0. A tie leaves them unchanged.</p>
+          <p className="text-sm text-muted mt-2">
+            Trophies never go below 0. A tie leaves them unchanged.
+            {now ? <> Placement matches move a fixed number. See <a href="#seasons" className="underline">Seasons</a> for examples.</> : next && <> This changes when Season {next.number} starts: see <a href="#seasons" className="underline">Seasons</a>.</>}
+          </p>
         </Panel>
         <Panel>
           <h3 className="font-bold">Arenas and divisions</h3>
@@ -879,13 +887,14 @@ kept between 20 and 40, added on a win, taken on a loss, 0 on a tie`}</Formula>
   )
 }
 
-function Fairness() {
+function Fairness({ m }: { m: EngineModel }) {
+  const ceiling = m.season?.now && m.season.trophies.botCeiling
   return (
     <Section id="fairness" icon={<Lock size={20} />} title="Fairness & bots">
       <ul className="space-y-3">
         <li><b>Deterministic.</b> The seed is fixed when the match is created, before lineups are picked. The same seed, the same two lineups and the same over calls, tactic cards, reviews, next-batter picks, break calls and Super Over picks always produce exactly the same match, which is why replays are identical. Captains’ choices are random only in the sense of being drawn from that seed.</li>
         <li><b>Blind to players.</b> The engine only sees cards, captains, orders, the calls made and the pitch. It does not know which side is a person or a bot, how many trophies anyone has, or who is ahead. Nothing changes the odds to keep a match close.</li>
-        <li><b>Bots play by the same rules.</b> A bot’s cards are drawn from the rarities allowed in your arena, at levels typical for it, each on a random training path, with up to ±5% random strength. Its trophy count is within 30 of yours. Its captain is one of its three best captains, chosen at random, and uses the same captain AI as yours. When you leave a call to your captain, it may also read that call, as described under Calls every over.</li>
+        <li><b>Bots play by the same rules.</b> A bot’s cards are drawn from the rarities allowed in your arena, at levels typical for it, each on a random training path, with up to ±5% random strength. Its trophy count is within 30 of yours{ceiling ? `, or of ${ceiling.toLocaleString()} if you have more` : ''}. Its captain is one of its three best captains, chosen at random, and uses the same captain AI as yours. When you leave a call to your captain, it may also read that call, as described under Calls every over.</li>
         <li><b>Estimates on screen.</b> In matches played on calls, the win chance comes from the engine (see Win chance). In older matches the win predictor, and in every match the “heading for” projection, are rough guides worked out on your device from the score and the pitch’s par. None of them affect the result.</li>
       </ul>
     </Section>
