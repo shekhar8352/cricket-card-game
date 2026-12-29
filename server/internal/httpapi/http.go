@@ -597,14 +597,16 @@ func (s *Server) matchDTO(ctx context.Context, m store.MatchRow, viewer store.Us
 		}
 		var cards []engine.Card
 		_ = json.Unmarshal(l.Snapshot, &cards)
-		// Include the derived overall rating so match screens can show it on cards.
+		// Include the derived rating and trained skills: match screens show them
+		// on cards, and the scouting report judges matchups by them.
 		type cardView struct {
 			engine.Card
-			Overall int `json:"overall"`
+			Effective engine.Attributes `json:"effective"`
+			Overall   int               `json:"overall"`
 		}
 		views := make([]cardView, len(cards))
 		for i, c := range cards {
-			views[i] = cardView{Card: c, Overall: engine.Overall(c)}
+			views[i] = cardView{Card: c, Effective: engine.Effective(c), Overall: engine.Overall(c)}
 		}
 		dto := map[string]any{"cards": views, "locked": l.LockedAt != nil}
 		if mine || !hideOrders {

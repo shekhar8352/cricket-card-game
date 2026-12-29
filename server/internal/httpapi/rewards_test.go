@@ -196,3 +196,43 @@ func TestEngineModelHasTrainingRules(t *testing.T) {
 		t.Error("the rules still give the old +2 per level")
 	}
 }
+
+// The scouting report compares an opponent's trained skills with the engine's
+// matchup limits, so a match has to send them, not only the untrained ones.
+func TestMatchCardsShowTrainedSkills(t *testing.T) {
+	s, ctx := testServer(t), context.Background()
+	name, me := signUp(t, s)
+	u, err := s.Store.UserByName(ctx, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := s.Store.InsertMatch(ctx, store.MatchRow{HomeUserID: u.ID, IsBot: true, Status: match.StatusLineup, Seed: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Under the "Strong vs pace" limit untrained, over it once trained.
+	c := engine.Card{ID: "bot", PlayerID: "opener", Name: "Opener", Role: engine.RoleBAT, Rarity: engine.RarityGold, Level: 9, Growth: engine.GrowthGap, Path: "pace"}
+	c.Attrs.VsPace = engine.MatchupStrongAtLeast - 8
+	trained := engine.Effective(c).VsPace
+	if trained < engine.MatchupStrongAtLeast {
+		t.Fatalf("trained to only %d, so this shows nothing", trained)
+	}
+	l := store.LineupRow{MatchID: m.ID, UserID: u.ID.String(), CardIDs: []uuid.UUID{}, BattingOrder: []uuid.UUID{}, BowlingPlan: []uuid.UUID{}, Snapshot: mustMarshal(t, []engine.Card{c})}
+	if err := s.Store.UpsertLineup(ctx, l); err != nil {
+		t.Fatal(err)
+	}
+	body := getJSON(t, s, "/matches/"+m.ID.String(), me.Token)
+	lineup, _ := body["homeLineup"].(map[string]any)
+	cards, _ := lineup["cards"].([]any)
+	if len(cards) != 1 {
+		t.Fatalf("no line-up in the match: %v", body["homeLineup"])
+	}
+	card := cards[0].(map[string]any)
+	eff, _ := card["effective"].(map[string]any)
+	if eff["vs_pace"] != float64(trained) {
+		t.Errorf("trained skill against pace is %v, want %d", eff["vs_pace"], trained)
+	}
+	if base := card["attrs"].(map[string]any)["vs_pace"]; base != float64(c.Attrs.VsPace) {
+		t.Errorf("untrained skill against pace is %v, want %d", base, c.Attrs.VsPace)
+	}
+}
