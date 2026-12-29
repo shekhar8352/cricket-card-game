@@ -395,7 +395,7 @@ func (s *Server) createMatch(w http.ResponseWriter, r *http.Request) {
 	if body.Mode == "pvp" {
 		m, _, err := s.Match.CreatePvPMatch(r.Context(), u)
 		if err != nil {
-			http.Error(w, err.Error(), 500)
+			http.Error(w, err.Error(), seasonStatus(err, 500))
 			return
 		}
 		writeJSON(w, 201, s.matchDTO(r.Context(), m, u, true))
@@ -403,7 +403,7 @@ func (s *Server) createMatch(w http.ResponseWriter, r *http.Request) {
 	}
 	m, err := s.Match.CreateBotMatch(r.Context(), u)
 	if err != nil {
-		http.Error(w, err.Error(), 500)
+		http.Error(w, err.Error(), seasonStatus(err, 500))
 		return
 	}
 	writeJSON(w, 201, s.matchDTO(r.Context(), m, u, true))
@@ -477,7 +477,7 @@ func (s *Server) lockLineup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.Match.LockLineup(r.Context(), userFrom(r), id, req); err != nil {
-		http.Error(w, err.Error(), 400)
+		http.Error(w, err.Error(), seasonStatus(err, 400))
 		return
 	}
 	m, _ := s.Store.MatchByID(r.Context(), id)

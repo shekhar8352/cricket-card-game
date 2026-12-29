@@ -13,7 +13,7 @@ import (
 
 func testSides(seed int64) (engine.Lineup, engine.Lineup) {
 	cat := seedcatalog.All()
-	return bot.Generate(seed, 1000, cat).Lineup, bot.Generate(seed+7919, 1000, cat).Lineup
+	return bot.Generate(seed, 1000, cat, bot.Limits{}).Lineup, bot.Generate(seed+7919, 1000, cat, bot.Limits{}).Lineup
 }
 
 func liveJSON(t *testing.T, l *LiveState) string {

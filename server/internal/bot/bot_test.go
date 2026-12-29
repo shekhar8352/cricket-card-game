@@ -1,6 +1,9 @@
 package bot
 
 import (
+	"crypto/sha256"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/sudhanshushekhar/cricket-card-game/internal/engine"
@@ -10,7 +13,7 @@ import (
 
 func TestGenerateValidLineup(t *testing.T) {
 	catalog := seedcatalog.All()
-	d := Generate(99, 200, catalog)
+	d := Generate(99, 200, catalog, Limits{})
 	if err := engine.ValidateLineup(d.Lineup); err != nil {
 		t.Fatal(err)
 	}
@@ -21,8 +24,8 @@ func TestGenerateValidLineup(t *testing.T) {
 
 func TestGenerateArenaScaling(t *testing.T) {
 	catalog := seedcatalog.All()
-	low := Generate(1, 50, catalog)
-	high := Generate(1, 2000, catalog)
+	low := Generate(1, 50, catalog, Limits{})
+	high := Generate(1, 2000, catalog, Limits{})
 	if low.Profile.Arena == high.Profile.Arena && low.Lineup.Cards[0].Level >= high.Lineup.Cards[0].Level {
 		t.Log("levels may overlap; ok")
 	}
@@ -33,7 +36,7 @@ func TestTopArenaBotsAreStronger(t *testing.T) {
 	avg := func(trophies int) float64 {
 		sum, n := 0, 0
 		for seed := int64(1); seed <= 40; seed++ {
-			for _, c := range Generate(seed, trophies, cat).Lineup.Cards {
+			for _, c := range Generate(seed, trophies, cat, Limits{}).Lineup.Cards {
 				if c.Level > engine.LevelCap(c.Rarity) {
 					t.Fatalf("bot card %s level %d above its %s cap", c.Name, c.Level, c.Rarity)
 				}
@@ -50,7 +53,7 @@ func TestTopArenaBotsAreStronger(t *testing.T) {
 }
 
 func TestBotCardsUseNewGrowth(t *testing.T) {
-	for _, c := range Generate(1, 6000, seedcatalog.All()).Lineup.Cards {
+	for _, c := range Generate(1, 6000, seedcatalog.All(), Limits{}).Lineup.Cards {
 		if c.Growth != engine.GrowthGap {
 			t.Errorf("%s has growth %d, want %d", c.Name, c.Growth, engine.GrowthGap)
 		}
@@ -64,7 +67,7 @@ func TestBotsGetStrongerEveryArena(t *testing.T) {
 	for _, a := range trophy.Arenas {
 		sum, n := 0, 0
 		for seed := int64(1); seed <= 400; seed++ {
-			for _, c := range Generate(seed, a.MinTrophy+100, cat).Lineup.Cards {
+			for _, c := range Generate(seed, a.MinTrophy+100, cat, Limits{}).Lineup.Cards {
 				sum += engine.Overall(c)
 				n++
 			}
@@ -105,7 +108,7 @@ func TestBotsPickForThePitch(t *testing.T) {
 	for pitch, seeds := range seedsOn(2000) {
 		n := 0
 		for _, seed := range seeds {
-			for _, c := range Generate(seed, 1000, cat).Lineup.Cards {
+			for _, c := range Generate(seed, 1000, cat, Limits{}).Lineup.Cards {
 				if (c.Role == engine.RoleBOWL || c.Role == engine.RoleAR) && c.BowlType == engine.BowlSpin {
 					n++
 				}
@@ -132,7 +135,7 @@ func TestBronzeBotsPickLessForThePitch(t *testing.T) {
 	cat, seeds := seedcatalog.All(), seedsOn(2000)[engine.PitchDusty]
 	n := 0
 	for _, seed := range seeds {
-		for _, c := range Generate(seed, 100, cat).Lineup.Cards {
+		for _, c := range Generate(seed, 100, cat, Limits{}).Lineup.Cards {
 			if bowls(c.Role) && c.BowlType == engine.BowlSpin {
 				n++
 			}
@@ -147,7 +150,7 @@ func TestBotsNeverRepeat(t *testing.T) {
 	cat := seedcatalog.All()
 	for _, a := range trophy.Arenas {
 		for seed := int64(1); seed <= 2000; seed++ {
-			d := Generate(seed, a.MinTrophy+100, cat)
+			d := Generate(seed, a.MinTrophy+100, cat, Limits{})
 			names := map[string]bool{}
 			for _, c := range d.Lineup.Cards {
 				names[c.PlayerID] = true
@@ -167,7 +170,7 @@ func TestBotCardsHavePaths(t *testing.T) {
 	cat := seedcatalog.All()
 	seen := map[string]int{}
 	for seed := int64(1); seed <= 500; seed++ {
-		for _, c := range Generate(seed, 1000, cat).Lineup.Cards {
+		for _, c := range Generate(seed, 1000, cat, Limits{}).Lineup.Cards {
 			if _, ok := engine.PathFor(c.Role, c.Path); !ok {
 				t.Fatalf("seed %d: %s (%s) has the path %q", seed, c.Name, c.Role, c.Path)
 			}
@@ -184,10 +187,91 @@ func TestBotCardsHavePaths(t *testing.T) {
 // A match's bot can be made again from its seed, so it must come out the same.
 func TestBotPathsFollowTheSeed(t *testing.T) {
 	cat := seedcatalog.All()
-	a, b := Generate(7, 1000, cat).Lineup.Cards, Generate(7, 1000, cat).Lineup.Cards
+	a, b := Generate(7, 1000, cat, Limits{}).Lineup.Cards, Generate(7, 1000, cat, Limits{}).Lineup.Cards
 	for i := range a {
 		if a[i].PlayerID != b[i].PlayerID || a[i].Path != b[i].Path {
 			t.Errorf("%s on %q became %s on %q", a[i].Name, a[i].Path, b[i].Name, b[i].Path)
+		}
+	}
+}
+
+// teamsOf describes the first n bots of every arena, without the card IDs, which
+// are random.
+func teamsOf(n int64, l Limits) string {
+	cat := seedcatalog.All()
+	var b strings.Builder
+	for _, a := range trophy.Arenas {
+		for seed := int64(1); seed <= n; seed++ {
+			d := Generate(seed, a.MinTrophy+100, cat, l)
+			name := map[string]string{}
+			fmt.Fprintln(&b, d.Profile.Name, d.Profile.Trophies)
+			for _, c := range d.Lineup.Cards {
+				name[c.ID] = c.PlayerID
+				fmt.Fprintln(&b, c.PlayerID, c.Rarity, c.Level, c.Path, c.Attrs)
+			}
+			for _, id := range append(append([]string{d.Lineup.CaptainID}, d.Lineup.BattingOrder...), d.Lineup.BowlingPlan...) {
+				fmt.Fprint(&b, name[id], " ")
+			}
+		}
+	}
+	return b.String()
+}
+
+// Outside the first weeks of a season bots are as they were before there were
+// seasons. Only a deliberate change to bots or cricketers may change the checksum.
+func TestBotsUnchangedWithoutLimits(t *testing.T) {
+	const want = "cce1c49937d01d54487cf10fae688899de57579316aeee8394eed537e28c5d2e"
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(teamsOf(500, Limits{})))); got != want {
+		t.Errorf("the bots have changed: checksum %s, want %s", got, want)
+	}
+}
+
+func TestBotsFollowTheWeek(t *testing.T) {
+	cat := seedcatalog.All()
+	for _, a := range trophy.Arenas {
+		for _, l := range []Limits{{4, 2}, {6, 2}, {8, 2}, {4, 1}} {
+			top, most := 0, 0
+			for seed := int64(1); seed <= 1000; seed++ {
+				d := Generate(seed, a.MinTrophy+100, cat, l)
+				names, legends := map[string]bool{}, 0
+				for _, c := range d.Lineup.Cards {
+					names[c.PlayerID] = true
+					if c.Rarity == engine.RarityLegend {
+						legends++
+					}
+					if c.Rarity != engine.RarityLegend && !rarityOK(c.Rarity, a.Name) {
+						t.Fatalf("%s, seed %d: a %s card", a.Name, seed, c.Rarity)
+					}
+					top = max(top, c.Level)
+				}
+				most = max(most, legends)
+				if len(names) != 7 {
+					t.Fatalf("%s, seed %d: %d different cricketers, want 7", a.Name, seed, len(names))
+				}
+				if err := engine.ValidateLineup(d.Lineup); err != nil {
+					t.Fatalf("%s, seed %d: %v", a.Name, seed, err)
+				}
+			}
+			if top > l.Level || most > l.Legends {
+				t.Errorf("%s, limits %+v: level %d and %d Legends", a.Name, l, top, most)
+			}
+			if rarityOK(engine.RarityLegend, a.Name) && most < l.Legends {
+				t.Errorf("%s, limits %+v: never more than %d Legends", a.Name, l, most)
+			}
+		}
+	}
+}
+
+// Limits change a card's level and swap Legends that are too many. They must not
+// change who else is in the team.
+func TestLimitsKeepTheTeam(t *testing.T) {
+	cat := seedcatalog.All()
+	for seed := int64(1); seed <= 300; seed++ {
+		free, week := Generate(seed, 100, cat, Limits{}).Lineup.Cards, Generate(seed, 100, cat, Limits{Level: 1, Legends: 2}).Lineup.Cards
+		for i := range free { // Bronze arena: no Legends
+			if free[i].PlayerID != week[i].PlayerID || free[i].Path != week[i].Path || week[i].Level != 1 {
+				t.Fatalf("seed %d: %s on %q became %s on %q, level %d", seed, free[i].Name, free[i].Path, week[i].Name, week[i].Path, week[i].Level)
+			}
 		}
 	}
 }

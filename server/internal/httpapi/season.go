@@ -9,6 +9,16 @@ import (
 	"github.com/sudhanshushekhar/cricket-card-game/internal/match"
 )
 
+// seasonStatus is 409 for a player who has to choose their 14 first, and
+// otherwise the status given.
+func seasonStatus(err error, otherwise int) int {
+	var no *match.SeasonRefusal
+	if errors.As(err, &no) && no.Stale {
+		return 409
+	}
+	return otherwise
+}
+
 // getSeason is all the "Choose your 14" page needs.
 func (s *Server) getSeason(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r)

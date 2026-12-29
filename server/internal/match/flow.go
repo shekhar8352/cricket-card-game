@@ -229,6 +229,15 @@ func (s *Service) trySimulate(ctx context.Context, matchID uuid.UUID) error {
 	if !m.IsBot && m.AwayUserID == nil {
 		return nil
 	}
+	if now, on := s.Store.Season.At(time.Now()); on {
+		// A team locked before the season started has last season's cards. Unlock
+		// it: its player has the usual time to pick another.
+		for _, l := range []*store.LineupRow{homeL, awayL} {
+			if l.UserID != "bot" && l.LockedAt.Before(now.Start) {
+				return s.Store.ClearOldLocks(ctx, m.ID, now.Start)
+			}
+		}
+	}
 	if won, err := s.Store.TransitionStatus(ctx, m.ID, StatusLineup, StatusSimulating); err != nil || !won {
 		return err
 	}

@@ -33,8 +33,15 @@ func pitchRedraws(arena string) int {
 
 func bowls(r engine.Role) bool { return r == engine.RoleBOWL || r == engine.RoleAR }
 
+// Limits keep bots near what players can have in the first weeks of a season.
+// Zero means no limit.
+type Limits struct {
+	Level   int // the highest level of any card
+	Legends int // the most Legends in a team
+}
+
 // Generate makes a bot and its team for the match with this seed.
-func Generate(seed int64, userTrophies int, catalog []engine.Card) Deck {
+func Generate(seed int64, userTrophies int, catalog []engine.Card, limits Limits) Deck {
 	rng := rand.New(rand.NewSource(seed))
 	arena := trophy.ArenaFor(userTrophies)
 	offset := userTrophies + rng.Intn(61) - 30
@@ -57,6 +64,7 @@ func Generate(seed int64, userTrophies int, catalog []engine.Card) Deck {
 	need := []engine.Role{engine.RoleBAT, engine.RoleBAT, engine.RoleBAT, engine.RoleWK, engine.RoleAR, engine.RoleBOWL, engine.RoleBOWL}
 	var picked []engine.Card
 	used := map[string]bool{}
+	legends := 0
 	for _, role := range need {
 		pool := byRole[role]
 		if len(pool) == 0 {
@@ -80,10 +88,27 @@ func Generate(seed int64, userTrophies int, catalog []engine.Card) Deck {
 				c = d
 			}
 		}
+		if c.Rarity == engine.RarityLegend && limits.Legends > 0 && legends == limits.Legends {
+			var others []engine.Card
+			for _, d := range pool {
+				if d.Rarity != engine.RarityLegend && !used[d.PlayerID] {
+					others = append(others, d)
+				}
+			}
+			if len(others) > 0 {
+				c = others[rng.Intn(len(others))]
+			}
+		}
+		if c.Rarity == engine.RarityLegend {
+			legends++
+		}
 		used[c.PlayerID] = true
 		c.ID = uuid.NewString()
 		c.Growth = engine.GrowthGap
 		c.Level = min(levelForArena(arena.Name, rng), engine.LevelCap(c.Rarity)) // same caps as players' cards
+		if limits.Level > 0 {
+			c.Level = min(c.Level, limits.Level)
+		}
 		// ±5% strength jitter, on top of the arena's strength boost.
 		jitter := ArenaBoost(arena.Name) + (rng.Float64()*0.10 - 0.05)
 		c.Attrs = scaleAttrs(c.Attrs, jitter)

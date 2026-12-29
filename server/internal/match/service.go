@@ -35,12 +35,15 @@ type Service struct {
 }
 
 func (s *Service) CreateBotMatch(ctx context.Context, user store.User) (store.MatchRow, error) {
+	if err := s.mustHaveChosen(ctx, user, time.Now()); err != nil {
+		return store.MatchRow{}, err
+	}
 	catalog, err := s.Store.Players(ctx)
 	if err != nil {
 		return store.MatchRow{}, err
 	}
 	seed := time.Now().UnixNano()
-	deck := bot.Generate(seed, user.Trophies, catalog)
+	deck := bot.Generate(seed, user.Trophies, catalog, s.botLimits())
 	prof, _ := json.Marshal(deck.Profile)
 	m, err := s.Store.InsertMatch(ctx, store.MatchRow{
 		HomeUserID: user.ID,
@@ -65,6 +68,9 @@ func (s *Service) CreateBotMatch(ctx context.Context, user store.User) (store.Ma
 }
 
 func (s *Service) CreatePvPMatch(ctx context.Context, user store.User) (store.MatchRow, bool, error) {
+	if err := s.mustHaveChosen(ctx, user, time.Now()); err != nil {
+		return store.MatchRow{}, false, err
+	}
 	band := trophy.Band(user.Trophies)
 	opp, found, err := s.Q.PopOldestOther(ctx, band, user.ID)
 	if err != nil {
@@ -154,24 +160,37 @@ func (s *Service) LockStaleLineup(ctx context.Context, m store.MatchRow) error {
 		if err != nil {
 			return err
 		}
-		req, err := s.DefaultLineup(ctx, u, engine.PitchForSeed(m.Seed))
-		if err != nil {
-			return err
-		}
 		log.Printf("match %s: lineup timed out for %s, using their default", m.ID, u.Username)
-		return s.LockLineup(ctx, u, m.ID, req)
+		return s.lockDefault(ctx, u, m)
 	}
 	return nil
+}
+
+// lockDefault locks a team for a player who isn't there to do it.
+func (s *Service) lockDefault(ctx context.Context, user store.User, m store.MatchRow) error {
+	now := time.Now()
+	cards, err := s.playable(ctx, user, now)
+	if err != nil {
+		return err
+	}
+	req, err := s.defaultLineup(ctx, user, cards, engine.PitchForSeed(m.Seed))
+	if err != nil {
+		return fmt.Errorf("%s can't field a team: %w", user.Username, err)
+	}
+	return s.lock(ctx, user, m.ID, req, cards, now)
 }
 
 // DefaultLineup is the user's saved team and strategy, repaired if need be (see
 // SavedTeam); otherwise their best cards for the pitch with balanced tactics.
 func (s *Service) DefaultLineup(ctx context.Context, user store.User, pitch engine.Pitch) (LineupReq, error) {
-	owned, err := s.Store.CardsForUser(ctx, user.ID)
+	cards, err := s.playable(ctx, user, time.Now())
 	if err != nil {
 		return LineupReq{}, err
 	}
-	all := engineCards(owned)
+	return s.defaultLineup(ctx, user, cards, pitch)
+}
+
+func (s *Service) defaultLineup(ctx context.Context, user store.User, all []engine.Card, pitch engine.Pitch) (LineupReq, error) {
 	if req, _, ok, err := s.savedTeam(ctx, user, all); err != nil || ok {
 		return req, err
 	}
@@ -261,7 +280,7 @@ func (s *Service) FallbackBotIfNeeded(ctx context.Context, m store.MatchRow, use
 	if err != nil {
 		return m, err
 	}
-	deck := bot.Generate(m.Seed, user.Trophies, catalog)
+	deck := bot.Generate(m.Seed, user.Trophies, catalog, s.botLimits())
 	prof, _ := json.Marshal(deck.Profile)
 	m.IsBot = true
 	m.BotProfile = prof
@@ -301,7 +320,23 @@ func (r LineupReq) validatePlans() error {
 	return engine.ValidateBreakCall(engine.BreakCall(r.BowlPlan), "bowl")
 }
 
+// LockLineup locks the team a player has picked for a match.
 func (s *Service) LockLineup(ctx context.Context, user store.User, matchID uuid.UUID, req LineupReq) error {
+	now := time.Now()
+	if err := s.mustHaveChosen(ctx, user, now); err != nil {
+		return err
+	}
+	owned, err := s.Store.CardsForUser(ctx, user.ID)
+	if err != nil {
+		return err
+	}
+	return s.lock(ctx, user, matchID, req, engineCards(owned), now)
+}
+
+// lock locks a team made of the given cards, and starts the match if both sides
+// are ready. at is when it was decided which cards the player can use, so that a
+// season starting meanwhile makes the lock an old one (see trySimulate).
+func (s *Service) lock(ctx context.Context, user store.User, matchID uuid.UUID, req LineupReq, cards []engine.Card, at time.Time) error {
 	m, err := s.Store.MatchByID(ctx, matchID)
 	if err != nil {
 		return err
@@ -312,21 +347,13 @@ func (s *Service) LockLineup(ctx context.Context, user store.User, matchID uuid.
 	if m.HomeUserID != user.ID && (m.AwayUserID == nil || *m.AwayUserID != user.ID) {
 		return fmt.Errorf("not your match")
 	}
-	owned, err := s.Store.CardsForUser(ctx, user.ID)
-	if err != nil {
-		return err
-	}
-	byID := map[string]store.CardRow{}
-	for _, c := range owned {
-		byID[c.ID.String()] = c
-	}
 	var engCards []engine.Card
 	for _, id := range req.CardIDs {
-		c, ok := byID[id]
-		if !ok {
+		c := engine.CardByID(cards, id)
+		if c == nil {
 			return fmt.Errorf("card %s not owned", id)
 		}
-		engCards = append(engCards, c.ToEngine())
+		engCards = append(engCards, *c)
 	}
 	lu := engine.Lineup{
 		UserID: user.ID.String(), Cards: engCards,
@@ -341,13 +368,12 @@ func (s *Service) LockLineup(ctx context.Context, user store.User, matchID uuid.
 	if err := req.validatePlans(); err != nil {
 		return err
 	}
-	now := time.Now()
 	snap, _ := json.Marshal(engCards)
 	if err := s.Store.UpsertLineup(ctx, store.LineupRow{
 		MatchID: matchID, UserID: user.ID.String(),
 		CardIDs: parseIDs(req.CardIDs), BattingOrder: parseIDs(req.BattingOrder),
 		BowlingPlan: parseIDs(req.BowlingPlan),
-		LockedAt:    &now, Snapshot: snap, CaptainID: idPtr(req.CaptainID),
+		LockedAt:    &at, Snapshot: snap, CaptainID: idPtr(req.CaptainID),
 		BatPlan: req.BatPlan, BowlPlan: req.BowlPlan,
 	}); err != nil {
 		return err

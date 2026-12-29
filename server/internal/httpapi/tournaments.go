@@ -32,7 +32,7 @@ func (s *Server) joinAny(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !errors.Is(err, match.ErrRoomNotFound) {
-		status := 500
+		status := seasonStatus(err, 500)
 		if errors.Is(err, match.ErrOwnRoom) || errors.Is(err, match.ErrRoomTaken) {
 			status = 409
 		}

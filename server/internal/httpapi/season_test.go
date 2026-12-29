@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -134,4 +135,38 @@ func TestSeasonEndpointOff(t *testing.T) {
 		}
 	}
 	want(t, "choose", send(t, s, "POST", "/season/choose", me.Token, map[string]any{"season": 1}), 409)
+}
+
+// A player who owes a choice is told so, whichever way they try to play.
+func TestChooseBeforePlaying(t *testing.T) {
+	s := seasonServer(t, time.Now().Add(-time.Hour))
+	name, me := signUp(t, s)
+	_, friend := signUp(t, s) // a new account, which owes nothing
+	r := send(t, s, "POST", "/rooms", friend.Token, nil)
+	want(t, "a new account's room", r, 201)
+	var room map[string]any
+	if err := json.Unmarshal([]byte(r.Body), &room); err != nil {
+		t.Fatal(err)
+	}
+	r = send(t, s, "POST", "/matches", me.Token, map[string]any{"mode": "bot"})
+	want(t, "a new account's bot match", r, 201)
+	var bot map[string]any
+	if err := json.Unmarshal([]byte(r.Body), &bot); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Store.Pool.Exec(context.Background(), `UPDATE users SET created_at = now() - interval '1 year' WHERE username = $1`, name); err != nil {
+		t.Fatal(err)
+	}
+	code := map[string]any{"code": room["roomCode"]}
+	for path, body := range map[string]any{
+		"/matches": map[string]any{"mode": "bot"}, "/rooms": nil, "/rooms/join": code, "/join": code,
+		"/matches/" + bot["id"].(string) + "/lineup": map[string]any{"cardIds": []string{}},
+	} {
+		r := send(t, s, "POST", path, me.Token, body)
+		want(t, path, r, 409)
+		if got := strings.TrimSpace(r.Body); got != "Choose your 14 for Season 1 first" {
+			t.Errorf("%s says %q", path, got)
+		}
+	}
+	want(t, "ranked against a player", send(t, s, "POST", "/matches", me.Token, map[string]any{"mode": "pvp"}), 409)
 }

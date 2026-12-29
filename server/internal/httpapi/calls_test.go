@@ -31,7 +31,7 @@ func overDecisionFrom(t *testing.T, first int64, homeBats bool) (*match.LiveStat
 	t.Helper()
 	cat := seedcatalog.All()
 	for seed := first; seed < first+99; seed++ {
-		home, away := bot.Generate(seed, 1000, cat).Lineup, bot.Generate(seed+7919, 1000, cat).Lineup
+		home, away := bot.Generate(seed, 1000, cat, bot.Limits{}).Lineup, bot.Generate(seed+7919, 1000, cat, bot.Limits{}).Lineup
 		live, _, err := match.NewLive(seed, home, away, "")
 		if err != nil {
 			t.Fatal(err)
@@ -454,7 +454,7 @@ func TestMomentumDTO(t *testing.T) {
 	charged := 0
 	for seed := int64(1); seed <= 12; seed++ {
 		cat := seedcatalog.All()
-		home, away := bot.Generate(seed, 1000, cat).Lineup, bot.Generate(seed+7919, 1000, cat).Lineup
+		home, away := bot.Generate(seed, 1000, cat, bot.Limits{}).Lineup, bot.Generate(seed+7919, 1000, cat, bot.Limits{}).Lineup
 		live, _, err := match.NewLive(seed, home, away, "")
 		if err != nil {
 			t.Fatal(err)

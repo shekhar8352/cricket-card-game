@@ -2,12 +2,18 @@ package match
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"math/rand"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/engine"
+	"github.com/sudhanshushekhar/cricket-card-game/internal/matchmaking"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/season"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/store"
 )
@@ -193,5 +199,422 @@ func TestSeasonMigrationTwice(t *testing.T) {
 	dbExec(t, s, `DELETE FROM users WHERE id = $1`, u.ID)
 	if a, b := count("user_seasons"), count("season_cards"); a != 0 || b != 0 {
 		t.Errorf("%d season records and %d card records outlive their player", a, b)
+	}
+}
+
+// between puts two players in a match that waits for their line-ups.
+func between(t *testing.T, s *Service, ctx context.Context, h, a store.User, mode string, seed int64) uuid.UUID {
+	t.Helper()
+	m, err := s.Store.InsertMatch(ctx, store.MatchRow{HomeUserID: h.ID, AwayUserID: &a.ID, Status: StatusLineup, Mode: mode, Seed: seed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m.ID
+}
+
+// sideOf is a player's line-up in a match, nil if there is none, with its cards.
+func sideOf(t *testing.T, s *Service, ctx context.Context, matchID uuid.UUID, side string) (*store.LineupRow, []engine.Card) {
+	t.Helper()
+	rows, err := s.Store.Lineups(ctx, matchID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range rows {
+		if rows[i].UserID != side {
+			continue
+		}
+		var cs []engine.Card
+		if err := json.Unmarshal(rows[i].Snapshot, &cs); err != nil {
+			t.Fatal(err)
+		}
+		return &rows[i], cs
+	}
+	return nil, nil
+}
+
+func choose(t *testing.T, s *Service, ctx context.Context, u store.User) {
+	t.Helper()
+	if _, err := s.ChooseSquad(ctx, u, nextChoice(t, s, ctx, u, 1, nil), false); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMustChooseFirst(t *testing.T) {
+	off, ctx := testService(t)
+	s := during(off, 1, 1)
+	u, chosen, kept, rest := club(t, s, ctx)
+	friend := newPlayer(t, s, ctx) // a new account, which owes nothing
+	room, err := s.CreateRoom(ctx, friend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seven, err := off.DefaultLineup(ctx, u, engine.PitchBalanced)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiting := between(t, s, ctx, friend, u, ModeRanked, 1)
+	tries := map[string]func(*Service) error{
+		"a bot match":    func(s *Service) error { _, err := s.CreateBotMatch(ctx, u); return err },
+		"a ranked match": func(s *Service) error { _, _, err := s.CreatePvPMatch(ctx, u); return err },
+		"opening a room": func(s *Service) error { _, err := s.CreateRoom(ctx, u); return err },
+		"joining a room": func(s *Service) error { _, err := s.JoinRoom(ctx, u, *room.RoomCode); return err },
+		"locking a team": func(s *Service) error { return s.LockLineup(ctx, u, waiting, seven) },
+	}
+	refusedIn := func(s *Service, what, want string) {
+		t.Helper()
+		var no *SeasonRefusal
+		if err := tries[what](s); !errors.As(err, &no) || !no.Stale || no.Msg != want {
+			t.Errorf("%s: %v, want %q", what, err, want)
+		}
+	}
+	for what := range tries {
+		refusedIn(s, what, "Choose your 14 for Season 1 first")
+	}
+	refusedIn(during(off, 2, 5), "a bot match", "Choose your 14 for Season 2 first")
+	if n := count(t, s, `SELECT count(*) FROM matches WHERE home_user_id = $1`, u.ID); n != 0 {
+		t.Errorf("%d matches were made", n)
+	}
+	if got := reload(t, s, room.ID); got.Status != StatusWaitingRoom || got.AwayUserID != nil {
+		t.Errorf("the room is %s with %v in it", got.Status, got.AwayUserID)
+	}
+	if row, _ := sideOf(t, s, ctx, waiting, u.ID.String()); row != nil {
+		t.Error("a team was locked")
+	}
+
+	if _, err := s.ChooseSquad(ctx, u, choice(1, chosen, kept, rest), false); err != nil {
+		t.Fatal(err)
+	}
+	if seven, err = s.DefaultLineup(ctx, u, engine.PitchBalanced); err != nil {
+		t.Fatal(err)
+	}
+	for _, what := range []string{"a bot match", "opening a room", "joining a room", "locking a team"} { // no queue in this test
+		if err := tries[what](s); err != nil {
+			t.Errorf("%s after choosing: %v", what, err)
+		}
+	}
+	// An invite opened again still leads to a match the player is already in.
+	if _, err := during(off, 2, 1).JoinRoom(ctx, u, *room.RoomCode); err != nil {
+		t.Errorf("going back to a match: %v", err)
+	}
+}
+
+// A match has to go on without a player who is away as the season starts. Their
+// team is worked out for that match alone.
+func TestAbsentPlayerLosesNothing(t *testing.T) {
+	s, ctx := testService(t)
+	s = during(s, 1, 1)
+	u, chosen, kept, rest := club(t, s, ctx)
+	// Their saved team has cards that don't make the 14.
+	seven := []string{chosen[0], chosen[1], rest[0], chosen[5], chosen[7], chosen[10], rest[4]}
+	if err := s.Store.SaveSquad(ctx, u.ID, store.SquadRow{CardIDs: parseIDs(seven), BattingOrder: parseIDs(seven),
+		BowlingPlan: parseIDs([]string{seven[5], seven[6], seven[5], seven[4], seven[6]}), CaptainID: idPtr(seven[0])}); err != nil {
+		t.Fatal(err)
+	}
+	before, squad := everything(t, s, u), mustJSON(must(s.Store.Squad(ctx, u.ID)))
+	id := between(t, s, ctx, newPlayer(t, s, ctx), u, ModeTournament, 5)
+	if err := s.AutoPlay(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if m := reload(t, s, id); m.Status != StatusComplete {
+		t.Errorf("the match stopped at %s", m.Status)
+	}
+	_, team := sideOf(t, s, ctx, id, u.ID.String())
+	if err := oneOfEach(team); err != nil || len(team) != 7 {
+		t.Errorf("%d cards, %v", len(team), err)
+	}
+	want := nextChoice(t, s, ctx, u, 1, nil)
+	trained := 0
+	for _, c := range team {
+		if !slices.Contains(want.CardIDs, c.ID) {
+			t.Errorf("%s played, but isn't one of their 14", c.Name)
+		}
+		if slices.Contains(want.KeepIDs, c.ID) {
+			trained++
+			if c.Level != 6 || c.Path == "" {
+				t.Errorf("%s stays trained, but played at level %d on %q", c.Name, c.Level, c.Path)
+			}
+		} else if c.Level != 1 || c.XP != 0 || c.Path != "" {
+			t.Errorf("%s played at level %d, %d XP, on %q", c.Name, c.Level, c.XP, c.Path)
+		}
+	}
+	if slices.Sort(kept); trained != 2 || !slices.Equal(kept, slices.Sorted(slices.Values(want.KeepIDs))) {
+		t.Errorf("%d trained cards played, want both", trained)
+	}
+	if everything(t, s, u) != before || string(mustJSON(must(s.Store.Squad(ctx, u.ID)))) != string(squad) {
+		t.Error("something of theirs changed")
+	}
+	if !owes(t, s, ctx, u) {
+		t.Error("the player no longer has to choose")
+	}
+}
+
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
+}
+
+// The same for a player who can't field seven without the free Bronze cards.
+func TestAbsentPlayerWithOnlyLegends(t *testing.T) {
+	s, ctx := testService(t)
+	s = during(s, 1, 1)
+	u := onlyLegends(t, s, ctx)
+	had := count(t, s, `SELECT count(*) FROM cards WHERE user_id = $1 AND rarity = 'Legend'`, u.ID)
+	id := between(t, s, ctx, u, newPlayer(t, s, ctx), ModeTournament, 5)
+	if err := s.AutoPlay(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if m := reload(t, s, id); m.Status != StatusComplete {
+		t.Errorf("the match stopped at %s", m.Status)
+	}
+	_, team := sideOf(t, s, ctx, id, u.ID.String())
+	legends := 0
+	for _, c := range team {
+		if c.Rarity == engine.RarityLegend {
+			legends++
+		}
+	}
+	if len(team) != 7 || legends > 2 {
+		t.Errorf("they fielded %d cards, %d of them Legends", len(team), legends)
+	}
+	if n := count(t, s, `SELECT count(*) FROM cards WHERE user_id = $1 AND rarity = 'Legend'`, u.ID); n != had {
+		t.Errorf("%d Legends left of %d", n, had)
+	}
+}
+
+// Two players, one of whom locked in with last season's cards.
+func TestOldLockDoesNotCount(t *testing.T) {
+	off, ctx := testService(t)
+	s := during(off, 1, 1)
+	for _, x := range []struct {
+		name         string
+		chosen, away bool
+	}{{"home, has chosen", true, false}, {"away, is absent", false, true}} {
+		t.Run(x.name, func(t *testing.T) {
+			old, _, _, _ := club(t, s, ctx)
+			fresh := newPlayer(t, s, ctx)
+			h, a := old, fresh
+			if x.away {
+				h, a = fresh, old
+			}
+			id := between(t, s, ctx, h, a, ModeRanked, 3)
+			// Their cards were read before the season started, an hour ago.
+			long := time.Now().Add(-2 * time.Hour)
+			cards, err := off.playable(ctx, old, long)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req, err := off.defaultLineup(ctx, old, cards, engine.PitchBalanced)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.lock(ctx, old, id, req, cards, long); err != nil {
+				t.Fatal(err)
+			}
+			if x.chosen {
+				choose(t, s, ctx, old)
+			}
+			lockDefault(t, s, ctx, fresh, id)
+			if m := reload(t, s, id); m.Status != StatusLineup {
+				t.Fatalf("the match is %s, want it waiting", m.Status)
+			}
+			mine, _ := sideOf(t, s, ctx, id, old.ID.String())
+			theirs, _ := sideOf(t, s, ctx, id, fresh.ID.String())
+			if mine.LockedAt != nil || theirs.LockedAt == nil {
+				t.Fatalf("locked at %v and %v, want only the new team locked", mine.LockedAt, theirs.LockedAt)
+			}
+			d := LineupDeadline(reload(t, s, id), []store.LineupRow{*mine, *theirs}, old.ID)
+			if d == nil || time.Until(*d) < LineupGrace-time.Minute {
+				t.Errorf("the deadline is %v, want the usual three minutes", d)
+			}
+			if err := s.LockStaleLineup(ctx, reload(t, s, id)); err != nil {
+				t.Fatal(err)
+			}
+			if m := reload(t, s, id); m.Status != StatusLineup {
+				t.Fatalf("the match is %s before the three minutes are up", m.Status)
+			}
+			dbExec(t, s, `UPDATE match_lineups SET locked_at = now() - interval '4 minutes' WHERE match_id = $1 AND user_id = $2`, id, fresh.ID.String())
+			if err := s.LockStaleLineup(ctx, reload(t, s, id)); err != nil {
+				t.Fatal(err)
+			}
+			if m := reload(t, s, id); m.Status != StatusAwaitingCall {
+				t.Fatalf("the match is %s, want it started", m.Status)
+			}
+			_, team := sideOf(t, s, ctx, id, old.ID.String())
+			trained := 0
+			for _, c := range team {
+				if c.Level > 1 {
+					trained++
+				}
+			}
+			if len(team) != 7 || trained > 2 {
+				t.Errorf("%d cards, %d of them trained, want 7 with at most 2", len(team), trained)
+			}
+		})
+	}
+}
+
+// A match under way when the season starts keeps its teams and pays, whether its
+// players choose while it is on or afterwards.
+func TestMatchAcrossTheStartFinishes(t *testing.T) {
+	off, ctx := testService(t)
+	s := during(off, 1, 1)
+	for _, chooseFirst := range []bool{true, false} {
+		h, _, _, _ := club(t, s, ctx)
+		a, _, _, _ := club(t, s, ctx)
+		id := between(t, s, ctx, h, a, ModeRanked, 7)
+		lockDefault(t, off, ctx, h, id)
+		lockDefault(t, off, ctx, a, id)
+		if m := reload(t, s, id); m.Status != StatusAwaitingCall {
+			t.Fatalf("the match is %s, want it under way", m.Status)
+		}
+		// Season 1 starts now.
+		if chooseFirst {
+			choose(t, s, ctx, h)
+			choose(t, s, ctx, a)
+		}
+		var teams []string
+		for _, u := range []store.User{h, a} {
+			_, cs := sideOf(t, s, ctx, id, u.ID.String())
+			teams = append(teams, string(mustJSON(cs)))
+		}
+		if err := s.AutoPlay(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		m := reload(t, s, id)
+		if m.Status != StatusComplete || m.WinnerUserID == nil {
+			t.Fatalf("the match is %s, won by %v", m.Status, m.WinnerUserID)
+		}
+		for i, u := range []store.User{h, a} {
+			if _, cs := sideOf(t, s, ctx, id, u.ID.String()); string(mustJSON(cs)) != teams[i] {
+				t.Error("a team changed during the match")
+			}
+			n, xp, saved := 20, 700, 0 // a club's cards and training XP
+			if chooseFirst {
+				n = 14
+				xp = count(t, s, `SELECT credit FROM user_seasons WHERE user_id = $1`, u.ID)
+			}
+			if *m.WinnerUserID == u.ID {
+				n, xp = n+1, xp+150
+			}
+			if got := count(t, s, `SELECT count(*) FROM cards WHERE user_id = $1`, u.ID); got < n || got > n+1 { // an arena's first visit adds a card
+				t.Errorf("choosing first %v: %d cards, want %d", chooseFirst, got, n)
+			}
+			if got := count(t, s, `SELECT training_xp FROM users WHERE id = $1`, u.ID); got != xp {
+				t.Errorf("choosing first %v: %d training XP, want %d", chooseFirst, got, xp)
+			}
+			if saved = count(t, s, `SELECT count(*) FROM card_ratings WHERE match_id = $1 AND user_id = $2`, id, u.ID); saved == 0 || !chooseFirst && saved != 7 {
+				t.Errorf("choosing first %v: %d cards earned XP", chooseFirst, saved)
+			}
+			if !chooseFirst {
+				choose(t, s, ctx, u)
+			}
+			if owes(t, s, ctx, u) {
+				t.Error("the player still has to choose")
+			}
+		}
+	}
+}
+
+func TestStaleBotMatchIsCancelled(t *testing.T) {
+	off, ctx := testService(t)
+	s := during(off, 1, 1)
+	u, _, _, _ := club(t, s, ctx)
+	playing := botMatchAtCall(t, off, ctx, u)
+	waiting, err := off.CreateBotMatch(ctx, u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	choose(t, s, ctx, u)
+	req, err := s.DefaultLineup(ctx, u, engine.PitchBalanced)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.LockLineup(ctx, u, waiting.ID, req); err == nil {
+		t.Error("the cancelled match took a team")
+	}
+	ms, err := s.Store.MatchesForUser(ctx, u.ID, 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ms) != 1 || ms[0].ID != playing.ID || ms[0].Status != StatusAwaitingCall {
+		t.Errorf("the player's matches: %+v, want only the one being played", ms)
+	}
+}
+
+func TestBotMatchesFollowTheWeek(t *testing.T) {
+	off, ctx := testService(t)
+	u := newPlayer(t, off, ctx)
+	u.Trophies = 6000 // Hall of Fame: bots at level 8 or more, often with many Legends
+	for week, limit := range map[int]int{0: 10, 1: 4, 2: 6, 3: 8, 4: 10} {
+		s := off
+		if week > 0 {
+			s = during(off, 1, week)
+		}
+		top, most := 0, 0
+		for range 100 { // without limits, one bot in four has three Legends or more
+			m, err := s.CreateBotMatch(ctx, u)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, team := sideOf(t, s, ctx, m.ID, "bot")
+			legends := 0
+			for _, c := range team {
+				top = max(top, c.Level)
+				if c.Rarity == engine.RarityLegend {
+					legends++
+				}
+			}
+			most = max(most, legends)
+		}
+		limited := week >= 1 && week <= 3
+		if top != limit || limited != (most <= 2) {
+			t.Errorf("week %d: up to level %d and %d Legends, want level %d, no more than 2 Legends: %v", week, top, most, limit, limited)
+		}
+	}
+}
+
+// longWait stands in for Redis: whoever asks has queued for a minute, alone.
+type longWait struct{}
+
+func (longWait) DialHook(next redis.DialHook) redis.DialHook { return next }
+func (longWait) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return next
+}
+func (longWait) ProcessHook(redis.ProcessHook) redis.ProcessHook {
+	return func(_ context.Context, cmd redis.Cmder) error {
+		if c, ok := cmd.(*redis.FloatCmd); ok { // ZSCORE: when they joined
+			c.SetVal(float64(time.Now().Add(-time.Minute).Unix()))
+		}
+		return nil
+	}
+}
+
+// The bot that steps in when nobody joins follows the week too.
+func TestQueueBotFollowsTheWeek(t *testing.T) {
+	off, ctx := testService(t)
+	u := newPlayer(t, off, ctx)
+	u.Trophies = 6000
+	r := redis.NewClient(&redis.Options{})
+	r.AddHook(longWait{})
+	s := during(off, 1, 1)
+	s.Q = matchmaking.New(r)
+	top := 0
+	for range 40 {
+		m, err := s.Store.InsertMatch(ctx, store.MatchRow{HomeUserID: u.ID, Status: StatusMatching, Seed: rand.Int63()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m, err = s.FallbackBotIfNeeded(ctx, m, u); err != nil || !m.IsBot {
+			t.Fatalf("no bot after a minute: %+v, %v", m, err)
+		}
+		_, team := sideOf(t, s, ctx, m.ID, "bot")
+		for _, c := range team {
+			top = max(top, c.Level)
+		}
+	}
+	if top != 4 {
+		t.Errorf("queue bots reach level %d in week 1, want 4", top)
 	}
 }

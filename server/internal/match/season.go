@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/sudhanshushekhar/cricket-card-game/internal/bot"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/engine"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/season"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/store"
@@ -100,6 +101,59 @@ func (s *Service) owesAt(ctx context.Context, user store.User, t time.Time) (sea
 	}
 	last, err := s.Store.LastSeason(ctx, user.ID)
 	return now, store.OwesSeason(now, user.CreatedAt, last), err
+}
+
+// mustHaveChosen refuses a player who has to choose their 14 before they can play.
+func (s *Service) mustHaveChosen(ctx context.Context, user store.User, t time.Time) error {
+	now, owes, err := s.owesAt(ctx, user, t)
+	if err == nil && owes {
+		return stale("Choose your 14 for Season %d first", now.Number)
+	}
+	return err
+}
+
+// playable is the cards a player can field at t. For one who still has to choose
+// their 14, that is the suggested 14 as the reset would leave it. It is worked
+// out for this team alone: none of their cards change.
+func (s *Service) playable(ctx context.Context, user store.User, t time.Time) ([]engine.Card, error) {
+	now, owes, err := s.owesAt(ctx, user, t)
+	if err != nil {
+		return nil, err
+	}
+	if owes {
+		if err := s.ensureSeven(ctx, user); err != nil {
+			return nil, err
+		}
+	}
+	rows, err := s.Store.CardsForUser(ctx, user.ID)
+	if err != nil || !owes {
+		return engineCards(rows), err
+	}
+	owned := engineCards(rows)
+	chosen, kept, ok := season.AutoPick(owned, barredCards(rows, now.Number))
+	if !ok {
+		return nil, errors.New("not enough cards to field a team")
+	}
+	var out []engine.Card
+	for _, c := range owned {
+		if !slices.Contains(chosen, c.ID) {
+			continue
+		}
+		if !slices.Contains(kept, c.ID) {
+			c.Level, c.XP, c.Path = 1, 0, ""
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+// botLimits hold bots back in the weeks when players' cards are held back.
+func (s *Service) botLimits() bot.Limits {
+	now, on := s.Store.Season.At(time.Now())
+	if _, _, limited := now.NextLimit(); on && limited {
+		return bot.Limits{Level: now.LevelLimit(), Legends: season.RarityPlaces[0].Total}
+	}
+	return bot.Limits{}
 }
 
 // SeasonState is the season, the next one, and whether the player owes a choice.
