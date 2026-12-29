@@ -5,6 +5,8 @@ import { Button } from '../components/ui/button'
 import { EmptyState, Panel } from '../components/ui/chrome'
 import { RankPanel } from '../components/trophy/RankPanel'
 import { PlayerCard } from '../components/card/PlayerCard'
+import { SeasonPanel } from '../components/season/SeasonPanel'
+import { useSeasonGate } from '../components/season/useSeasonGate'
 import { matchPath, statusLabel } from '../lib/labels'
 import { ratingsNoticeDue, skipRatingsNotice } from '../lib/ratingsNotice'
 import { useUI } from '../store/ui'
@@ -13,6 +15,7 @@ import { Flame, Handshake, KeyRound, ListOrdered, Play, Star, Swords, Trophy, Us
 
 export function HomePage() {
   const nav = useNavigate()
+  const choosing = useSeasonGate()
   const me = useQuery({ queryKey: ['me'], queryFn: api.me })
   const cards = useQuery({ queryKey: ['cards'], queryFn: api.cards })
   const hist = useQuery({ queryKey: ['matches'], queryFn: api.matches })
@@ -41,6 +44,7 @@ export function HomePage() {
       const m = await api.createMatch(mode)
       nav(`/match/${m.id}/lineup`)
     } catch (e) {
+      if (await choosing(e)) return
       setErr((e as Error).message)
       setBusy(null)
     }
@@ -63,6 +67,8 @@ export function HomePage() {
           </div>
         </Panel>
       )}
+
+      <SeasonPanel season={me.data?.season} />
 
       {me.data?.hasRecoveryCode === false && (
         <Panel className="flex flex-wrap items-center gap-x-4 gap-y-3">

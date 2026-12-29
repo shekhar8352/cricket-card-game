@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/sudhanshushekhar/cricket-card-game/internal/bot"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/cards"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/engine"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/match"
+	"github.com/sudhanshushekhar/cricket-card-game/internal/season"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/trophy"
 )
 
@@ -16,6 +18,28 @@ var (
 	matrixOnce sync.Once
 	matrix     []engine.MatrixCell
 )
+
+// seasonRules is the season part of the rules page: null until one is announced.
+func seasonRules(c season.Calendar) any {
+	dates := match.SeasonDates(c, time.Now())
+	if dates.Now == nil && dates.Next == nil {
+		return nil
+	}
+	roles := map[engine.Role]int{}
+	for _, p := range season.RolePlaces {
+		roles[p.Role] = p.Count
+	}
+	rarities := map[engine.Rarity]int{}
+	before := 0
+	for _, p := range season.RarityPlaces { // running totals
+		rarities[p.Rarity], before = p.Total-before, p.Total
+	}
+	return map[string]any{
+		"now": dates.Now, "next": dates.Next, "weeks": season.Weeks, "size": season.Size, "weekLimits": season.WeekLimits,
+		"rolePlaces": roles, "rarityPlaces": rarities, "botLegends": season.RarityPlaces[0].Total,
+		"creditShare": season.CreditShare, "creditMax": season.CreditMax,
+	}
+}
 
 // engineModel publishes the numbers the simulation actually uses, so the
 // "How matches work" page can never drift from the engine.
@@ -119,6 +143,7 @@ func (s *Server) engineModel(w http.ResponseWriter, r *http.Request) {
 			"sacrificeXP":   sacrificeXP,
 			"maxSacrifices": match.MaxSacrifices,
 		},
+		"season":        seasonRules(s.Store.Season),
 		"ratings":       engine.Ratings,
 		"captain":       engine.Captain,
 		"masterstrokes": engine.Masterstrokes,

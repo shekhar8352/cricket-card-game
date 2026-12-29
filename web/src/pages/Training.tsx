@@ -7,14 +7,17 @@ import { PlayerCard } from '../components/card/PlayerCard'
 import { PlayerAvatar } from '../components/card/PlayerAvatar'
 import { ConfirmSheet } from '../components/training/ConfirmSheet'
 import { PathPanel, Step } from '../components/training/PathPicker'
+import { CHOICE_KEY, usePlanned14 } from '../components/season/seasonChoice'
+import { SeasonNote } from '../components/season/SeasonPanel'
 import { Button } from '../components/ui/button'
 import { EmptyState, PageHeader, Panel } from '../components/ui/chrome'
 import { shortName } from '../lib/cardStats'
 import { cn } from '../lib/cn'
 import { ROLE_LABEL } from '../lib/labels'
 import { pathOf, pathsFor, skillChanges } from '../lib/paths'
-import { applyXP, byFodderValue, roleFit, capOf, isPrecious, nextLevelXP, sacXP, sliderSteps, smartPick, stepXP, teamCards, xpNeeded, xpToCap, type Progression } from '../lib/training'
-import type { PlayerCard as Card } from '../types/engine'
+import { applyXP, byFodderValue, roleFit, capOf, isHeld, isPrecious, limitOf, nextLevelXP, sacXP, sliderSteps, smartPick, sparePool, stepXP, teamCards, xpNeeded, xpToCap, type Progression } from '../lib/training'
+import { weekday } from '../lib/season'
+import type { PlayerCard as Card, SeasonState } from '../types/engine'
 
 type Done = { name: string; from: number; to: number; ovFrom: number; ovTo: number; xp: number; maxed: boolean }
 
@@ -34,32 +37,30 @@ export function TrainingPage() {
   const inSquad = useMemo(() => new Set(squad.data?.cardIds ?? []), [squad.data])
   const prog = model.data?.progression
   const balance = me.data?.trainingXp // undefined until it loads
+  const season = me.data?.season
+  const planned = usePlanned14(season, !!me.data)
   const t = all.find((c) => c.id === target)
 
-  if (t) return <Workbench key={t.id} target={t} all={all} inSquad={inSquad} prog={prog} balance={balance} onBack={() => setTarget('')} />
-  return <TargetPicker all={all} loading={cards.isPending} inSquad={inSquad} prog={prog} balance={balance} onPick={setTarget} />
-}
-
-/** Spare cards quick picks could use on a target: not itself, not needed for the team, not precious. */
-function sparePool(all: Card[], target: Card, team: Set<string>) {
-  return all.filter((c) => c.id !== target.id && !team.has(c.id) && !isPrecious(c))
+  if (t) return <Workbench key={t.id} target={t} all={all} inSquad={inSquad} prog={prog} balance={balance} season={season} planned={planned} onBack={() => setTarget('')} />
+  return <TargetPicker all={all} loading={cards.isPending} inSquad={inSquad} prog={prog} balance={balance} season={season} planned={planned} onPick={setTarget} />
 }
 
 // ─── Step 1: who to train ──────────────────────────────────────────────────
 
-function TargetPicker({ all, loading, inSquad, prog, balance = 0, onPick }: { all: Card[]; loading: boolean; inSquad: Set<string>; prog?: Progression; balance?: number; onPick: (id: string) => void }) {
+function TargetPicker({ all, loading, inSquad, prog, balance = 0, season, planned, onPick }: { all: Card[]; loading: boolean; inSquad: Set<string>; prog?: Progression; balance?: number; season?: SeasonState; planned?: Set<string>; onPick: (id: string) => void }) {
   const [showAll, setShowAll] = useState(false)
   const rows = useMemo(() => {
     const team = teamCards(all, inSquad)
     return all.map((c) => {
       const maxed = c.level >= capOf(c, prog)
-      const pool = maxed ? [] : sparePool(all, c, team)
+      const held = isHeld(c, prog) // by this week's limit
+      const pool = maxed || !planned ? [] : sparePool(all, c, team, planned)
       const fuel = balance + pool.reduce((s, x) => s + sacXP(x, c, prog), 0)
-      const ready = !maxed && fuel > 0 && fuel >= xpNeeded(c, c.level + 1, prog)
+      const ready = !maxed && !held && fuel > 0 && fuel >= xpNeeded(c, c.level + 1, prog)
       const copies = pool.filter((x) => x.playerId === c.playerId).length
-      return { c, maxed, ready, copies, squad: inSquad.has(c.id) }
+      return { c, maxed, held, ready, copies, squad: inSquad.has(c.id) }
     })
-  }, [all, inSquad, prog, balance])
+  }, [all, inSquad, prog, balance, planned])
   const rank = (r: (typeof rows)[number]) => (r.maxed ? 2 : r.ready ? 0 : 1)
   const sortRows = (list: typeof rows) => list.sort((a, b) => rank(a) - rank(b) || b.c.overall - a.c.overall)
   const squadRows = sortRows(rows.filter((r) => r.squad))
@@ -69,14 +70,15 @@ function TargetPicker({ all, loading, inSquad, prog, balance = 0, onPick }: { al
 
   const grid = (list: typeof rows) => (
     <div className="grid grid-cols-4 sm:grid-cols-5 lg:grid-cols-7 gap-x-2 gap-y-3 sm:gap-3">
-      {list.map(({ c, maxed, ready, copies }) => (
+      {list.map(({ c, maxed, held, ready, copies }) => (
         <div key={c.id} className="relative">
           <PlayerCard card={c} size="sm" className="w-full max-w-none" status={maxed ? 'Max level' : undefined} onClick={() => onPick(c.id)} />
           <span className="mt-1 flex flex-wrap justify-center gap-1 min-h-5">
             {ready && <Chip tone="good"><Zap size={11} aria-hidden /> Ready</Chip>}
+            {held && <Chip>Week’s limit</Chip>}
             {copies > 0 && <Chip tone="cta">{copies}× copy</Chip>}
             {maxed && pathsFor(c.role, prog).length > 0 && !pathOf(c, prog) && <Chip tone="cta">Pick a path</Chip>}
-            {!maxed && !ready && !copies && <Chip>Lv {c.level}/{capOf(c, prog)}</Chip>}
+            {!maxed && !held && !ready && !copies && <Chip>Lv {c.level}/{capOf(c, prog)}</Chip>}
           </span>
         </div>
       ))}
@@ -95,6 +97,7 @@ function TargetPicker({ all, loading, inSquad, prog, balance = 0, onPick }: { al
         }
         action={balance > 0 && <p className="inline-flex items-center gap-1.5 rounded-full bg-cta/15 px-3 py-1.5 text-sm font-semibold"><Zap size={16} className="text-cta" aria-hidden /> {balance} training XP to spend</p>}
       />
+      <SeasonNote season={season} limits />
       {all.length === 0 && !loading ? (
         <EmptyState title="No cards to train" body="Earn cards from matches, then come back to level them up." />
       ) : (
@@ -134,7 +137,7 @@ function Chip({ tone, children }: { tone?: 'good' | 'cta' | 'warn'; children: Re
 
 // ─── Step 2: the workbench ────────────────────────────────────────────────
 
-function Workbench({ target: t, all, inSquad, prog, balance, onBack }: { target: Card; all: Card[]; inSquad: Set<string>; prog?: Progression; balance?: number; onBack: () => void }) {
+function Workbench({ target: t, all, inSquad, prog, balance, season, planned, onBack }: { target: Card; all: Card[]; inSquad: Set<string>; prog?: Progression; balance?: number; season?: SeasonState; planned?: Set<string>; onBack: () => void }) {
   const qc = useQueryClient()
   const [sac, setSac] = useState<string[]>([])
   const [wantXP, setWantXP] = useState(0)
@@ -151,14 +154,18 @@ function Workbench({ target: t, all, inSquad, prog, balance, onBack }: { target:
   const cap = capOf(t, prog)
   const maxSac = prog?.maxSacrifices ?? 20
   const maxed = t.level >= cap
+  // Early in a season: at this week's limit, and perhaps already with all the XP it can ever use.
+  const held = isHeld(t, prog)
+  const full = !maxed && xpToCap(t, prog) === 0
+  const closed = maxed || full
   const byId = useMemo(() => Object.fromEntries(all.map((c) => [c.id, c])), [all])
 
   const others = useMemo(() => all.filter((c) => c.id !== t.id).sort(byFodderValue(t)), [all, t])
-  const spare = others.filter((c) => !inSquad.has(c.id) && !isPrecious(c))
-  const valuable = others.filter((c) => !inSquad.has(c.id) && isPrecious(c))
+  const spare = others.filter((c) => !inSquad.has(c.id) && !isPrecious(c, planned))
+  const valuable = others.filter((c) => !inSquad.has(c.id) && isPrecious(c, planned))
   const lockedCount = others.length - spare.length - valuable.length
   // Without a saved team the best seven show as spare, but only a tap uses them.
-  const quick = useMemo(() => sparePool(all, t, teamCards(all, inSquad)), [all, t, inSquad])
+  const quick = useMemo(() => (planned ? sparePool(all, t, teamCards(all, inSquad), planned) : []), [all, t, inSquad, planned])
   const spareXP = quick.reduce((s, c) => s + sacXP(c, t, prog), 0)
 
   const chosen = sac.map((id) => byId[id]).filter(Boolean)
@@ -168,12 +175,13 @@ function Workbench({ target: t, all, inSquad, prog, balance, onBack }: { target:
   const spendXP = Math.min(wantXP, maxXP)
   const gain = cardGain + spendXP
   const after = applyXP(t, gain, prog)
+  const saving = after.level >= after.limit && after.level < cap // XP past here waits on the card
   const using = [sac.length > 0 && `${sac.length} card${sac.length === 1 ? '' : 's'}`, spendXP > 0 && `${spendXP} training XP`].filter(Boolean).join(' and ')
-  const precious = chosen.filter(isPrecious)
+  const precious = chosen.filter((c) => isPrecious(c, planned))
 
   // Quick picks, worked out from spare cards only.
-  const nextPick = useMemo(() => (maxed ? [] : smartPick(t, quick, t.level + 1, prog)), [t, quick, prog, maxed])
-  const maxPick = useMemo(() => (maxed ? [] : smartPick(t, quick, cap, prog)), [t, quick, prog, cap, maxed])
+  const nextPick = useMemo(() => (maxed || held ? [] : smartPick(t, quick, t.level + 1, prog)), [t, quick, prog, maxed, held])
+  const maxPick = useMemo(() => (maxed || held ? [] : smartPick(t, quick, limitOf(t, prog), prog)), [t, quick, prog, maxed, held])
   const levelWith = (ids: string[]) => applyXP(t, ids.reduce((s, id) => s + sacXP(byId[id], t, prog), 0), prog).level
   const nextOK = nextPick.length > 0 && levelWith(nextPick) > t.level
 
@@ -234,7 +242,7 @@ function Workbench({ target: t, all, inSquad, prog, balance, onBack }: { target:
     } finally {
       // Also after a refusal: the balance may have been spent on another device.
       // The squad too: which card stands in for a repeated one depends on ratings.
-      await Promise.all(['cards', 'me', 'squad'].map((key) => qc.invalidateQueries({ queryKey: [key] })))
+      await Promise.all([['cards'], ['me'], ['squad'], CHOICE_KEY].map((queryKey) => qc.invalidateQueries({ queryKey })))
       setBusy(false)
     }
   }
@@ -247,6 +255,7 @@ function Workbench({ target: t, all, inSquad, prog, balance, onBack }: { target:
       <button type="button" onClick={onBack} className="inline-flex items-center gap-1 min-h-10 -ml-1 px-1 text-sm font-semibold text-accent cursor-pointer">
         <ArrowLeft size={16} aria-hidden /> All players
       </button>
+      <SeasonNote season={season} />
 
       <div className="grid lg:grid-cols-[320px_1fr] gap-4 lg:gap-6 items-start mt-1">
         {/* Who's training and what they get */}
@@ -276,9 +285,18 @@ function Workbench({ target: t, all, inSquad, prog, balance, onBack }: { target:
                   <p className="text-xs text-muted mt-1 tabular">
                     {after.level >= cap
                       ? 'Reaches max level'
-                      : `${after.xp}/${after.toNext} XP to Lv ${after.level + 1}`}
+                      : saving
+                        ? <><b className="text-fg">{after.xp} XP saved</b> for later levels</>
+                        : `${after.xp}/${after.toNext} XP to Lv ${after.level + 1}`}
                     {gain > 0 && <b className="text-success"> · +{gain} XP</b>}
                   </p>
+                  {saving && (
+                    <p className="text-sm mt-1.5">
+                      Level {after.limit} is the limit this week.{' '}
+                      {season?.now?.nextLimit && `Level ${Math.min(cap, season.now.nextLimit.level)} opens on ${weekday(season.now.nextLimit.at)}. `}
+                      Extra XP is saved on the card.
+                    </p>
+                  )}
                 </>
               )}
             </div>
@@ -319,7 +337,13 @@ function Workbench({ target: t, all, inSquad, prog, balance, onBack }: { target:
 
         <section className="min-w-0">
           {paths.length > 0 && <PathPanel card={t} prog={prog} options={ratings.data?.options} pick={pick} onPick={setPick} training={!!using} />}
-          {maxed ? (
+          {full ? (
+            <EmptyState
+              title={`${t.name} has all the XP it can use`}
+              body={`Its levels go up by themselves as the season opens them, up to level ${cap}.`}
+              action={<Button onClick={onBack}>Choose another player</Button>}
+            />
+          ) : maxed ? (
             <EmptyState
               title={`${t.name} is maxed out`}
               body={`${t.rarity} cards stop at level ${cap}. ${!paths.length || t.pathChanged ? 'Pick someone else to train.' : onPath ? 'You can still change its training path once.' : 'You can still choose its training path.'}`}
@@ -345,7 +369,7 @@ function Workbench({ target: t, all, inSquad, prog, balance, onBack }: { target:
                   <QuickPick
                     active={same(sac, maxPick) && spendXP === 0}
                     onClick={() => quickPick(maxPick)}
-                    title={levelWith(maxPick) >= cap ? `Max out → Lv ${cap}` : `Best possible → Lv ${levelWith(maxPick)}`}
+                    title={levelWith(maxPick) >= cap ? `Max out → Lv ${cap}` : levelWith(maxPick) >= limitOf(t, prog) ? `This week’s limit → Lv ${levelWith(maxPick)}` : `Best possible → Lv ${levelWith(maxPick)}`}
                     sub={`${maxPick.length} spare cards`}
                   />
                 )}
@@ -356,11 +380,15 @@ function Workbench({ target: t, all, inSquad, prog, balance, onBack }: { target:
               <p className="text-xs text-muted mt-1 mb-3">
                 {spare.length === 0
                   ? 'No spare cards yet. Win matches to earn more, or use a valuable card below.'
+                  : !planned
+                    ? 'Quick picks wait until your cards have loaded.'
                   : quick.length === 0
                     ? 'Your best seven need these cards, so quick picks leave them alone.'
+                    : held
+                      ? 'This card can’t level up this week, so there are no quick picks. You can still tap cards to save their XP on it.'
                     : !nextOK
                       ? `Your ${quick.length} spare cards give ${spareXP} XP: not enough for the next level yet, but you can still bank it.`
-                      : `Quick picks use spare cards only: copies first, then other ${ROLE_LABEL[t.role].toLowerCase()}s, then the cheapest to lose. Your squad and valuable cards are never picked.`}
+                      : `Quick picks use spare cards only: copies first, then other ${ROLE_LABEL[t.role].toLowerCase()}s, then the cheapest to lose. Your squad${planned.size > 0 ? ', your 14' : ''} and valuable cards are never picked.`}
               </p>
 
               <FodderGrid title="Spare cards" note={`${spare.length}`} cards={spare} t={t} prog={prog} sac={sac} full={sac.length >= maxSac} onToggle={toggle} />
@@ -375,10 +403,10 @@ function Workbench({ target: t, all, inSquad, prog, balance, onBack }: { target:
                   >
                     <AlertTriangle size={16} className="text-cta shrink-0" aria-hidden />
                     <span className="font-semibold">Valuable cards</span>
-                    <span className="text-xs text-muted truncate">Gold, Legend, levelled or in form · {valuable.length}</span>
+                    <span className="text-xs text-muted truncate">{planned?.size ? 'In your 14, ' : ''}Gold, Legend, levelled or in form · {valuable.length}</span>
                     <ChevronDown size={18} className={cn('ml-auto shrink-0 transition-transform', showValuable && 'rotate-180')} aria-hidden />
                   </button>
-                  {showValuable && <div className="mt-3"><FodderGrid cards={valuable} t={t} prog={prog} sac={sac} full={sac.length >= maxSac} onToggle={toggle} /></div>}
+                  {showValuable && <div className="mt-3"><FodderGrid cards={valuable} planned={planned} t={t} prog={prog} sac={sac} full={sac.length >= maxSac} onToggle={toggle} /></div>}
                 </div>
               )}
               {lockedCount > 0 && (
@@ -390,7 +418,7 @@ function Workbench({ target: t, all, inSquad, prog, balance, onBack }: { target:
       </div>
 
       {/* Always-visible action bar: no scrolling back up to train */}
-      {!maxed && (
+      {!closed && (
         <div className="fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom))] md:bottom-0 inset-x-0 md:left-60 z-30 glass border-t border-border">
           <div className="max-w-6xl mx-auto flex items-center gap-3 px-3 sm:px-4 py-2 sm:py-3">
             <div className="min-w-0 flex-1 leading-tight">
@@ -434,15 +462,16 @@ function Workbench({ target: t, all, inSquad, prog, balance, onBack }: { target:
               <span key={c.id} className="flex flex-col items-center min-w-14 shrink-0">
                 <span className="relative">
                   <PlayerAvatar name={c.name} rarity={c.rarity} />
-                  {isPrecious(c) && <AlertTriangle size={14} className="absolute -top-1 -right-1 text-cta fill-[var(--card-bg)]" aria-label="Valuable" />}
+                  {isPrecious(c, planned) && <AlertTriangle size={14} className="absolute -top-1 -right-1 text-cta fill-[var(--card-bg)]" aria-label="Valuable" />}
                 </span>
                 <span className="font-display text-xs font-semibold mt-0.5 whitespace-nowrap">{shortName(c.name, chosen.map((x) => x.name))}</span>
               </span>
             ))}
           </div>}
           {precious.length > 0 && (
-            <p className="text-sm text-wicket mt-2 flex gap-1.5"><AlertTriangle size={16} className="shrink-0 mt-0.5" aria-hidden />Includes {precious.length} valuable card{precious.length === 1 ? '' : 's'}: {precious.map((c) => `${c.name} (${c.rarity}, Lv ${c.level})`).join(', ')}.</p>
+            <p className="text-sm text-wicket mt-2 flex gap-1.5"><AlertTriangle size={16} className="shrink-0 mt-0.5" aria-hidden />Includes {precious.length} valuable card{precious.length === 1 ? '' : 's'}: {precious.map((c) => `${c.name} (${c.rarity}, Lv ${c.level}${planned?.has(c.id) ? ', in your 14' : ''})`).join(', ')}.</p>
           )}
+          {saving && after.xp > 0 && <p className="text-sm text-muted mt-1">{after.xp} XP stays saved on the card until higher levels open.</p>}
           {after.wasted > 0 && <p className="text-sm text-wicket mt-2">{after.wasted} XP will be wasted past the cap.</p>}
         </ConfirmSheet>
       )}
@@ -542,15 +571,15 @@ function XPBar({ t, gain, after }: { t: Card; gain: number; after: ReturnType<ty
   const held = sameLevel ? (t.xp / toNext) * 100 : 0
   const added = sameLevel ? (gain / toNext) * 100 : after.level >= after.cap ? 100 : (after.xp / after.toNext) * 100
   return (
-    <div className="mt-2 h-2.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden flex" role="progressbar" aria-label="Experience toward the next level" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(held + added)}>
+    <div className="mt-2 h-2.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden flex" role="progressbar" aria-label="Experience toward the next level" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, Math.round(held + added))}>
       <span className="h-full bg-cta transition-[width] duration-300" style={{ width: `${Math.min(100, held)}%` }} />
       <span className="h-full bg-success transition-[width] duration-300" style={{ width: `${Math.min(100 - held, added)}%` }} />
     </div>
   )
 }
 
-function FodderGrid({ title, note, cards, t, prog, sac, full, onToggle }: {
-  title?: string; note?: string; cards: Card[]; t: Card; prog?: Progression; sac: string[]; full: boolean; onToggle: (c: Card) => void
+function FodderGrid({ title, note, cards, planned, t, prog, sac, full, onToggle }: {
+  title?: string; note?: string; cards: Card[]; planned?: Set<string>; t: Card; prog?: Progression; sac: string[]; full: boolean; onToggle: (c: Card) => void
 }) {
   if (!cards.length) {
     return title ? <EmptyState title="No spare cards" body="Win matches to earn more cards to train with." /> : null
@@ -587,6 +616,7 @@ function FodderGrid({ title, note, cards, t, prog, sac, full, onToggle }: {
                 {!copy && fit === 'off' && <ArrowDown size={11} aria-hidden />}
                 +{sacXP(c, t, prog)}{copy ? ' · copy' : ''}
               </span>
+              {planned?.has(c.id) && <span className="mt-0.5 text-[11px] font-semibold leading-tight">In your 14</span>}
             </div>
           )
         })}

@@ -28,6 +28,7 @@ eq(cardLabel({ ...batter, path: '' }), cardLabel(batter), 'no path is not mentio
 eq(copyKey(batter), copyKey({ ...batter, id: 'other', path: '' }), 'two copies')
 eq(copyKey(batter) === copyKey({ ...batter, path: 'spin' }), false, 'copies on different paths')
 eq(copyKey(batter) === copyKey({ ...batter, level: 8 }), false, 'copies at different levels')
+eq(copyKey(batter) === copyKey({ ...batter, keptSeason: 1 }), false, 'a copy that stayed trained in a season')
 
 // Long names are set smaller so they fit the card, instead of being cut short.
 eq(nameSize('Virat Kohli', 1.75), 1.75, 'a name that fits keeps its size')

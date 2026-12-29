@@ -170,3 +170,33 @@ func TestChooseBeforePlaying(t *testing.T) {
 	}
 	want(t, "ranked against a player", send(t, s, "POST", "/matches", me.Token, map[string]any{"mode": "pvp"}), 409)
 }
+
+// The rules page tells players about seasons once one is announced, not before.
+func TestSeasonRules(t *testing.T) {
+	rules := func(start time.Time) map[string]any {
+		s := &Server{Store: &store.Store{Season: season.Calendar{Start: start}}}
+		got, _ := getJSON(t, s, "/engine/model", "")["season"].(map[string]any)
+		return got
+	}
+	day := 24 * time.Hour
+	if got := rules(time.Time{}); got != nil {
+		t.Errorf("no seasons: %v", got)
+	}
+	if got := rules(time.Now().Add(30 * day)); got != nil {
+		t.Errorf("not announced yet: %v", got)
+	}
+	got := rules(time.Now().Add(10 * day))
+	if got == nil || got["now"] != nil || got["next"].(map[string]any)["number"] != 1.0 {
+		t.Fatalf("announced: %v", got)
+	}
+	got = rules(time.Now().Add(-8 * day))
+	if got == nil || got["now"].(map[string]any)["week"] != 2.0 || got["next"] != nil {
+		t.Fatalf("in week 2: %v", got)
+	}
+	b, _ := json.Marshal(map[string]any{"weeks": got["weeks"], "size": got["size"], "limits": got["weekLimits"], "roles": got["rolePlaces"],
+		"rarities": got["rarityPlaces"], "share": got["creditShare"], "max": got["creditMax"], "legends": got["botLegends"]})
+	want := `{"legends":2,"limits":[4,6,8],"max":1200,"rarities":{"Bronze":2,"Gold":6,"Legend":2,"Silver":4},"roles":{"AR":3,"BAT":5,"BOWL":4,"WK":2},"share":20,"size":14,"weeks":6}`
+	if string(b) != want {
+		t.Errorf("the rules are %s, want %s", b, want)
+	}
+}

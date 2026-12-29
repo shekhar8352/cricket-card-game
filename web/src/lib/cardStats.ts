@@ -63,7 +63,7 @@ export function cardLabel(card: PlayerCard) {
 }
 
 /** Cards with the same key look the same, so the collection shows them once. One that has played has its own rating. */
-export const copyKey = (c: PlayerCard) => (c.form ? c.id : [c.playerId, c.rarity, c.level, c.path ?? ''].join('-'))
+export const copyKey = (c: PlayerCard) => (c.form ? c.id : [c.playerId, c.rarity, c.level, c.path ?? '', c.keptSeason ?? 0].join('-'))
 
 export const ROLE_SHORT: Record<PlayerCard['role'], string> = { BAT: 'BAT', WK: 'WK', AR: 'AR', BOWL: 'BWL' }
 

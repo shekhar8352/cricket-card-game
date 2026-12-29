@@ -13,6 +13,8 @@ import { SwapNotice } from '../components/match/SwapNotice'
 import { PlanSummary } from '../components/match/PlanSummary'
 import { MobileTabs } from '../components/ui/MobileTabs'
 import { cn } from '../lib/cn'
+import { SeasonPanel } from '../components/season/SeasonPanel'
+import { useSeasonGate } from '../components/season/useSeasonGate'
 import { WaitingRoom } from '../components/match/WaitingRoom'
 import { compareForm } from '../lib/ratings'
 import { pickValue } from '../lib/strategy'
@@ -36,6 +38,8 @@ export function LineupPage() {
   const { id } = useParams()
   const nav = useNavigate()
   const qc = useQueryClient()
+  const choosing = useSeasonGate()
+  const me = useQuery({ queryKey: ['me'], queryFn: api.me })
   const match = useQuery({ queryKey: ['match', id], queryFn: () => api.match(id!), refetchInterval: 3000 })
   const cardsQ = useQuery({ queryKey: ['cards'], queryFn: api.cards })
   const savedQ = useQuery({ queryKey: ['squad'], queryFn: api.squad })
@@ -78,6 +82,7 @@ export function LineupPage() {
       if (isUnderway(m.status)) nav(`/match/${id}/live`)
       else setNote('Locked in. Waiting for your opponent.')
     } catch (e) {
+      if (await choosing(e)) return
       setErr((e as Error).message)
     } finally {
       setBusy(null)
@@ -129,6 +134,8 @@ export function LineupPage() {
         lede={<>vs {match.data?.opponent.name ?? 'opponent'}{match.data?.opponent.trophies != null ? ` · ${match.data.opponent.trophies} trophies` : ''}<span className="hidden sm:inline">. Check the pitch and their captain, pick your captain and orders, then lock in.</span></>}
         action={<div className="hidden lg:block">{fillTools}</div>}
       />
+
+      {me.data?.season?.owes && <SeasonPanel season={me.data.season} />}
 
       <MobileTabs
         label="Lineup"

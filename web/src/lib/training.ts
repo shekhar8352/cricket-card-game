@@ -19,6 +19,10 @@ export function grown(v: number, level: number, cap: number, share = 40) {
 }
 
 export const capOf = (c: Card, p?: Progression) => c.levelCap ?? p?.levelCaps[c.rarity] ?? 5
+/** The level a card can reach now: its cap, or less in a season's first weeks. */
+export const limitOf = (c: Card, p?: Progression) => Math.min(capOf(c, p), c.levelLimit ?? capOf(c, p))
+/** At this week's limit, with levels still to come: more XP is saved on the card. */
+export const isHeld = (c: Card, p?: Progression) => c.level >= limitOf(c, p) && c.level < capOf(c, p)
 const perLevel = (p?: Progression) => p?.xpPerLevel ?? 80
 export const xpToNext = (level: number, p?: Progression) => level * perLevel(p)
 
@@ -52,11 +56,11 @@ export const xpToCap = (target: Card, p?: Progression) => xpNeeded(target, capOf
 
 /**
  * Training XP to choose for one more level than the session reaches now, with
- * `cardGain` from sacrificed cards and `chosen` training XP. Null at the cap.
+ * `cardGain` from sacrificed cards and `chosen` training XP. Null at the limit.
  */
 export function nextLevelXP(target: Card, cardGain: number, chosen: number, p?: Progression) {
   const now = applyXP(target, cardGain + chosen, p)
-  return now.level >= now.cap ? null : xpNeeded(target, now.level + 1, p) - cardGain
+  return now.level >= now.limit ? null : xpNeeded(target, now.level + 1, p) - cardGain
 }
 
 /** The XP slider moves in tens. Its last step can be smaller, so all of `max` can be spent. */
@@ -65,26 +69,29 @@ export const stepXP = (step: number, max: number) => Math.min(step * 10, max)
 
 export function applyXP(target: Card, gain: number, p?: Progression) {
   const cap = capOf(target, p)
+  const limit = limitOf(target, p)
   let level = target.level
   let xp = target.xp + gain
-  while (level < cap && xp >= xpToNext(level, p)) {
+  while (level < limit && xp >= xpToNext(level, p)) {
     xp -= xpToNext(level, p)
     level++
   }
-  let wasted = 0
-  if (level >= cap) {
-    wasted = xp
-    xp = 0
-  }
-  return { level, xp, wasted, toNext: xpToNext(level, p), cap }
+  // Past the limit, XP is kept while the card can still use it one day.
+  const wasted = Math.max(0, xp - xpNeeded({ ...target, level, xp: 0 }, cap, p))
+  return { level, xp: xp - wasted, wasted, toNext: xpToNext(level, p), cap, limit }
 }
 
-/** Cards worth keeping: never picked automatically, and flagged on confirm. */
-export const isPrecious = (c: Card) => c.rarity === 'Gold' || c.rarity === 'Legend' || c.level > 1 || (c.form?.avg ?? 0) >= 7
+/** Cards worth keeping: never picked automatically, and flagged on confirm. `planned` is the 14 being chosen for a season. */
+export const isPrecious = (c: Card, planned?: Set<string>) => !!planned?.has(c.id) || c.rarity === 'Gold' || c.rarity === 'Legend' || c.level > 1 || (c.form?.avg ?? 0) >= 7
 
 /** Cards quick picks must leave alone: the saved team or, without one, the best seven a player could field. */
 export function teamCards(all: Card[], inSquad: Set<string>): Set<string> {
   return inSquad.size > 0 ? inSquad : new Set(bestTeam(all, (a, b) => b.overall - a.overall).map((c) => c.id))
+}
+
+/** Spare cards quick picks could use on a target: not itself, not needed for the team, not precious. */
+export function sparePool(all: Card[], target: Card, team: Set<string>, planned?: Set<string>) {
+  return all.filter((c) => c.id !== target.id && !team.has(c.id) && !isPrecious(c, planned))
 }
 
 const FIT_RANK = { same: 0, related: 1, off: 2 }

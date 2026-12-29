@@ -12,6 +12,7 @@ import { boostedCardLabel, STAGE_LABEL } from '../lib/labels'
 import { RatingBadge } from '../components/card/RatingBadge'
 import { PlayerAvatar } from '../components/card/PlayerAvatar'
 import type { PlayerCard as Card, ResultExtras } from '../types/engine'
+import { useSeasonGate } from '../components/season/useSeasonGate'
 import { ArenaBadge } from '../components/trophy/ArenaBadge'
 import { MobileTabs } from '../components/ui/MobileTabs'
 import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
@@ -19,6 +20,7 @@ import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContai
 export function ResultPage() {
   const { id } = useParams()
   const nav = useNavigate()
+  const choosing = useSeasonGate()
   const match = useQuery({ queryKey: ['match', id], queryFn: () => api.match(id!) })
   const me = useQuery({ queryKey: ['me'], queryFn: api.me })
   const [flip, setFlip] = useState<Record<number, boolean>>({})
@@ -128,6 +130,8 @@ export function ResultPage() {
       }
       const next = friendly ? await api.createRoom() : await api.createMatch('bot')
       nav(`/match/${next.id}/lineup`)
+    } catch (e) {
+      if (!(await choosing(e))) throw e
     } finally {
       setBusy(false)
     }

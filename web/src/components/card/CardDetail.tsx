@@ -56,6 +56,7 @@ export function CardDetail({ card, open, onOpenChange, readOnly }: { card: Playe
               <Dialog.Description className="mt-2 text-base text-muted">
                 {ROLE_LABEL[card.role]} · {card.country} · {card.rarity} · Level {card.level}{pathName(card.path) && ` · ${pathName(card.path)} path`}
               </Dialog.Description>
+              {!!card.keptSeason && <p className="text-base text-muted">Stayed trained in Season {card.keptSeason}</p>}
             </div>
             <Dialog.Close className="inline-flex items-center justify-center w-11 h-11 rounded-xl cursor-pointer hover:bg-black/5 dark:hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent" aria-label="Close player details">
               <X size={18} />

@@ -15,6 +15,7 @@ import { RatingBadge } from '../components/card/RatingBadge'
 import { APPROACH, FIELD } from '../lib/strategy'
 import { DELTA_KEYS, DELTA_LABEL, deltaWords } from '../components/engine/deltas'
 import { DeltaChips, Section, Table } from '../components/engine/parts'
+import { Seasons } from '../components/engine/Seasons'
 import { MomentumRules, Reviews, TacticCards } from '../components/engine/Tactics'
 import type { Approach, BowlType, EngineModel, FieldPlan, Outcome, Pitch, WeightDelta } from '../types/engine'
 
@@ -48,6 +49,7 @@ const TOC = [
   ['break', 'Innings break & Super Over'],
   ['ratings', 'Match ratings & XP'],
   ['after', 'After the match'],
+  ['seasons', 'Seasons'],
   ['fairness', 'Fairness & bots'],
 ] as const
 
@@ -60,7 +62,7 @@ export function EnginePage() {
       <nav className="hidden lg:block" aria-label="On this page">
         <div className="sticky top-24 space-y-1 text-sm">
           <p className="text-xs font-bold uppercase tracking-wider text-muted mb-2">On this page</p>
-          {TOC.map(([id, label]) => (
+          {TOC.filter(([id]) => id !== 'seasons' || m?.season).map(([id, label]) => (
             <a key={id} href={`#${id}`} className="block rounded-lg px-2 py-1.5 text-muted hover:text-fg hover:bg-black/5 dark:hover:bg-white/10">{label}</a>
           ))}
         </div>
@@ -98,6 +100,7 @@ export function EnginePage() {
             <BreakAndSuperOver m={m} />
             <Ratings m={m} />
             <After m={m} />
+            <Seasons m={m} />
             <Fairness />
           </>
         )}

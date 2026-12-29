@@ -4,10 +4,14 @@ import { api } from '../api/client'
 import { PageHeader } from '../components/ui/chrome'
 import { useEffect, useState } from 'react'
 import { Bot, ChevronRight, DoorOpen, Handshake, LogIn, Play, Swords, Trophy, Users } from 'lucide-react'
+import { SeasonPanel } from '../components/season/SeasonPanel'
+import { useSeasonGate } from '../components/season/useSeasonGate'
 import { tournamentStatusLabel } from '../lib/labels'
 
 export function PlayPage() {
   const nav = useNavigate()
+  const choosing = useSeasonGate()
+  const me = useQuery({ queryKey: ['me'], queryFn: api.me })
   const [busy, setBusy] = useState<'bot' | 'pvp' | 'room' | 'join' | 'tournament' | null>(null)
   const [err, setErr] = useState('')
   const [code, setCode] = useState('')
@@ -29,6 +33,7 @@ export function PlayPage() {
     try {
       nav(await go())
     } catch (e) {
+      if (await choosing(e)) return
       setErr((e as Error).message)
       setBusy(null)
     }
@@ -43,6 +48,7 @@ export function PlayPage() {
         title="Choose your match"
         lede="Pick an opponent, set your seven, and watch five overs of live action."
       />
+      {me.data?.season?.owes && <div className="mb-4"><SeasonPanel season={me.data.season} /></div>}
       <div className="grid md:grid-cols-2 gap-4">
         <button
           type="button"

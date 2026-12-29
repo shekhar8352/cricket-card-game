@@ -1,4 +1,4 @@
-import { grown, nextLevelXP, sliderSteps, stepXP, withCard, xpToCap, teamCards } from './training'
+import { applyXP, grown, isHeld, nextLevelXP, sliderSteps, stepXP, withCard, xpToCap, teamCards, sparePool, isPrecious } from './training'
 import type { Attributes, PlayerCard, Rarity, Role } from '../types/engine'
 
 function eq(actual: unknown, expected: unknown, what: string) {
@@ -31,12 +31,34 @@ eq(nextLevelXP(gold, 20, 0), 30, 'chosen cards count first')
 eq(nextLevelXP(gold, 0, 50), 210, 'tapping again goes for level 3')
 eq(nextLevelXP(card('Bronze', 4, 300), 0, 20), null, 'nothing above the limit')
 
+// A season holds levels down in its first weeks. The same cases as the server's TestXPPastTheWeekIsSaved.
+for (const [what, rarity, level, xp, gain, levelLimit, want] of [
+  ['held at 4', 'Gold', 3, 0, 1000, 4, [4, 760, 0]],
+  ['the next week, with nothing gained', 'Gold', 4, 760, 0, 6, [6, 40, 0]],
+  ['more than it can ever use', 'Bronze', 1, 0, 900, 4, [4, 320, 100]],
+  ['already full', 'Bronze', 4, 320, 50, 4, [4, 320, 50]],
+  ['its own maximum is lower than the limit', 'Bronze', 4, 320, 0, 8, [5, 0, 0]],
+] as [string, Rarity, number, number, number, number, number[]][]) {
+  const r = applyXP({ ...card(rarity, level, xp), levelLimit }, gain)
+  eq([r.level, r.xp, r.wasted], want, what)
+}
+const held4 = { ...card('Gold', 3, 0), levelLimit: 4 }
+eq(nextLevelXP(held4, 0, 0), 240, 'level 4 is still open')
+eq(nextLevelXP(held4, 0, 240), null, "nothing above this week's limit")
+eq(xpToCap(held4), 2640, 'XP can still be saved up to its own maximum')
+eq([isHeld(held4), isHeld({ ...held4, level: 4 }), isHeld(card('Gold', 4, 0)), isHeld({ ...card('Bronze', 5, 0), levelLimit: 5 })], [false, true, false, false], 'held only by a week, not by its own maximum')
+
 // Without a saved team, quick picks leave the best seven different cricketers alone.
 const own = (id: string, role: Role, overall: number, playerId = id) => ({ ...card('Bronze', 1, 0, {}, role), id, playerId, overall })
 const club = [own('b1', 'BAT', 80), own('b1-copy', 'BAT', 78, 'b1'), own('b2', 'BAT', 70), own('b3', 'BAT', 60), own('b4', 'BAT', 55),
   own('wk', 'WK', 60), own('ar', 'AR', 60), own('p1', 'BOWL', 60), own('p2', 'BOWL', 59), own('p3', 'BOWL', 58)]
 eq([...teamCards(club, new Set())].sort(), ['ar', 'b1', 'b2', 'b3', 'p1', 'p2', 'wk'], 'no team saved')
 eq([...teamCards(club, new Set(['b4']))], ['b4'], 'a saved team is what is kept')
+
+// Quick picks never use up a card from the 14 a player is choosing.
+eq(sparePool(club, club[0], new Set()).length, club.length - 1, 'no season: every other plain card is spare')
+eq(sparePool(club, club[0], new Set(), new Set(['b4', 'p1'])).some((c) => c.id === 'b4' || c.id === 'p1'), false, 'cards in the 14 are left alone')
+eq([isPrecious(club[1]), isPrecious(club[1], new Set([club[1].id]))], [false, true], 'a card in the 14 is valuable')
 console.log('training ok')
 
 // A saved card replaces the old one in place. Replies about one card leave out its match form, which stays.

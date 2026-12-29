@@ -188,7 +188,7 @@ func TestPathEndpoints(t *testing.T) {
 }
 
 func TestEngineModelHasTrainingRules(t *testing.T) {
-	p, _ := getJSON(t, &Server{}, "/engine/model", "")["progression"].(map[string]any)
+	p, _ := getJSON(t, &Server{Store: &store.Store{}}, "/engine/model", "")["progression"].(map[string]any)
 	if p["growthShare"] != 40.0 || p["winTrainingXP"] != 150.0 {
 		t.Errorf("growthShare %v, winTrainingXP %v, want 40 and 150", p["growthShare"], p["winTrainingXP"])
 	}

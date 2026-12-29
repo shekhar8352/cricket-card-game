@@ -205,7 +205,7 @@ func TestMatchSeedHiddenUntilComplete(t *testing.T) {
 // "How it works" reads the call rules from the model, never hard-coded.
 func TestEngineModelHasCallRules(t *testing.T) {
 	rec := httptest.NewRecorder()
-	(&Server{}).engineModel(rec, httptest.NewRequest("GET", "/engine/model", nil))
+	(&Server{Store: &store.Store{}}).engineModel(rec, httptest.NewRequest("GET", "/engine/model", nil))
 	var body struct {
 		Calls map[string]float64 `json:"calls"`
 	}
@@ -221,7 +221,7 @@ func TestEngineModelHasCallRules(t *testing.T) {
 // The rules page shows how strong bots are in each arena from the model.
 func TestEngineModelHasArenaBoost(t *testing.T) {
 	rec := httptest.NewRecorder()
-	(&Server{}).engineModel(rec, httptest.NewRequest("GET", "/engine/model", nil))
+	(&Server{Store: &store.Store{}}).engineModel(rec, httptest.NewRequest("GET", "/engine/model", nil))
 	var body struct {
 		ArenaBoost map[string]float64 `json:"arenaBoost"`
 	}
@@ -241,7 +241,7 @@ func TestEngineModelHasArenaBoost(t *testing.T) {
 // never hard-codes one.
 func TestEngineModelHasPhase3bRules(t *testing.T) {
 	rec := httptest.NewRecorder()
-	(&Server{}).engineModel(rec, httptest.NewRequest("GET", "/engine/model", nil))
+	(&Server{Store: &store.Store{}}).engineModel(rec, httptest.NewRequest("GET", "/engine/model", nil))
 	var body struct {
 		TacticHand map[string]float64 `json:"tacticHand"`
 		Momentum   map[string]float64 `json:"momentum"`
