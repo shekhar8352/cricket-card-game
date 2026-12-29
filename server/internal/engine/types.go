@@ -130,6 +130,7 @@ type Card struct {
 	Level    int        `json:"level"`
 	XP       int        `json:"xp"`
 	Growth   int        `json:"growth,omitempty"` // how levels raise skills: GrowthGap, or 0 for cards saved before it
+	Path     string     `json:"path,omitempty"`   // training path (PathDef.ID); empty grows every skill evenly
 	Attrs    Attributes `json:"attrs"`
 	Traits   []string   `json:"traits"`
 
