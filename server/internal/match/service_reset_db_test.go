@@ -87,6 +87,8 @@ func everything(t *testing.T, s *Service, u store.User) string {
 		SELECT coalesce((SELECT string_agg(c::text, E'\n' ORDER BY id) FROM cards c WHERE user_id = $1), '')
 			|| coalesce((SELECT string_agg(x::text, E'\n' ORDER BY season) FROM user_seasons x WHERE user_id = $1), '')
 			|| coalesce((SELECT string_agg(x::text, E'\n' ORDER BY season, card_id) FROM season_cards x WHERE user_id = $1), '')
+			|| coalesce((SELECT string_agg(x::text, E'\n' ORDER BY season, goal, key) FROM season_goals x WHERE user_id = $1), '')
+			|| coalesce((SELECT string_agg(x::text, E'\n' ORDER BY season) FROM season_legends x WHERE user_id = $1), '')
 			|| (SELECT concat_ws(' ', training_xp, trophies, arena, best_trophies, best_at) FROM users WHERE id = $1)
 			|| coalesce((SELECT string_agg(id::text || status, E'\n' ORDER BY id) FROM matches WHERE home_user_id = $1), '')`, u.ID).Scan(&out); err != nil {
 		t.Fatal(err)

@@ -62,7 +62,9 @@ func (s *Store) Seed(ctx context.Context) error {
 			return err
 		}
 	}
-	for _, c := range seedcatalog.All() {
+	// Retired legends need a row for the cards of players who earned one. Players
+	// leaves them out, so they are never offered.
+	for _, c := range append(seedcatalog.All(), seedcatalog.Legends()...) {
 		attrs, _ := json.Marshal(c.Attrs)
 		_, err := s.Pool.Exec(ctx, `
 			INSERT INTO players (id, name, country, role, bat_hand, bowl_type, base_rarity, attrs, traits)

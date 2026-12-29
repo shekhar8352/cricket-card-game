@@ -13,6 +13,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/engine"
+	"github.com/sudhanshushekhar/cricket-card-game/internal/season"
+	"github.com/sudhanshushekhar/cricket-card-game/internal/seedcatalog"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/store"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/trophy"
 )
@@ -80,7 +82,9 @@ func allTrophies(t *testing.T, s *Service) map[uuid.UUID]trialTrophies {
 
 // TestSeasonOnCopy starts Season 1 for every player in the database at once, each
 // with the suggested 14, and checks every card and the trophies of every player,
-// then has 200 of them finish their placement matches. It changes them all, so it runs only when CRICKET_SEASON_TRIAL is set: to the number of made-up
+// then has 200 of them finish their placement matches. Then it gives everyone
+// random goals, starts Season 2 and has them choose their legends. It changes them
+// all, so it runs only when CRICKET_SEASON_TRIAL is set: to the number of made-up
 // players to add first, or to 0 for a copy of real data. Give it a database of
 // its own:
 //
@@ -286,6 +290,7 @@ func TestSeasonOnCopy(t *testing.T) {
 	}
 
 	// 200 players finish their placements, with chance results.
+	all := ids
 	ids = ids[:min(len(ids), 200)]
 	each(func(u store.User) error {
 		low := trophy.PlacementFloor(u.Trophies)
@@ -323,4 +328,151 @@ func TestSeasonOnCopy(t *testing.T) {
 	})
 	t.Logf("%d players: %d lost cards (%d in all), %d kept fewer than 14, %d free Bronze cards given", len(picks), losers, lostCards, notFull, free)
 	t.Logf("trophies: %d above 1,200, %d of them above 5,000; %d players placed", halved, capped, len(ids))
+
+	ids = all
+	trialLegends(t, s, ctx, ids, each)
+}
+
+// trialLegends gives every player a random number of Season 1's goals, starts
+// Season 2 and has them choose their legends, each twice at the same time.
+func trialLegends(t *testing.T, s *Service, ctx context.Context, ids []uuid.UUID, each func(func(store.User) error)) {
+	finished := map[uuid.UUID]int{}
+	var users []uuid.UUID
+	var goals, keys []string
+	for i, id := range ids {
+		finished[id] = i % (len(season.Goals) + 1) // as many players with 15 as with 16
+		for n, g := range rand.Perm(len(season.Goals)) {
+			times := season.Goals[g].Times
+			if n >= finished[id] {
+				times = rand.IntN(times)
+			}
+			for range times {
+				users, goals, keys = append(users, id), append(goals, season.Goals[g].ID), append(keys, uuid.NewString())
+			}
+		}
+	}
+	dbExec(t, s, `INSERT INTO season_goals (user_id, season, goal, key) SELECT u, 1, g, k FROM unnest($1::uuid[], $2::text[], $3::text[]) x(u, g, k)`, users, goals, keys)
+
+	s = during(s, 2, 1)
+	offer := seedcatalog.LegendsOf(1)
+	stays := map[uuid.UUID]bool{} // chose no 14 for Season 2
+	later := map[uuid.UUID]bool{} // earned a legend and leaves the choice for later
+	for _, id := range ids {
+		stays[id], later[id] = rand.IntN(10) == 0, rand.IntN(10) == 0
+	}
+	each(func(u store.User) error {
+		if _, err := s.ClaimLegend(ctx, u, 1, offer[0].PlayerID); err == nil {
+			t.Errorf("player %s got a legend before choosing their 14", u.ID)
+		}
+		if stays[u.ID] {
+			return nil
+		}
+		v, err := s.SeasonFor(ctx, u)
+		if err != nil {
+			return err
+		}
+		rows, err := s.Store.CardsForUser(ctx, u.ID)
+		if err != nil {
+			return err
+		}
+		c := SeasonChoice{Season: 2, CardIDs: v.Suggestion.CardIDs, KeepIDs: v.Suggestion.KeepIDs, Auto: true}
+		for _, r := range rows {
+			if id := r.ID.String(); !slices.Contains(c.CardIDs, id) {
+				c.LoseIDs = append(c.LoseIDs, id)
+			}
+		}
+		_, err = s.ChooseSquad(ctx, u, c, false)
+		return err
+	})
+	if t.Failed() {
+		t.FailNow()
+	}
+
+	before, trophies := allCards(t, s), allTrophies(t, s)
+	earned := func(id uuid.UUID) bool { return finished[id] >= 16 && !stays[id] }
+	each(func(u store.User) error {
+		v, err := s.SeasonFor(ctx, u)
+		if err != nil {
+			return err
+		}
+		if (len(v.ToClaim) == 1) != earned(u.ID) {
+			t.Errorf("player %s with %d goals, chose their 14 %v: offered %d legends", u.ID, finished[u.ID], !stays[u.ID], len(v.ToClaim))
+		}
+		if later[u.ID] {
+			return nil
+		}
+		got := make(chan error)
+		for i := range 2 {
+			go func() {
+				_, err := s.ClaimLegend(ctx, u, 1, offer[(i+finished[u.ID])%3].PlayerID)
+				got <- err
+			}()
+		}
+		n := 0
+		for range 2 {
+			if err := <-got; err == nil {
+				n++
+			}
+		}
+		if (n == 1) != earned(u.ID) || n > 1 {
+			t.Errorf("player %s with %d goals, chose their 14 %v: %d claims went through", u.ID, finished[u.ID], !stays[u.ID], n)
+		}
+		return nil
+	})
+
+	check := func(when string) (claimed, waiting int) {
+		after := allCards(t, s)
+		added := map[uuid.UUID][]trialCard{}
+		for id, c := range after {
+			if was, old := before[id]; !old {
+				added[c.owner] = append(added[c.owner], c)
+			} else if c != was {
+				t.Errorf("%s: card %s was %+v, is %+v", when, id, was, c)
+			}
+		}
+		for id := range before {
+			if _, here := after[id]; !here {
+				t.Errorf("%s: card %s is gone", when, id)
+			}
+		}
+		for _, id := range ids {
+			want := 0
+			switch {
+			case earned(id) && later[id]:
+				waiting++
+			case earned(id):
+				want = 1
+				claimed++
+			}
+			if len(added[id]) != want {
+				t.Errorf("%s: player %s with %d goals has %d new cards, want %d", when, id, finished[id], len(added[id]), want)
+			}
+			for _, c := range added[id] {
+				i := slices.IndexFunc(offer, func(o engine.Card) bool { return o.PlayerID == c.player })
+				if i < 0 || c != (trialCard{owner: id, player: c.player, rarity: "Legend", role: string(offer[i].Role), level: 1}) {
+					t.Errorf("%s: player %s got %+v", when, id, c)
+				}
+			}
+		}
+		if n := count(t, s, `SELECT count(*) FROM season_legends l JOIN cards c ON c.id = l.card_id AND c.user_id = l.user_id AND c.player_id = l.player_id WHERE l.season = 1`); n != claimed {
+			t.Errorf("%s: %d choices on record with their card, want %d", when, n, claimed)
+		}
+		if !maps.Equal(trophies, allTrophies(t, s)) {
+			t.Errorf("%s: trophies changed", when)
+		}
+		return claimed, waiting
+	}
+	claimed, waiting := check("after the claims")
+	each(func(u store.User) error {
+		if later[u.ID] {
+			return nil
+		}
+		if _, err := s.ClaimLegend(ctx, u, 1, offer[0].PlayerID); err == nil {
+			t.Errorf("player %s chose again", u.ID)
+		}
+		return nil
+	})
+	check("after a second run")
+	t.Logf("legends: %d chosen, %d left for later, %d players with 16 goals or more haven't chosen their 14", claimed, waiting,
+		len(slices.DeleteFunc(slices.Clone(ids), func(id uuid.UUID) bool { return finished[id] < 16 || !stays[id] })))
 }

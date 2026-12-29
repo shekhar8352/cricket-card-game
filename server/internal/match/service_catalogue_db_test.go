@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/sudhanshushekhar/cricket-card-game/internal/engine"
+	"github.com/sudhanshushekhar/cricket-card-game/internal/seedcatalog"
 )
 
 // A cricketer taken off the catalogue is never offered again, but cards of them
@@ -43,4 +44,36 @@ func TestRetiredCricketerCardsKeepWorking(t *testing.T) {
 	playOut(t, s, ctx, u, m, nil)
 
 	checkTraining(t, s, ctx, u, first, "", second)
+}
+
+// Retired legends have a row, so that a player can own a card of one, but
+// nothing that draws from the catalogue can give or field them.
+func TestRetiredLegendsAreNeverOffered(t *testing.T) {
+	s, ctx := testService(t)
+	offered, err := s.Store.Players(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(offered) != len(seedcatalog.All()) {
+		t.Errorf("%d cricketers are offered, want %d", len(offered), len(seedcatalog.All()))
+	}
+	for _, c := range offered {
+		if seedcatalog.IsRetired(c.PlayerID) {
+			t.Errorf("%s is offered", c.Name)
+		}
+	}
+	u := newPlayer(t, s, ctx)
+	for _, l := range seedcatalog.Legends() {
+		id := give(t, s, ctx, u, l, 1)
+		for _, c := range mustCards(t, s, ctx, u) {
+			if c.ID.String() != id {
+				continue
+			}
+			got := c.ToEngine()
+			l.Growth = got.Growth
+			if got.Name != l.Name || got.Rarity != engine.RarityLegend || engine.Overall(got) != engine.Overall(l) || *got.Captaincy != *l.Captaincy {
+				t.Errorf("%s's card loads as %s, %s, rated %d", l.Name, got.Name, got.Rarity, engine.Overall(got))
+			}
+		}
+	}
 }

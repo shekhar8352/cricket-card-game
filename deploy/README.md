@@ -52,7 +52,8 @@ to it, which would replace the live database and Redis containers and open both 
 their 14. That version knows nothing of resets. When it starts, it adds the trophies won since the reset on top of
 the ones from before it, and raises personal bests to totals nobody reached. They stay wrong after the newer
 version is back. It also plays by the old trophy rules. The cards and trophies of a reset stay as they are, and
-versions after this one are safe to go back to.
+versions after this one are safe to go back to. Matches that finish on a version from before the season goals
+(`017_season_goals.sql`) count towards no goal, and nobody can choose a retired legend until the newer version is back.
 
 If there is no other way, keep a copy of the personal bests **before** starting the old version:
 ```bash
@@ -97,6 +98,28 @@ WITH fixed AS (
 UPDATE users SET trophies = trophies + back FROM fixed WHERE id = fixed.user_id;
 ```
 Their arena and personal best follow when the API next starts, or after their next ranked match.
+
+## Season goals and retired legends
+Goals are counted in `season_goals`, one row each time a player does one. A chosen legend is in `season_legends`.
+To see how often a player has done each goal, with the player's name filled in:
+```bash
+docker compose -f docker-compose.prod.yml exec postgres psql -U cricket cricket -c "SELECT g.season, g.goal, count(*) AS done FROM season_goals g JOIN users u ON u.id = g.user_id WHERE u.username = '<name>' GROUP BY g.season, g.goal ORDER BY g.season, g.goal"
+```
+How often each goal is needed is in `server/internal/season/goals.go`. To see the legends they chose:
+```bash
+docker compose -f docker-compose.prod.yml exec postgres psql -U cricket cricket -c "SELECT l.season, l.player_id, l.created_at, c.level, c.id IS NULL AS card_gone FROM season_legends l JOIN users u ON u.id = l.user_id LEFT JOIN cards c ON c.id = l.card_id WHERE u.username = '<name>' ORDER BY l.season"
+```
+This takes one choice back, so that the player can choose again. **It deletes the legend's card**, and any training
+spent on it is lost. `<season>` is the season the legend was earned in. Running it twice does no harm, unless the
+player has chosen again in between:
+```sql
+WITH undone AS (
+  DELETE FROM season_legends l USING users u
+  WHERE u.username = '<name>' AND l.user_id = u.id AND l.season = <season>
+  RETURNING l.card_id
+)
+DELETE FROM cards WHERE id IN (SELECT card_id FROM undone) RETURNING player_id, level;
+```
 
 ## GitHub secrets (Settings → Secrets and variables → Actions)
 | Name | Value |

@@ -10,6 +10,7 @@ import (
 	"github.com/sudhanshushekhar/cricket-card-game/internal/bot"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/engine"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/season"
+	"github.com/sudhanshushekhar/cricket-card-game/internal/seedcatalog"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/store"
 	"github.com/sudhanshushekhar/cricket-card-game/internal/trophy"
 )
@@ -41,6 +42,8 @@ type SeasonState struct {
 	Owes bool        `json:"owes"` // the player has to choose their 14 for Now
 	// Placement is null for a player with no placement matches to play.
 	Placement *PlacementNow `json:"placement"`
+	Goals     *GoalCount    `json:"goals"`  // null outside a season
+	Claims    []int         `json:"claims"` // the seasons with a retired legend to choose now
 }
 
 // PlacementNow is how far a player is with a season's placement matches.
@@ -61,6 +64,9 @@ type SeasonView struct {
 	CreditMax   int               `json:"creditMax"`
 	TrainingXP  int               `json:"trainingXp"`
 	Trophies    *SeasonTrophies   `json:"trophies"` // null when there is nothing to choose
+	Weeks       []GoalWeek        `json:"weeks"`    // the goals of the season being played
+	Legends     []engine.Card     `json:"legends"`  // what its goals can earn, or those of the season announced
+	ToClaim     []LegendClaim     `json:"toClaim"`  // the details of Claims
 }
 
 // SeasonTrophies is what a reset does to a player's trophies.
@@ -106,6 +112,10 @@ func (e *SeasonRefusal) Error() string { return e.Msg }
 
 func stale(format string, args ...any) error {
 	return &SeasonRefusal{Msg: fmt.Sprintf(format, args...), Stale: true}
+}
+
+func refuse(format string, args ...any) error {
+	return &SeasonRefusal{Msg: fmt.Sprintf(format, args...)}
 }
 
 // OwesChoice reports whether the player still has to choose their 14 for the
@@ -206,15 +216,34 @@ func (s *Service) botLimits(ctx context.Context, user store.User) (bot.Limits, e
 
 // SeasonState is the season, the next one, and whether the player owes a choice.
 func (s *Service) SeasonState(ctx context.Context, user store.User) (SeasonState, error) {
-	t := time.Now()
-	_, owes, err := s.owesAt(ctx, user, t)
+	out, _, err := s.stateWithGoals(ctx, user, time.Now())
+	return out, err
+}
+
+// stateWithGoals also returns the player's goals in every season, empty outside
+// a season.
+func (s *Service) stateWithGoals(ctx context.Context, user store.User, t time.Time) (SeasonState, map[int]map[string]int, error) {
+	now, owes, err := s.owesAt(ctx, user, t)
 	if err != nil {
-		return SeasonState{}, err
+		return SeasonState{}, nil, err
 	}
 	out := SeasonDates(s.Store.Season, t)
-	out.Owes = owes
-	out.Placement, err = s.placementAt(ctx, user, t)
-	return out, err
+	out.Owes, out.Claims = owes, []int{}
+	if out.Now == nil {
+		return out, nil, nil
+	}
+	if out.Placement, err = s.placementAt(ctx, user, t); err != nil {
+		return out, nil, err
+	}
+	progress, err := s.Store.GoalProgress(ctx, user.ID)
+	if err != nil {
+		return out, nil, err
+	}
+	out.Goals = &GoalCount{Done: season.Finished(progress[now.Number]), Need: season.GoalsNeeded, Total: len(season.Goals)}
+	if !owes { // the 14 come first
+		out.Claims, err = s.legendsToClaim(ctx, user.ID, now, progress)
+	}
+	return out, progress, err
 }
 
 // SeasonDates is the season running at t and the next one, the same for everyone.
@@ -234,9 +263,20 @@ func SeasonDates(c season.Calendar, t time.Time) (out SeasonState) {
 // SeasonFor is everything the page for choosing shows. A player who owes a
 // choice but can't field seven within the limits gets the missing cards here.
 func (s *Service) SeasonFor(ctx context.Context, user store.User) (SeasonView, error) {
-	out := SeasonView{Barred: []string{}, TrainingXP: user.TrainingXP}
+	out := SeasonView{Barred: []string{}, TrainingXP: user.TrainingXP, Weeks: []GoalWeek{}, Legends: []engine.Card{}, ToClaim: []LegendClaim{}}
+	t := time.Now()
+	var progress map[int]map[string]int
 	var err error
-	if out.SeasonState, err = s.SeasonState(ctx, user); err != nil {
+	if out.SeasonState, progress, err = s.stateWithGoals(ctx, user, t); err != nil {
+		return out, err
+	}
+	if now, on := s.Store.Season.At(t); on {
+		out.Weeks = goalWeeks(now, progress[now.Number])
+		out.Legends = seedcatalog.LegendsOf(now.Number)
+	} else if out.Next != nil {
+		out.Legends = seedcatalog.LegendsOf(out.Next.Number)
+	}
+	if out.ToClaim, err = s.claimDetails(ctx, user.ID, out.Claims); err != nil {
 		return out, err
 	}
 	number := 0
