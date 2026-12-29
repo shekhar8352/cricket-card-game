@@ -1,5 +1,5 @@
 import { capOf } from './training'
-import type { PlayerCard as Card, Rarity, Role } from '../types/engine'
+import type { PlayerCard as Card, Rarity, Role, SeasonState } from '../types/engine'
 
 /**
  * Client-side mirror of the server's rules for the 14 cards a player takes into
@@ -14,6 +14,16 @@ export const moment = (at: string) => new Date(at).toLocaleString(undefined, { d
 
 /** A weekly limit in words. No card goes past level 10, so there each card's own maximum counts. */
 export const levelWords = (limit: number) => (limit >= 10 ? 'their own maximum' : `level ${limit}`)
+
+/** What a player has to do to join the season's leaderboard, or null if they are on it. */
+export function joinBoard({ now, owes, placement }: SeasonState): string | null {
+  if (!now) return null
+  if (owes) return 'Choose your 14 and play 5 placement matches to join.'
+  if (!placement) return null
+  const left = placement.of - placement.played
+  if (left === placement.of) return `Play your ${left} placement matches to join.`
+  return `Play ${left} more placement ${left === 1 ? 'match' : 'matches'} to join.`
+}
 
 /** Places for each role, and how many a team of seven needs. */
 const ROLES: { role: Role; total: number; need: number; one: string }[] = [

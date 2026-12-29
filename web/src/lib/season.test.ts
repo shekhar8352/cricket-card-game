@@ -1,4 +1,4 @@
-import { byWorth, check, levelWords, lost, places, ratingAtLevelOne, roomFor, stayTrained, stillOwned, toggled, unfilledStays, whyNot } from './season'
+import { byWorth, check, levelWords, lost, places, ratingAtLevelOne, roomFor, stayTrained, stillOwned, toggled, unfilledStays, whyNot, joinBoard } from './season'
 import type { Attributes, PlayerCard, Rarity, Role } from '../types/engine'
 
 function eq(actual: unknown, expected: unknown, what: string) {
@@ -112,4 +112,11 @@ eq(unfilledStays(good, ['id-p10'], good.map((c) => c.id)), [], 'everyone else st
 
 // The limit after the last weekly one is no limit: each card's own maximum counts.
 eq([6, 8, 10].map(levelWords), ['level 6', 'level 8', 'their own maximum'], 'a weekly limit in words')
+
+// How to get on the season's leaderboard.
+const board = (over: object) => joinBoard({ now: { number: 1 }, next: null, owes: false, placement: null, ...over } as Parameters<typeof joinBoard>[0])
+const played = (n: number) => board({ placement: { played: n, of: 5, step: 400 } })
+eq([board({}), board({ now: null })], [null, null], 'on the board, or no season')
+eq(board({ owes: true }), 'Choose your 14 and play 5 placement matches to join.', 'has yet to choose')
+eq([0, 2, 4].map(played), ['Play your 5 placement matches to join.', 'Play 3 more placement matches to join.', 'Play 1 more placement match to join.'], 'placements to play')
 console.log('season ok')

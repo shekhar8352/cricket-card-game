@@ -5,6 +5,7 @@ import { Choice, EmptyState, PageHeader, Panel } from '../components/ui/chrome'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ChevronRight } from 'lucide-react'
+import { joinBoard } from '../lib/season'
 
 /** Division number from a label like "Gold II" (0 for the top arena). */
 const divisionOf = (label?: string) => (label?.endsWith(' III') ? 3 : label?.endsWith(' II') ? 2 : label?.endsWith(' I') ? 1 : 0)
@@ -18,14 +19,22 @@ export function LeaderboardPage() {
     enabled: tab === 'global' || !!me.data,
   })
   const you = (q.data ?? []).find((r) => r.me)
+  const season = me.data?.season
+  const join = season && joinBoard(season)
 
   return (
     <div>
-      <PageHeader title="Leaderboard" lede="Trophies decide the order. Arenas group players at a similar level. Tap a player to see their stats and default seven." />
+      <PageHeader title={season?.now ? `Season ${season.now.number} leaderboard` : 'Leaderboard'} lede="Trophies decide the order. Arenas group players at a similar level. Tap a player to see their stats and default seven." />
       <div className="chip-row mb-4" role="group" aria-label="Leaderboard scope">
         <Choice pressed={tab === 'global'} onClick={() => setTab('global')}>Global</Choice>
         <Choice pressed={tab === 'arena'} onClick={() => setTab('arena')}>My arena{me.data?.user.arena ? ` · ${me.data.user.arena}` : ''}</Choice>
       </div>
+      {join && (
+        <Panel className="mb-4">
+          <p className="font-semibold">You’re not on this leaderboard yet</p>
+          <p className="text-muted">{join}</p>
+        </Panel>
+      )}
       {you && (
         <Panel className="mb-4">
           <p className="text-muted">Your place</p>
@@ -35,7 +44,7 @@ export function LeaderboardPage() {
       {q.isPending ? (
         <p className="text-muted">Loading standings…</p>
       ) : (q.data ?? []).length === 0 ? (
-        <EmptyState title="No one ranked yet" body="Play a match and your name will land on this list." />
+        <EmptyState title="No one ranked yet" body={season?.now ? 'Players join once they finish their placement matches.' : 'Play a match and your name will land on this list.'} />
       ) : (
         <div className="overflow-x-auto rounded-xl border border-border bg-card">
           <table className="w-full text-sm sm:text-base">
