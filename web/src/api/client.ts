@@ -1,5 +1,6 @@
 import type { SavedDefault } from '../lib/plan'
-import type { AccountStats, CallBody, PublicProfile, EngineModel, LeaderRow, MatchDTO, OddsRequest, OddsResult, PathOption, PlayerCard, SeasonChoice, SeasonOutcome, SeasonState, SeasonView, Streak, SuperOverPicks, Tournament, TournamentSummary, TrainResult, TrophyProgress, User } from '../types/engine'
+import { filterQuery, type SplitFilters } from '../lib/splits'
+import type { AccountStats, CallBody, PublicProfile, EngineModel, LeaderRow, MatchDTO, OddsRequest, OddsResult, PathOption, PlayerCard, SeasonChoice, SeasonOutcome, SeasonState, SeasonView, Splits, Streak, SuperOverPicks, Tournament, TournamentSummary, TrainResult, TrophyProgress, User } from '../types/engine'
 
 /** Before a match the player picks the seven, the captain, the orders and a game plan for each discipline. */
 export interface LineupBody {
@@ -79,6 +80,8 @@ export const api = {
     req<MatchDTO>(`/matches/${id}/superover`, { method: 'POST', body: JSON.stringify(body) }),
   myStats: () => req<AccountStats>('/me/stats'),
   profile: (userId: string) => req<PublicProfile>(`/users/${userId}`),
+  /** Ranked matches added up, yours when there is no userId. */
+  splits: (userId: string | null, filters: SplitFilters) => req<Splits>(`${userId ? `/users/${userId}` : '/me'}/splits${filterQuery(filters)}`),
   engineModel: () => req<EngineModel>('/engine/model'),
   engineOdds: (body: OddsRequest) => req<OddsResult>('/engine/odds', { method: 'POST', body: JSON.stringify(body) }),
   cards: () => req<PlayerCard[]>('/cards'),

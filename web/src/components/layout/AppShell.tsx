@@ -4,7 +4,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { api, setToken } from '../../api/client'
 import { useUI } from '../../store/ui'
-import { Home, Play, Layers, Dumbbell, Medal, History, Users, Moon, Sun, LogOut, Menu, UserRound, BookOpen } from 'lucide-react'
+import { Home, Play, Layers, Dumbbell, Medal, History, Users, Moon, Sun, LogOut, Menu, UserRound, BookOpen, ChartLine } from 'lucide-react'
 import { cn } from '../../lib/cn'
 import { Brand } from '../ui/chrome'
 
@@ -29,6 +29,7 @@ const groups = [
     links: [
       { to: '/leaderboard', label: 'Leaderboard', icon: Medal },
       { to: '/history', label: 'History', icon: History },
+      { to: '/stats', label: 'Stats', icon: ChartLine },
       { to: '/account', label: 'Account', icon: UserRound },
     ],
   },
@@ -51,6 +52,7 @@ const moreLinks = [
   { to: '/training', label: 'Training', icon: Dumbbell },
   { to: '/leaderboard', label: 'Leaderboard', icon: Medal },
   { to: '/history', label: 'History', icon: History },
+  { to: '/stats', label: 'Stats', icon: ChartLine },
 ]
 
 function itemClass(active: boolean) {

@@ -4,7 +4,7 @@ import { GoalMarks } from '../components/trophy/GoalMarks'
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router-dom'
-import { ArrowLeft, CalendarDays, Crown, Link2, Target, TrendingUp, Trophy } from 'lucide-react'
+import { ArrowLeft, CalendarDays, ChartLine, Crown, Link2, Target, TrendingUp, Trophy } from 'lucide-react'
 import { api } from '../api/client'
 import { Button } from '../components/ui/button'
 import { EmptyState, Panel } from '../components/ui/chrome'
@@ -77,6 +77,10 @@ export function ProfilePage() {
       </section>
 
       <DefaultSeven profile={p} />
+
+      <Link to={`/players/${id}/stats`} className="inline-flex min-h-11 items-center gap-1.5 font-semibold text-accent underline underline-offset-2">
+        <ChartLine size={16} aria-hidden /> See all stats
+      </Link>
 
       <CareerSections
         data={p}

@@ -13,6 +13,7 @@ import { SeasonPage } from './pages/Season'
 import { ProfilePage } from './pages/Profile'
 import { LeaderboardPage } from './pages/Leaderboard'
 import { HistoryPage } from './pages/History'
+import { StatsPage } from './pages/Stats'
 import { SquadPage } from './pages/Squad'
 import { AccountPage } from './pages/Account'
 import { EnginePage } from './pages/Engine'
@@ -50,7 +51,9 @@ export default function App() {
         <Route path="/season" element={<SeasonPage />} />
         <Route path="/leaderboard" element={<LeaderboardPage />} />
         <Route path="/players/:id" element={<ProfilePage />} />
+        <Route path="/players/:id/stats" element={<StatsPage />} />
         <Route path="/history" element={<HistoryPage />} />
+        <Route path="/stats" element={<StatsPage />} />
         <Route path="/account" element={<AccountPage />} />
         <Route path="/engine" element={<EnginePage />} />
         <Route path="/match/:id/lineup" element={<LineupPage />} />
