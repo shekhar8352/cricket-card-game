@@ -31,3 +31,22 @@ func TestEveryWaitsForTheRunningPass(t *testing.T) {
 		t.Fatal("done never closed")
 	}
 }
+
+// A pass runs step by step, then nothing happens until the rest is over.
+func TestThenRest(t *testing.T) {
+	steps := 0
+	run := thenRest(40*time.Millisecond, func(context.Context) bool { steps++; return steps%3 == 0 })
+	for range 10 {
+		run(context.Background())
+	}
+	if steps != 3 {
+		t.Fatalf("%d steps before the rest, want 3", steps)
+	}
+	time.Sleep(50 * time.Millisecond)
+	for range 10 {
+		run(context.Background())
+	}
+	if steps != 6 {
+		t.Fatalf("%d steps after the rest, want 6", steps)
+	}
+}

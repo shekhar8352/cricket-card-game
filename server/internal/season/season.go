@@ -58,6 +58,12 @@ func (c Calendar) At(t time.Time) (s Season, ok bool) {
 	return s, true
 }
 
+// Dates are when a season starts and ends, from 1 up.
+func (c Calendar) Dates(number int) (start, end time.Time) {
+	start = c.Start.Add(time.Duration(number-1) * Length)
+	return start, start.Add(Length)
+}
+
 // Next is the season after the one running at t, or Season 1 before it starts.
 // ok is false until Notice before it does.
 func (c Calendar) Next(t time.Time) (number int, startsAt time.Time, ok bool) {

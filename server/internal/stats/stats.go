@@ -139,6 +139,8 @@ func Build(matches []Match) Report {
 
 	for _, m := range ms {
 		res := m.Result
+		ratings := engine.PlayerRatings(res) // from the match as saved, so they stay the ones players were shown
+		Recount(&res)
 		byCard := map[string]engine.Card{}
 		for _, c := range m.Cards {
 			byCard[c.ID] = c
@@ -274,7 +276,6 @@ func Build(matches []Match) Report {
 			}
 		}
 		inXI := map[string]bool{}
-		ratings := engine.PlayerRatings(res)
 		for _, c := range m.Cards {
 			if p, ok := info(c.ID); ok && !inXI[p.PlayerID] {
 				inXI[p.PlayerID] = true

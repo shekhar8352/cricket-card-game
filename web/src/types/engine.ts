@@ -1018,3 +1018,76 @@ export interface SeasonOutcome {
   trophiesBefore: number
   trophiesAfter: number
 }
+
+/** Balls added up: runs, legal balls, wickets, dots, fours and sixes. The server leaves out zeros. */
+export interface Tally {
+  r?: number
+  b?: number
+  w?: number
+  d?: number
+  4?: number
+  6?: number
+}
+
+/** How a set of matches went, with the team's own batting and bowling. */
+export interface SplitRecord {
+  matches: number
+  won: number
+  lost: number
+  tied: number
+  bat: Tally
+  bowl: Tally
+}
+
+/** The team's batting or bowling. Pace and spin are what it faced, or what it bowled. */
+export interface SplitSide {
+  phases: [Tally, Tally, Tally]
+  pace: Tally
+  spin: Tally
+}
+
+export interface Recent {
+  matchId: string
+  at: string
+  outcome: 'W' | 'L' | 'T'
+  bat: Tally
+  bowl: Tally
+}
+
+/** A cricketer's batting or bowling. Only batting has pace and spin. */
+export interface SplitSkill {
+  innings: number
+  all: Tally
+  pace?: Tally
+  spin?: Tally
+  pitches: Partial<Record<Pitch, Tally>>
+}
+
+export interface SplitCricketer {
+  playerId: string
+  name: string
+  country: string
+  role: Role
+  bat?: SplitSkill
+  bowl?: SplitSkill
+}
+
+/** The ranked matches that fit the filters, added up. */
+export interface Splits {
+  username: string
+  /** Matches added up so far, of all those played. Neither depends on the filters. */
+  counted: number
+  played: number
+  /** The seasons so far, newest first. */
+  seasons: number[]
+  total: SplitRecord
+  batting: SplitSide
+  bowling: SplitSide
+  /** Only what occurred is here. */
+  pitches: Partial<Record<Pitch, SplitRecord>>
+  order: Partial<Record<'first' | 'second', SplitRecord>>
+  opponents: Partial<Record<'bots' | 'players', SplitRecord>>
+  /** The last 59 at most, oldest first. */
+  recent: Recent[]
+  cricketers: SplitCricketer[]
+}

@@ -1,0 +1,130 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/sudhanshushekhar/cricket-card-game/internal/engine"
+	"github.com/sudhanshushekhar/cricket-card-game/internal/season"
+	"github.com/sudhanshushekhar/cricket-card-game/internal/stats"
+	"github.com/sudhanshushekhar/cricket-card-game/internal/store"
+)
+
+// sheetFilter reads the Stats page's filters. One left out, or empty, means
+// everything.
+func sheetFilter(q url.Values, cal season.Calendar, now time.Time) (f store.SheetFilter, err error) {
+	either := func(name, yes, no string) (*bool, error) {
+		switch v := q.Get(name); v {
+		case "":
+			return nil, nil
+		case yes, no:
+			b := v == yes
+			return &b, nil
+		default:
+			return nil, fmt.Errorf("%s must be %s or %s", name, yes, no)
+		}
+	}
+	if f.VsBot, err = either("vs", "bots", "players"); err != nil {
+		return f, err
+	}
+	if f.BatFirst, err = either("bat", "first", "second"); err != nil {
+		return f, err
+	}
+	f.Pitch = q.Get("pitch")
+	if f.Pitch != "" && !slices.ContainsFunc(engine.Pitches, func(p engine.PitchDef) bool { return string(p.Code) == f.Pitch }) {
+		return f, errors.New("unknown pitch")
+	}
+	switch v := q.Get("season"); v {
+	case "":
+	case "before":
+		f.To = cal.Start // zero without seasons: every match is before one
+	default:
+		n, err := strconv.Atoi(v)
+		if latest, _ := cal.At(now); err != nil || n < 1 || n > latest.Number {
+			return f, errors.New("unknown season")
+		}
+		f.From, f.To = cal.Dates(n)
+	}
+	return f, nil
+}
+
+func (s *Server) mySplits(w http.ResponseWriter, r *http.Request) { s.splits(w, r, userFrom(r)) }
+
+func (s *Server) userSplits(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		http.Error(w, "bad id", 400)
+		return
+	}
+	u, err := s.Store.UserByID(r.Context(), id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		http.Error(w, "player not found", 404)
+		return
+	} else if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	s.splits(w, r, u)
+}
+
+// splits answers with a player's ranked matches added up, as counts.
+func (s *Server) splits(w http.ResponseWriter, r *http.Request, u store.User) {
+	ctx, now := r.Context(), time.Now()
+	filter, err := sheetFilter(r.URL.Query(), s.Store.Season, now)
+	if err != nil {
+		http.Error(w, err.Error(), 400)
+		return
+	}
+	rows, err := s.Store.Sheets(ctx, u.ID, filter)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	matches := make([]stats.Played, len(rows))
+	for i, x := range rows {
+		matches[i] = stats.Played{MatchID: x.MatchID.String(), At: x.PlayedAt, VsBot: x.VsBot, BatFirst: x.BatFirst, Pitch: x.Pitch, Outcome: x.Outcome}
+		if err := json.Unmarshal(x.Data, &matches[i].Sheet); err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+	}
+	out := struct {
+		stats.Splits
+		Username string `json:"username"`
+		Counted  int    `json:"counted"` // of Played, whatever the filter
+		Played   int    `json:"played"`
+		Seasons  []int  `json:"seasons"` // so far, newest first
+	}{Splits: stats.AddUp(matches), Username: u.Username, Seasons: []int{}}
+	if out.Counted, out.Played, err = s.Store.SheetCount(ctx, u.ID); err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	ids := make([]string, len(out.Cricketers))
+	for i, c := range out.Cricketers {
+		ids[i] = c.PlayerID
+	}
+	who, err := s.Store.PlayerNames(ctx, ids)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	for i := range out.Cricketers {
+		c := &out.Cricketers[i]
+		p := who[c.PlayerID]
+		c.Name, c.Country, c.Role = p.Name, p.Country, string(p.Role)
+	}
+	latest, _ := s.Store.Season.At(now)
+	for n := latest.Number; n > 0; n-- {
+		out.Seasons = append(out.Seasons, n)
+	}
+	writeJSON(w, 200, out)
+}
