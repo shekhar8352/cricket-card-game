@@ -5,7 +5,7 @@ import { FIELD_ZONES, type BallScene, type FieldZone } from './ballScene'
 export interface Point { x: number; y: number }
 export interface Spot extends Point { out: boolean }
 
-const CENTRE = 100
+export const CENTRE = 100
 /** The rope's distance from the centre. */
 export const ROPE = 94
 /** How far from the centre each batting call aims: inside the ring, at it, or at the rope. */

@@ -22,7 +22,7 @@ const (
 // StartsAt is when Season 1 starts, such as "2030-01-07T00:00:00Z". Empty means
 // there are no seasons. Never change it once Season 1 has started: seasons are
 // counted from it, so players could be asked to choose their cards again.
-var StartsAt = ""
+var StartsAt = "2026-12-31T18:30:00Z" // midnight in India on 1 January 2027
 
 // Calendar works out which season it is. A zero Start means no seasons.
 type Calendar struct{ Start time.Time }

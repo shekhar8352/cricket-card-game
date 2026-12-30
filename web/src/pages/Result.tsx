@@ -10,6 +10,7 @@ import { cn } from '../lib/cn'
 import { ratingBand } from '../lib/ratings'
 import { boostedCardLabel, matchPath, STAGE_LABEL } from '../lib/labels'
 import { goalStep } from '../lib/goals'
+import { countedInnings, mainBalls } from '../lib/matchReport'
 import { nextWin, placedText, PLACEMENTS } from '../lib/trophies'
 import { RatingBadge } from '../components/card/RatingBadge'
 import { PlayerAvatar } from '../components/card/PlayerAvatar'
@@ -17,7 +18,7 @@ import type { PlayerCard as Card, ResultExtras } from '../types/engine'
 import { useSeasonGate } from '../components/season/useSeasonGate'
 import { ArenaBadge } from '../components/trophy/ArenaBadge'
 import { MobileTabs } from '../components/ui/MobileTabs'
-import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { MatchReport } from '../components/report/MatchReport'
 
 export function ResultPage() {
   const { id } = useParams()
@@ -27,7 +28,7 @@ export function ResultPage() {
   const me = useQuery({ queryKey: ['me'], queryFn: api.me })
   const [flip, setFlip] = useState<Record<number, boolean>>({})
   const [busy, setBusy] = useState(false)
-  const [tab, setTab] = useState<'summary' | 'ratings' | 'scorecard' | 'charts'>('summary')
+  const [tab, setTab] = useState<'summary' | 'ratings' | 'scorecard' | 'report'>('summary')
   const m = match.data
   const res = m?.result
   const model = useQuery({ queryKey: ['engine-model'], queryFn: api.engineModel, staleTime: Infinity })
@@ -45,8 +46,11 @@ export function ResultPage() {
   const sideName = (side: string) => (side === yourSide ? me.data?.user.username ?? 'You' : m.opponent.name)
   const winnerName = tie ? '' : sideName(res.winner)
   const cardOf = (cardId: string) => cards.find((c) => c.id === cardId)
-  const allBat = res.innings.flatMap((inn) => inn.batters)
-  const allBowl = res.innings.flatMap((inn) => inn.bowlers)
+  // Counted from the balls, so the scorecard adds up and agrees with the report.
+  const balls = mainBalls(res.balls ?? [])
+  const scorecard = res.innings.map((inn, i) => countedInnings(inn, i as 0 | 1, balls))
+  const allBat = scorecard.flatMap((inn) => inn.batters)
+  const allBowl = scorecard.flatMap((inn) => inn.bowlers)
   const topBat = allBat.slice().sort((a, b) => b.runs - a.runs || a.balls - b.balls)[0]
   const topBowl = allBowl.slice().sort((a, b) => b.wickets - a.wickets || a.runs - b.runs)[0]
   const potm = res.playerOfMatch ? cardOf(res.playerOfMatch) : undefined
@@ -54,15 +58,6 @@ export function ResultPage() {
   const potmBowl = allBowl.find((b) => b.cardId === res.playerOfMatch && b.balls > 0)
   const potmLine = [potmBat && `${potmBat.runs} (${potmBat.balls})`, potmBowl && `${potmBowl.wickets}/${potmBowl.runs}`].filter(Boolean).join(' & ') || 'Match-winning impact'
   const trophy = (delta ?? 0) > 0 ? `Gained ${delta} trophies` : (delta ?? 0) < 0 ? `Lost ${Math.abs(delta ?? 0)} trophies` : 'Trophies unchanged'
-
-  const worm = (res.balls ?? []).reduce<{ ball: number; First: number; Second: number }[]>((acc, b) => {
-    const last = acc[acc.length - 1] ?? { ball: 0, First: 0, Second: 0 }
-    const next = { ball: acc.length + 1, First: last.First, Second: last.Second }
-    if (b.innings === 0) next.First = b.score
-    else next.Second = b.score
-    acc.push(next)
-    return acc
-  }, [])
 
   const ex = res.extras
   const myLineup = m.youAreHome ? m.homeLineup : m.awayLineup
@@ -221,7 +216,7 @@ export function ResultPage() {
           { key: 'summary', label: 'Summary' },
           { key: 'ratings', label: 'Ratings' },
           { key: 'scorecard', label: 'Scorecard' },
-          { key: 'charts', label: 'Charts' },
+          { key: 'report', label: 'Report' },
         ]}
       />
 
@@ -302,7 +297,7 @@ export function ResultPage() {
       )}
 
       <div className={cn('space-y-4 lg:space-y-6', only('scorecard'))}>
-      {res.innings.map((inn, i) => (
+      {scorecard.map((inn, i) => (
         <Panel key={i} className="overflow-x-auto">
           <h2 className="font-display text-2xl font-semibold mb-3">
             {sideName(inn.battingSide)} · {inn.runs}/{inn.wickets} <span className="text-muted text-lg">({Math.floor(inn.balls / 6)}.{inn.balls % 6} ov)</span>
@@ -354,38 +349,8 @@ export function ResultPage() {
       ))}
       </div>
 
-      <div className={cn('grid lg:grid-cols-2 gap-4', tab !== 'charts' && 'hidden lg:grid')}>
-        <Panel>
-          <h2 className="font-display text-2xl font-semibold mb-2">Run comparison</h2>
-          <p className="text-sm text-muted mb-2">{sideName(res.innings[0].battingSide)} in green, {sideName(res.innings[1].battingSide)} in orange.</p>
-          <div className="h-56">
-            <ResponsiveContainer>
-              <LineChart data={worm}>
-                <CartesianGrid stroke="var(--border)" />
-                <XAxis dataKey="ball" tick={{ fill: 'var(--muted)', fontSize: 12 }} />
-                <YAxis tick={{ fill: 'var(--muted)', fontSize: 12 }} />
-                <Tooltip />
-                <Legend />
-                <Line dataKey="First" name={sideName(res.innings[0].battingSide)} stroke="var(--accent-bright)" dot={false} />
-                <Line dataKey="Second" name={sideName(res.innings[1].battingSide)} stroke="var(--cta)" dot={false} />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-        </Panel>
-        <Panel>
-          <h2 className="font-display text-2xl font-semibold mb-2">Innings totals</h2>
-          <div className="h-56">
-            <ResponsiveContainer>
-              <BarChart data={res.innings.map((inn) => ({ name: sideName(inn.battingSide), Runs: inn.runs }))}>
-                <CartesianGrid stroke="var(--border)" />
-                <XAxis dataKey="name" tick={{ fill: 'var(--muted)', fontSize: 12 }} />
-                <YAxis tick={{ fill: 'var(--muted)', fontSize: 12 }} />
-                <Tooltip />
-                <Bar dataKey="Runs" fill="var(--accent-bright)" radius={[8, 8, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </Panel>
+      <div className={only('report')}>
+        <MatchReport m={m} sideName={sideName} cardName={name} />
       </div>
     </div>
   )
