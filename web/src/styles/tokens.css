@@ -18,6 +18,9 @@
   --six: #7c3aed;
   --wicket: #dc2626;
   --wicket-fg: #ffffff;
+  /* The two sides in charts. Told apart by colour-blind readers too, and 3:1 on the cards. */
+  --chart-you: #0b7a4b;
+  --chart-them: #2a78d6;
   --extras: #c2410c;
   --bronze: #8a5a22;
   --silver: #4b5563;
@@ -47,6 +50,8 @@
   --six: #c4a5ff;
   --wicket: #ff6b6b;
   --wicket-fg: #2a0606;
+  --chart-you: #1fa564;
+  --chart-them: #3987e5;
   --extras: #ffb27a;
   --bronze: #e7b98a;
   --silver: #dbe2ea;
