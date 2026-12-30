@@ -92,16 +92,24 @@ func main() {
 			log.Fatal(err)
 		}
 	}()
+	// Matches without a sheet for the Stats page, 2 a second so that a small
+	// server doesn't notice, then again every hour.
+	filler := api.Match.NewSheetFiller()
+	sheetsDone := every(ctx, time.Second, thenRest(time.Hour, func(ctx context.Context) bool { return filler.Step(ctx, 2) }))
 	<-ctx.Done()
 	shctx, c2 := context.WithTimeout(context.Background(), 5*time.Second)
 	defer c2()
 	_ = srv.Shutdown(shctx)
 	// Let a pass of the overdue job that is still playing finish before the
-	// database closes under it.
-	select {
-	case <-dueDone:
-	case <-time.After(10 * time.Second):
-		log.Printf("overdue job still running at shutdown")
+	// database closes under it, and the sheet being saved.
+	late := time.After(10 * time.Second)
+	for name, done := range map[string]<-chan struct{}{"overdue": dueDone, "match sheets": sheetsDone} {
+		select {
+		case <-done:
+		case <-late:
+			log.Printf("%s job still running at shutdown", name)
+			return
+		}
 	}
 }
 
@@ -123,6 +131,17 @@ func every(ctx context.Context, d time.Duration, fn func(context.Context)) <-cha
 		}
 	}()
 	return done
+}
+
+// thenRest makes a job of many steps out of step, which reports the end of a
+// pass. After one, nothing runs until the rest is over.
+func thenRest(rest time.Duration, step func(context.Context) (done bool)) func(context.Context) {
+	var until time.Time
+	return func(ctx context.Context) {
+		if time.Now().After(until) && step(ctx) {
+			until = time.Now().Add(rest)
+		}
+	}
 }
 
 // resolveDue acts once for matches played on calls whose call, break or

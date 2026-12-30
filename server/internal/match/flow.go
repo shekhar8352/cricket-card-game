@@ -676,6 +676,11 @@ func (s *Service) finishMatch(ctx context.Context, m store.MatchRow, res engine.
 			log.Printf("match %s: rivalries: %v", m.ID, err)
 		}
 	}
+	// Last, so that nothing a player earned waits for it. The background job
+	// makes up for a sheet that wasn't saved.
+	if err := s.saveSheets(ctx, m, res, slices.Concat(home.Cards, away.Cards)); err != nil {
+		log.Printf("match %s: sheet: %v", m.ID, err)
+	}
 	s.publish(ctx, m, "complete")
 	s.afterComplete(ctx, m)
 	return nil

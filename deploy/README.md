@@ -55,6 +55,9 @@ version is back. It also plays by the old trophy rules. The cards and trophies o
 versions after this one are safe to go back to. Matches that finish on a version from before the season goals
 (`017_season_goals.sql`) count towards no goal, and nobody can choose a retired legend until the newer version is back.
 
+Going back to a version from before the match summaries (`018_match_sheets.sql`) is safe. Matches played on it are
+added to the Stats page by themselves once the newer version is back.
+
 If there is no other way, keep a copy of the personal bests **before** starting the old version:
 ```bash
 docker compose -f docker-compose.prod.yml exec postgres psql -U cricket cricket -c "CREATE TABLE kept_bests AS SELECT id, best_trophies, best_at FROM users"
@@ -64,6 +67,17 @@ When the newer version is live again, put them back. A player whose total is abo
 docker compose -f docker-compose.prod.yml exec postgres psql -U cricket cricket -c "UPDATE users u SET best_trophies = greatest(k.best_trophies, u.trophies), best_at = CASE WHEN u.trophies > k.best_trophies THEN u.best_at ELSE k.best_at END FROM kept_bests k WHERE k.id = u.id AND EXISTS (SELECT 1 FROM user_seasons s WHERE s.user_id = u.id)"
 ```
 Then remove the copy with `DROP TABLE kept_bests`.
+
+## Summaries for the Stats page
+`match_sheets` holds one small row for each player and ranked match. Rows that are missing or out of date are added
+in the background, 2 matches a second (about 8 minutes for 1,000), and the log says `match sheets: added … matches`
+at the end. A match that can't be counted is logged once each time the API starts, and is left out of the page.
+
+Everything in the table comes from the saved matches. To count them all again, empty it and restart the API:
+```bash
+docker compose -f docker-compose.prod.yml exec postgres psql -U cricket cricket -c "TRUNCATE match_sheets"
+docker compose -f docker-compose.prod.yml restart api
+```
 
 ## Putting back a card lost in a season reset
 When a player starts a season, the cards they didn't choose are deleted. A copy of every card they had is kept
