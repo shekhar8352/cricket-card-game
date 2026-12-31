@@ -1,4 +1,4 @@
-import type { Pitch, Recent, SplitCricketer, SplitRecord, SplitSide, SplitSkill, Tally } from '../types/engine'
+import type { Pitch, Recent, Results, SplitCricketer, SplitSide, SplitSkill, Tally } from '../types/engine'
 import { PHASES } from './strategy'
 
 /**
@@ -24,9 +24,11 @@ function figure(value: number, from: number, enough: number, write: (n: number) 
   return { value: ok ? value : null, text: ok ? write(value) : '–', from, thin: from < enough }
 }
 
-const oneDecimal = (n: number) => n.toFixed(1)
-const whole = (n: number) => String(Math.round(n))
-const percent = (n: number) => `${Math.round(n)}%`
+/** Halves go up. The nudge is for those that come out a hair too small, such as 189 / 120 * 6. */
+const round = (n: number) => Math.round(n + 1e-9)
+const oneDecimal = (n: number) => (round(n * 10) / 10).toFixed(1)
+const whole = (n: number) => String(round(n))
+const percent = (n: number) => `${round(n)}%`
 /** 0 of 0 and 5 of 0 are both nothing to go by. */
 const ratio = (n = 0, of = 0) => (of ? n / of : NaN)
 
@@ -37,16 +39,17 @@ export const average = (t: Tally) => figure(ratio(t.r, t.w), t.b ?? 0, MIN_BALLS
 export const strikeRate = (t: Tally) => figure(ratio(t.r, t.b) * 100, t.b ?? 0, MIN_BALLS, whole)
 /** Dots or boundaries among the balls. */
 export const share = (n: number, balls: number) => figure(ratio(n, balls) * 100, balls, MIN_BALLS, percent)
-export const winRate = (r: SplitRecord) => figure(ratio(r.won, r.matches) * 100, r.matches, MIN_MATCHES, percent)
+export const winRate = (r: Results) => figure(ratio(r.won, r.matches) * 100, r.matches, MIN_MATCHES, percent)
+/** The match ratings of some cards. It rests on the matches they were in. */
+export const averageRating = (sum: number, cards: number, matches: number) => figure(ratio(sum, cards), matches, MIN_MATCHES, oneDecimal)
 /** A plain total: a fact, however few the balls. */
-const total = (n = 0): Figure => ({ value: n, text: String(n), from: n, thin: false })
+export const total = (n = 0): Figure => ({ value: n, text: n.toLocaleString(), from: n, thin: false })
 
 /** Matches in each point of the trend. */
 export const TREND_MATCHES = 10
 
 export interface TrendPoint {
-  /** The last of the matches it averages. */
-  matchId: string
+  /** When the last of the matches it averages was played. */
   at: string
   you: number
   them: number
@@ -63,7 +66,7 @@ export function trend(recent: Recent[]): TrendPoint[] {
       }
       return perOver(sum).value ?? 0
     }
-    return { matchId: last.matchId, at: last.at, you: rate('bat'), them: rate('bowl') }
+    return { at: last.at, you: rate('bat'), them: rate('bowl') }
   })
 }
 
@@ -142,15 +145,19 @@ export const battingRows = (all: SplitCricketer[]): CricketerRow[] =>
 export const bowlingRows = (all: SplitCricketer[]): CricketerRow[] =>
   all.flatMap(({ playerId, name, bowl }) => (bowl?.all.b ? [{ id: playerId, name, figures: bowled(bowl.all), pitches: onPitches(bowl, bowled) }] : []))
 
-export const TABS = [
+const TABS = [
   { key: 'overview', label: 'Overview' },
   { key: 'batting', label: 'Batting' },
   { key: 'bowling', label: 'Bowling' },
+  { key: 'tactics', label: 'Tactics' },
 ] as const
 export type StatsTab = (typeof TABS)[number]['key']
 
+/** Tactics are only for their owner. */
+export const tabsFor = (own: boolean) => TABS.filter((t) => own || t.key !== 'tactics')
+
 /** The tab in the page's address. */
-export const readTab = (q: URLSearchParams): StatsTab => TABS.find((t) => t.key === q.get('tab'))?.key ?? 'overview'
+export const readTab = (q: URLSearchParams, own: boolean): StatsTab => tabsFor(own).find((t) => t.key === q.get('tab'))?.key ?? 'overview'
 
 export interface SplitFilters {
   /** "before" Season 1, or a season's number. */

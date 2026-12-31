@@ -3,15 +3,17 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { ArrowLeft } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { Link, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom'
-import { api, ApiError } from '../api/client'
+import { api, retryUnlessRefused } from '../api/client'
 import { CricketerTable } from '../components/stats/CricketerTable'
 import { Filters } from '../components/stats/Filters'
 import { Overview } from '../components/stats/Overview'
+import { Tactics } from '../components/stats/Tactics'
 import { TeamSplits } from '../components/stats/TeamSplits'
 import { Button } from '../components/ui/button'
 import { EmptyState } from '../components/ui/chrome'
 import { cn } from '../lib/cn'
-import { BATTING_COLUMNS, battingRows, BOWLING_COLUMNS, bowlingRows, clearFilters, filterQuery, MIN_BALLS, PITCH_COLUMNS, readFilters, readTab, TABS, TEAM_COLUMNS, teamRows, winRate, type SplitFilters } from '../lib/splits'
+import { BATTING_COLUMNS, battingRows, BOWLING_COLUMNS, bowlingRows, clearFilters, filterQuery, MIN_BALLS, PITCH_COLUMNS, readFilters, readTab, tabsFor, TEAM_COLUMNS, teamRows, winRate, type SplitFilters } from '../lib/splits'
+import { readCaller } from '../lib/tacticStats'
 import type { SplitRecord, Splits } from '../types/engine'
 
 /** "98 matches: 61 won, 36 lost and 1 tied (62% won)" */
@@ -29,14 +31,13 @@ export function StatsPage() {
   const status = useRef<HTMLParagraphElement>(null)
   const filters = readFilters(query)
   const filtered = Object.keys(filters).length > 0
-  const tab = readTab(query)
   const me = useQuery({ queryKey: ['me'], queryFn: api.me })
   const own = !id || id === me.data?.user.id
+  const tab = readTab(query, own)
   const q = useQuery({
     queryKey: ['splits', id ?? 'me', filterQuery(filters)],
     queryFn: () => api.splits(id ?? null, filters),
-    // Asking again only helps when the server or the connection failed.
-    retry: (times, err) => times < 3 && !(err instanceof ApiError && err.status < 500),
+    retry: retryUnlessRefused,
     // The old figures stay while a filter loads, but never another player's.
     placeholderData: (old, last) => (last?.queryKey[1] === (id ?? 'me') ? keepPreviousData(old) : undefined),
   })
@@ -47,7 +48,7 @@ export function StatsPage() {
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- a filter is a new address too, and must not scroll
   }, [id])
 
-  function change(name: keyof SplitFilters | 'tab', value: string) {
+  function change(name: keyof SplitFilters | 'tab' | 'calls', value: string) {
     const next = new URLSearchParams(query)
     if (value) next.set(name, value)
     else next.delete(name)
@@ -102,17 +103,19 @@ export function StatsPage() {
             {s.total.matches > 0 ? (
               <Tabs.Root value={tab} onValueChange={(t) => change('tab', t === 'overview' ? '' : t)} activationMode="manual">
                 <Tabs.List aria-label="Stats" className="mb-4 flex gap-1 rounded-xl bg-black/5 p-1 dark:bg-white/5 sm:w-fit">
-                  {TABS.map((t) => (
+                  {tabsFor(own).map((t) => (
                     <Tabs.Trigger
                       key={t.key} value={t.key}
-                      className="min-h-11 flex-1 cursor-pointer rounded-lg px-3 text-base font-semibold text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent data-[state=active]:bg-[var(--card-bg)] data-[state=active]:text-fg data-[state=active]:shadow dark:data-[state=active]:bg-white/15 sm:px-6"
+                      className="min-h-11 flex-1 cursor-pointer rounded-lg px-1 text-sm font-semibold text-muted min-[375px]:text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent data-[state=active]:bg-[var(--card-bg)] data-[state=active]:text-fg data-[state=active]:shadow dark:data-[state=active]:bg-white/15 sm:px-6"
                     >
                       {t.label}
                     </Tabs.Trigger>
                   ))}
                 </Tabs.List>
                 <Tabs.Content value={tab} className="space-y-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
-                  {tab === 'overview' ? <Overview splits={s} name={own ? 'You' : s.username} /> : <Discipline key={tab} splits={s} kind={tab} own={own} />}
+                  {tab === 'overview' ? <Overview splits={s} name={own ? 'You' : s.username} />
+                    : tab === 'tactics' ? <Tactics filters={filters} total={s.total.matches} counted={s.counted} caller={readCaller(query)} onCaller={(c) => change('calls', c === 'all' ? '' : c)} clear={filtered && clear} />
+                    : <Discipline key={tab} splits={s} kind={tab} own={own} />}
                 </Tabs.Content>
               </Tabs.Root>
             ) : filtered ? (

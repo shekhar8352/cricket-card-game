@@ -544,7 +544,8 @@ export interface StatPlayer {
 }
 
 export interface TeamScore {
-  matchId: string
+  /** Only in your own stats: nobody else can open the match. */
+  matchId?: string
   runs: number
   wickets: number
   balls: number
@@ -1029,12 +1030,16 @@ export interface Tally {
   6?: number
 }
 
-/** How a set of matches went, with the team's own batting and bowling. */
-export interface SplitRecord {
+/** How a set of matches went. */
+export interface Results {
   matches: number
   won: number
   lost: number
   tied: number
+}
+
+/** The same with the team's own batting and bowling. */
+export interface SplitRecord extends Results {
   bat: Tally
   bowl: Tally
 }
@@ -1047,7 +1052,6 @@ export interface SplitSide {
 }
 
 export interface Recent {
-  matchId: string
   at: string
   outcome: 'W' | 'L' | 'T'
   bat: Tally
@@ -1090,4 +1094,73 @@ export interface Splits {
   /** The last 59 at most, oldest first. */
   recent: Recent[]
   cricketers: SplitCricketer[]
+}
+
+/** The overs in which one of your calls met one of theirs: an approach and a field, whichever side batted. */
+export interface Meeting {
+  mine: Approach | FieldPlan
+  theirs: Approach | FieldPlan
+  /** You called it, not your captain. Overs of the same pair by each come apart. */
+  own: boolean
+  overs: number
+  tally: Tally
+}
+
+/** The tactics of your own ranked matches that fit the filters, added up. Nobody else can ask for them. */
+export interface TacticsSplits {
+  /** As in Splits, but counted here only once a match's calls are. */
+  counted: number
+  played: number
+  /** Those with over calls. The oldest have none. */
+  matches: number
+  batting: Meeting[]
+  bowling: Meeting[]
+  /** By the number of good reads in a match. */
+  reads: Record<string, Results>
+  cards: Used[]
+  strokes: Used[]
+  /** Without those left to the captain. */
+  plans: Plan[]
+  captains: Led[]
+  paths: OnPath[]
+}
+
+/** A tactic card or masterstroke, when batting or when bowling. */
+export interface Used {
+  code: string
+  bat: boolean
+  overs: number
+  /** Overs you called, not your captain. */
+  own: number
+  tally: Tally
+  /** A match counts once, however often it was played there. */
+  results: Results
+}
+
+/** A game plan for an innings, batting or bowling. */
+export interface Plan {
+  code: string
+  bat: boolean
+  results: Results
+}
+
+/** A cricketer as captain. */
+export interface Led {
+  playerId: string
+  /** Empty for one the game no longer has. */
+  name: string
+  /** Of the match ratings. */
+  ratingSum: number
+  results: Results
+}
+
+/** The cards of one role on one training path. */
+export interface OnPath {
+  role: Role
+  path: string
+  /** One card in two matches is two. */
+  cards: number
+  ratingSum: number
+  /** The matches with at least one of them. */
+  results: Results
 }

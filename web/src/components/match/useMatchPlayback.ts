@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { BallEvent, OverRef } from '../../types/engine'
-import { liveUrl } from '../../api/client'
+import { openLive } from '../../api/client'
 import { useUI } from '../../store/ui'
 import { heldMoment, isInningsBreak, playbackDelay, playbackQueue, revealFor, startIndex, type RevealView } from '../../lib/calls'
 
@@ -39,7 +39,7 @@ export function useMatchPlayback(matchId: string, log: BallEvent[] | undefined, 
 
   useEffect(() => {
     if (complete || !matchId) return
-    const ws = new WebSocket(liveUrl(matchId))
+    const ws = openLive(matchId)
     ws.onmessage = (ev) => {
       try {
         const msg = JSON.parse(ev.data)

@@ -2,11 +2,11 @@ import { cn } from '../../lib/cn'
 import type { Figure, TeamRow } from '../../lib/splits'
 import { Panel } from '../ui/chrome'
 
-/** A number in a table: grey when it rests on too few balls. */
+/** A number in a table: grey when it rests on too few balls or matches. */
 export function FigureCell({ figure: f, strong }: { figure: Figure; strong?: boolean }) {
   return (
     <td className={cn('whitespace-nowrap py-2 pl-2 text-right sm:pl-3', f.thin ? 'text-muted' : strong && 'font-bold')}>
-      {f.text}{f.thin && f.value !== null && <span className="sr-only"> (few balls)</span>}
+      {f.text}{f.thin && f.value !== null && <span className="sr-only"> (too few to go by)</span>}
     </td>
   )
 }
@@ -23,9 +23,9 @@ export function FigureTable({ caption, corner, columns, rows }: { caption: strin
         </tr>
       </thead>
       <tbody>
-        {rows.map((r) => (
-          <tr key={r.label} className="border-t border-border">
-            <th scope="row" className="sticky left-0 z-10 bg-[var(--card-bg)] @2xl:bg-transparent py-2 text-left font-medium">
+        {rows.map((r, n) => (
+          <tr key={n} className="border-t border-border">
+            <th scope="row" className="sticky left-0 z-10 min-w-24 bg-[var(--card-bg)] @2xl:bg-transparent py-2 text-left font-medium">
               {r.label}{r.note && <span className="block text-xs font-normal text-muted">{r.note}</span>}
             </th>
             {r.figures.map((f, i) => <FigureCell key={i} figure={f} />)}

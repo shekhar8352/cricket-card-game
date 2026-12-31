@@ -145,13 +145,213 @@ func TestNoSheetForFriendlies(t *testing.T) {
 	}
 }
 
+// callSome plays a match to its end. mine says which over calls (from 0, side by
+// side) a player makes; every other decision is left to their captain. It returns
+// who made each.
+func callSome(t *testing.T, s *Service, ctx context.Context, id uuid.UUID, players map[string]store.User, mine func(side string, n int) bool) map[string][]bool {
+	t.Helper()
+	own := map[string][]bool{}
+	for range 400 {
+		m := reload(t, s, id)
+		if m.Status == StatusComplete {
+			return own
+		}
+		for side, u := range players {
+			var err error
+			switch m.Status {
+			case StatusAwaitingCall:
+				live, lerr := liveOf(m)
+				if lerr != nil {
+					t.Fatal(lerr)
+				}
+				p := live.Pending
+				if !slices.Contains(p.Sides, side) {
+					continue
+				}
+				req := CallReq{Seq: p.Seq, Captain: true}
+				if p.Kind == engine.DecisionOver {
+					yes := mine(side, len(own[side]))
+					own[side] = append(own[side], yes)
+					if yes && live.Inn.BatSide == side {
+						req = CallReq{Seq: p.Seq, Approach: "attack"}
+					} else if yes {
+						req = CallReq{Seq: p.Seq, Field: "balanced"}
+					}
+				}
+				err = s.SubmitCall(ctx, u, id, req)
+			case StatusBreak:
+				fi, ferr := breakState(m)
+				if ferr != nil {
+					t.Fatal(ferr)
+				}
+				req := BreakReq{Call: "squeeze"}
+				if fi.RoleOf(side) == "chase" {
+					req.Call = "all_out"
+				}
+				err = s.SubmitBreak(ctx, u, id, req)
+			case StatusSuperOver:
+				err = s.SubmitSuperOver(ctx, u, id, engine.SuperOverPicks{})
+			default:
+				t.Fatalf("the match is %s", m.Status)
+			}
+			if err != nil {
+				t.Fatalf("%s at %s: %v", side, m.Status, err)
+			}
+		}
+	}
+	t.Fatal("the match never ended")
+	return nil
+}
+
+// planned locks a line-up with a plan for each first innings.
+func planned(t *testing.T, s *Service, ctx context.Context, u store.User, id uuid.UUID) {
+	t.Helper()
+	req, err := s.DefaultLineup(ctx, u, engine.PitchBalanced)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.BatPlan, req.BowlPlan = "steady", "hunt"
+	if err := s.LockLineup(ctx, u, id, req); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// checkTactics compares a player's saved tactics with the match and with who
+// made each call.
+func checkTactics(t *testing.T, s *Service, id uuid.UUID, u store.User, side string, own []bool) {
+	t.Helper()
+	ctx := context.Background()
+	m := reload(t, s, id)
+	var res storedResult
+	if err := json.Unmarshal(m.Result, &res); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.Store.Sheets(ctx, u.ID, store.SheetFilter{}, stats.SheetVersion)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("%s: %d sheets, %v", side, len(rows), err)
+	}
+	var sh stats.Sheet
+	if err := json.Unmarshal(rows[0].Data, &sh); err != nil {
+		t.Fatal(err)
+	}
+	if sh.Tactics == nil {
+		t.Fatalf("%s: no tactics saved", side)
+	}
+	var got []bool
+	reads := 0
+	for _, c := range sh.Tactics.Calls {
+		got = append(got, c.Own)
+		if c.Read {
+			reads++
+		}
+		if c.Own && c.Mine != map[bool]string{true: "attack", false: "balanced"}[c.Bat] {
+			t.Errorf("%s: the player's call was saved as %q", side, c.Mine)
+		}
+	}
+	if !slices.Contains(own, true) || !slices.Contains(own, false) || !slices.Equal(got, own) {
+		t.Errorf("%s: own calls %v, want %v", side, got, own)
+	}
+	if reads != res.Extras.Reads[side] {
+		t.Errorf("%s: %d good reads, the result page says %d", side, reads, res.Extras.Reads[side])
+	}
+	bat, bowl := "all_out", "hunt" // batting second
+	if res.Innings[0].BattingSide == side {
+		bat, bowl = "steady", "squeeze"
+	}
+	if sh.Tactics.BatPlan != bat || sh.Tactics.BowlPlan != bowl {
+		t.Errorf("%s: plans %s and %s, want %s and %s", side, sh.Tactics.BatPlan, sh.Tactics.BowlPlan, bat, bowl)
+	}
+	row, cards := sideOf(t, s, ctx, id, u.ID.String())
+	if c := engine.CardByID(cards, row.CaptainID.String()); c == nil || sh.Tactics.Captain != c.PlayerID || sh.Tactics.CaptainRating != engine.PlayerRatings(res.MatchResult)[c.ID] {
+		t.Errorf("%s: captain %s rated %v", side, sh.Tactics.Captain, sh.Tactics.CaptainRating)
+	}
+}
+
+func TestSheetHasTactics(t *testing.T) {
+	s, ctx := testService(t)
+	u := newPlayer(t, s, ctx)
+	bot, _, err := s.CreateBotMatch(ctx, u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planned(t, s, ctx, u, bot.ID)
+	own := callSome(t, s, ctx, bot.ID, map[string]store.User{"home": u}, func(_ string, n int) bool { return n%3 != 1 })
+	checkTactics(t, s, bot.ID, u, "home", own["home"])
+
+	home, away := newPlayer(t, s, ctx), newPlayer(t, s, ctx)
+	id := between(t, s, ctx, home, away, ModeRanked, 41)
+	planned(t, s, ctx, home, id)
+	planned(t, s, ctx, away, id)
+	own = callSome(t, s, ctx, id, map[string]store.User{"home": home, "away": away}, func(side string, n int) bool {
+		return (side == "home") == (n < 4) // each its own overs
+	})
+	checkTactics(t, s, id, home, "home", own["home"])
+	checkTactics(t, s, id, away, "away", own["away"])
+}
+
+// A player locks a call and presses Finish while the other still thinks: the
+// captain's call is played, so it isn't the player's.
+func TestSheetLockedThenFinished(t *testing.T) {
+	s, ctx := testService(t)
+	home, away := newPlayer(t, s, ctx), newPlayer(t, s, ctx)
+	id := between(t, s, ctx, home, away, ModeRanked, 43)
+	planned(t, s, ctx, home, id)
+	planned(t, s, ctx, away, id)
+
+	live, err := liveOf(reload(t, s, id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bat, bowl := live.lineups()
+	req, want := CallReq{Seq: live.Pending.Seq}, ""
+	if live.Inn.BatSide == "home" {
+		want = string(live.Inn.AutoCall(bat, bowl, "bat").Approach)
+		req.Approach = map[bool]string{true: "defend", false: "attack"}[want == "attack"]
+	} else {
+		want = string(live.Inn.AutoCall(bat, bowl, "bowl").Field)
+		req.Field = map[bool]string{true: "defend", false: "attack"}[want == "attack"]
+	}
+	if err := s.SubmitCall(ctx, home, id, req); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.handSide(ctx, id, "home", "finish"); err != nil {
+		t.Fatal(err)
+	}
+	if count(t, s, `SELECT count(*) FROM match_calls WHERE match_id = $1 AND side = 'home' AND seq = $2 AND payload->>'source' = 'player'`, id, req.Seq) != 1 {
+		t.Fatal("the locked call isn't in the record")
+	}
+	if err := s.SubmitCall(ctx, away, id, CallReq{Seq: req.Seq, Captain: true}); err != nil {
+		t.Fatal(err)
+	}
+	callSome(t, s, ctx, id, map[string]store.User{"away": away}, func(string, int) bool { return false })
+
+	rows, err := s.Store.Sheets(ctx, home.ID, store.SheetFilter{}, stats.SheetVersion)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("%d sheets, %v", len(rows), err)
+	}
+	var sh stats.Sheet
+	if err := json.Unmarshal(rows[0].Data, &sh); err != nil {
+		t.Fatal(err)
+	}
+	if c := sh.Tactics.Calls[0]; c.Own || c.Mine != want {
+		t.Errorf("sent %s%s, the captain played %s: saved as %+v", req.Approach, req.Field, want, c)
+	}
+}
+
 func TestFillSheets(t *testing.T) {
 	s, ctx := testService(t)
 	m, _, away := rankedBetween(t, s, ctx, 11)
 	u := newPlayer(t, s, ctx)
-	b := botMatchAtCall(t, s, ctx, u)
-	playOut(t, s, ctx, u, b, nil)
+	b, _, err := s.CreateBotMatch(ctx, u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planned(t, s, ctx, u, b.ID)
+	callSome(t, s, ctx, b.ID, map[string]store.User{"home": u}, func(_ string, n int) bool { return n%2 == 0 })
 	pvp, bot := sheets(t, s, m.ID), sheets(t, s, b.ID)
+	if count(t, s, `SELECT count(*) FROM match_sheets WHERE match_id = ANY($1) AND data->'t'->'calls' IS NOT NULL`, []uuid.UUID{m.ID, b.ID}) != 3 {
+		t.Fatal("no tactics to compare")
+	}
 
 	dbExec(t, s, `DELETE FROM match_sheets WHERE match_id = ANY($1)`, []uuid.UUID{m.ID, b.ID})
 	f := s.NewSheetFiller()
@@ -176,7 +376,7 @@ func TestFillCountsOldVersionAgain(t *testing.T) {
 	s, ctx := testService(t)
 	m, _, _ := rankedBetween(t, s, ctx, 13)
 	want := sheets(t, s, m.ID)
-	dbExec(t, s, `UPDATE match_sheets SET version = 0, data = '{}' WHERE match_id = $1`, m.ID)
+	dbExec(t, s, `UPDATE match_sheets SET version = 1, data = data - 't' WHERE match_id = $1`, m.ID)
 	fill(t, s.NewSheetFiller(), ctx)
 	if sheets(t, s, m.ID) != want {
 		t.Error("a sheet of an older version wasn't counted again")
@@ -249,7 +449,7 @@ func TestSheetCount(t *testing.T) {
 	}
 	check := func(when string, u store.User, counted, played int) {
 		t.Helper()
-		c, p, err := s.Store.SheetCount(ctx, u.ID)
+		c, p, err := s.Store.SheetCount(ctx, u.ID, stats.SheetVersion)
 		if err != nil || c != counted || p != played {
 			t.Errorf("%s: %d of %d counted (%v), want %d of %d", when, c, p, err, counted, played)
 		}
@@ -391,7 +591,7 @@ func TestSheetsFilter(t *testing.T) {
 		"together":          {store.SheetFilter{To: at.Add(time.Hour), VsBot: &yes, BatFirst: &yes, Pitch: "green"}, []uuid.UUID{before}},
 		"nothing fits":      {store.SheetFilter{VsBot: &no, Pitch: "flat"}, nil},
 	} {
-		rows, err := s.Store.Sheets(ctx, u.ID, x.f)
+		rows, err := s.Store.Sheets(ctx, u.ID, x.f, stats.SheetReadable)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -403,7 +603,7 @@ func TestSheetsFilter(t *testing.T) {
 			t.Errorf("%s: %v, want %v", name, got, x.want)
 		}
 	}
-	if counted, played, err := s.Store.SheetCount(ctx, u.ID); err != nil || counted != 3 || played != 4 {
+	if counted, played, err := s.Store.SheetCount(ctx, u.ID, stats.SheetReadable); err != nil || counted != 3 || played != 4 {
 		t.Errorf("%d of %d counted, %v, want 3 of 4", counted, played, err)
 	}
 }

@@ -1,6 +1,6 @@
 import type { SavedDefault } from '../lib/plan'
 import { filterQuery, type SplitFilters } from '../lib/splits'
-import type { AccountStats, CallBody, PublicProfile, EngineModel, LeaderRow, MatchDTO, OddsRequest, OddsResult, PathOption, PlayerCard, SeasonChoice, SeasonOutcome, SeasonState, SeasonView, Splits, Streak, SuperOverPicks, Tournament, TournamentSummary, TrainResult, TrophyProgress, User } from '../types/engine'
+import type { AccountStats, CallBody, PublicProfile, EngineModel, LeaderRow, MatchDTO, OddsRequest, OddsResult, PathOption, PlayerCard, SeasonChoice, SeasonOutcome, SeasonState, SeasonView, Splits, Streak, SuperOverPicks, TacticsSplits, Tournament, TournamentSummary, TrainResult, TrophyProgress, User } from '../types/engine'
 
 /** Before a match the player picks the seven, the captain, the orders and a game plan for each discipline. */
 export interface LineupBody {
@@ -33,6 +33,9 @@ export class ApiError extends Error {
     this.status = status
   }
 }
+
+/** For useQuery: asking again only helps when the server or the connection failed. */
+export const retryUnlessRefused = (times: number, err: Error) => times < 3 && !(err instanceof ApiError && err.status < 500)
 
 async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers)
@@ -82,6 +85,8 @@ export const api = {
   profile: (userId: string) => req<PublicProfile>(`/users/${userId}`),
   /** Ranked matches added up, yours when there is no userId. */
   splits: (userId: string | null, filters: SplitFilters) => req<Splits>(`${userId ? `/users/${userId}` : '/me'}/splits${filterQuery(filters)}`),
+  /** Your own only: there is no such address for another player. */
+  tactics: (filters: SplitFilters) => req<TacticsSplits>(`/me/tactics${filterQuery(filters)}`),
   engineModel: () => req<EngineModel>('/engine/model'),
   engineOdds: (body: OddsRequest) => req<OddsResult>('/engine/odds', { method: 'POST', body: JSON.stringify(body) }),
   cards: () => req<PlayerCard[]>('/cards'),
@@ -139,6 +144,10 @@ export const api = {
   traits: () => req<{ code: string; name: string; description: string }[]>('/traits'),
 }
 
-export function liveUrl(matchId: string) {
-  return `${API_URL.replace(/^http/, 'ws')}/matches/${matchId}/live`
+/**
+ * Opens a match's live feed. Only its players may: a browser can't send the usual
+ * sign-in header with a WebSocket, so the token goes along as a second protocol.
+ */
+export function openLive(matchId: string) {
+  return new WebSocket(`${API_URL.replace(/^http/, 'ws')}/matches/${matchId}/live`, ['bearer', getToken() || 'none']) // an empty protocol would throw here
 }

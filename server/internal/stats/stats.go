@@ -23,7 +23,7 @@ type Match struct {
 }
 
 type TeamScore struct {
-	MatchID  string    `json:"matchId"`
+	MatchID  string    `json:"matchId,omitempty"` // only in the player's own copy
 	Runs     int       `json:"runs"`
 	Wickets  int       `json:"wickets"`
 	Balls    int       `json:"balls"`

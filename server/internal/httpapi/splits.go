@@ -76,27 +76,40 @@ func (s *Server) userSplits(w http.ResponseWriter, r *http.Request) {
 	s.splits(w, r, u)
 }
 
-// splits answers with a player's ranked matches added up, as counts.
-func (s *Server) splits(w http.ResponseWriter, r *http.Request, u store.User) {
-	ctx, now := r.Context(), time.Now()
+// playedMatches reads a player's ranked matches that fit the request's filters,
+// oldest first, from summaries of version oldest or later. When it can't, it
+// answers the request itself and returns false.
+func (s *Server) playedMatches(w http.ResponseWriter, r *http.Request, u store.User, now time.Time, oldest int) ([]stats.Played, bool) {
 	filter, err := sheetFilter(r.URL.Query(), s.Store.Season, now)
 	if err != nil {
 		http.Error(w, err.Error(), 400)
-		return
+		return nil, false
 	}
-	rows, err := s.Store.Sheets(ctx, u.ID, filter)
+	rows, err := s.Store.Sheets(r.Context(), u.ID, filter, oldest)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
-		return
+		return nil, false
 	}
 	matches := make([]stats.Played, len(rows))
 	for i, x := range rows {
-		matches[i] = stats.Played{MatchID: x.MatchID.String(), At: x.PlayedAt, VsBot: x.VsBot, BatFirst: x.BatFirst, Pitch: x.Pitch, Outcome: x.Outcome}
+		matches[i] = stats.Played{At: x.PlayedAt, VsBot: x.VsBot, BatFirst: x.BatFirst, Pitch: x.Pitch, Outcome: x.Outcome}
 		if err := json.Unmarshal(x.Data, &matches[i].Sheet); err != nil {
 			http.Error(w, err.Error(), 500)
-			return
+			return nil, false
 		}
 	}
+	return matches, true
+}
+
+// splits answers with a player's ranked matches added up, as counts. Anyone may
+// see them, so nothing of the player's tactics belongs here.
+func (s *Server) splits(w http.ResponseWriter, r *http.Request, u store.User) {
+	ctx, now := r.Context(), time.Now()
+	matches, ok := s.playedMatches(w, r, u, now, stats.SheetReadable)
+	if !ok {
+		return
+	}
+	var err error
 	out := struct {
 		stats.Splits
 		Username string `json:"username"`
@@ -104,7 +117,7 @@ func (s *Server) splits(w http.ResponseWriter, r *http.Request, u store.User) {
 		Played   int    `json:"played"`
 		Seasons  []int  `json:"seasons"` // so far, newest first
 	}{Splits: stats.AddUp(matches), Username: u.Username, Seasons: []int{}}
-	if out.Counted, out.Played, err = s.Store.SheetCount(ctx, u.ID); err != nil {
+	if out.Counted, out.Played, err = s.Store.SheetCount(ctx, u.ID, stats.SheetReadable); err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}

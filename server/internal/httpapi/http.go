@@ -83,6 +83,7 @@ func (s *Server) Router() http.Handler {
 		r.Post("/me/recovery-code", s.createRecoveryCode)
 		r.Get("/me/stats", s.myStats)
 		r.Get("/me/splits", s.mySplits)
+		r.Get("/me/tactics", s.myTactics)
 		r.Get("/me/trophies", s.myTrophies)
 		r.Get("/season", s.getSeason)
 		r.Post("/season/choose", s.chooseSquad)
@@ -117,44 +118,49 @@ func (s *Server) Router() http.Handler {
 		r.Get("/users/{id}/splits", s.userSplits)
 		r.Get("/traits", s.traits)
 	})
-	r.Get("/matches/{id}/live", s.live)
+	r.Get("/matches/{id}/live", s.live) // checks the token itself: see liveToken
 	return r
 }
 
 func (s *Server) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h := r.Header.Get("Authorization")
-		if !strings.HasPrefix(h, "Bearer ") {
+		tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok {
 			http.Error(w, "unauthorized", 401)
 			return
 		}
-		tok := strings.TrimPrefix(h, "Bearer ")
-		claims := jwt.MapClaims{}
-		t, err := jwt.ParseWithClaims(tok, claims, func(t *jwt.Token) (any, error) { return s.Secret, nil })
-		if err != nil || !t.Valid {
-			http.Error(w, "unauthorized", 401)
-			return
-		}
-		sub, _ := claims["sub"].(string)
-		id, err := uuid.Parse(sub)
+		u, err := s.userOfToken(r.Context(), tok)
 		if err != nil {
-			http.Error(w, "unauthorized", 401)
-			return
-		}
-		u, err := s.Store.UserByID(r.Context(), id)
-		if err != nil {
-			http.Error(w, "unauthorized", 401)
-			return
-		}
-		// A password change ends older sign-ins. Tokens from before versions
-		// existed have none, which counts as 0.
-		if v, _ := claims["v"].(float64); int(v) != u.TokenVersion {
 			http.Error(w, "unauthorized", 401)
 			return
 		}
 		ctx := context.WithValue(r.Context(), ctxUser{}, u)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// userOfToken is who a sign-in token belongs to, or an error if it is no
+// longer good.
+func (s *Server) userOfToken(ctx context.Context, tok string) (store.User, error) {
+	claims := jwt.MapClaims{}
+	if _, err := jwt.ParseWithClaims(tok, claims, func(t *jwt.Token) (any, error) { return s.Secret, nil }); err != nil {
+		return store.User{}, err
+	}
+	sub, _ := claims["sub"].(string)
+	id, err := uuid.Parse(sub)
+	if err != nil {
+		return store.User{}, err
+	}
+	u, err := s.Store.UserByID(ctx, id)
+	if err != nil {
+		return store.User{}, err
+	}
+	// A password change ends older sign-ins. Tokens from before versions
+	// existed have none, which counts as 0.
+	if v, _ := claims["v"].(float64); int(v) != u.TokenVersion {
+		return store.User{}, errors.New("signed out by a password change")
+	}
+	return u, nil
 }
 
 type ctxUser struct{}
@@ -445,18 +451,22 @@ func (s *Server) myMatches(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, out)
 }
 
+// canOpen reports whether a match is one of the user's own. Nobody else may see
+// it: it shows both sides' calls. They are told that there is no such match.
+func canOpen(m store.MatchRow, u store.User) bool { return match.SideOf(m, u.ID) != "" }
+
 func (s *Server) getMatch(w http.ResponseWriter, r *http.Request) {
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		http.Error(w, "bad id", 400)
 		return
 	}
+	u := userFrom(r)
 	m, err := s.Store.MatchByID(r.Context(), id)
-	if err != nil {
+	if err != nil || !canOpen(m, u) {
 		http.Error(w, "not found", 404)
 		return
 	}
-	u := userFrom(r)
 	if m.Status == match.StatusWaitingRoom && s.Match.ExpireRoom(r.Context(), m) {
 		m, _ = s.Store.MatchByID(r.Context(), id)
 	}
@@ -542,23 +552,39 @@ func (s *Server) traits(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, engine.TraitCatalog)
 }
 
+// liveToken is the sign-in token of someone opening the live feed. Browsers
+// can't send an Authorization header with a WebSocket, so it comes as a second
+// subprotocol, after "bearer": an address with a token in it would be logged.
+func liveToken(r *http.Request) string {
+	asked := strings.Split(strings.Join(r.Header.Values("Sec-WebSocket-Protocol"), ","), ",")
+	if len(asked) != 2 || strings.TrimSpace(asked[0]) != "bearer" {
+		return ""
+	}
+	return strings.TrimSpace(asked[1])
+}
+
 func (s *Server) live(w http.ResponseWriter, r *http.Request) {
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		http.Error(w, "bad id", 400)
 		return
 	}
-	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+	ctx := r.Context()
+	u, err := s.userOfToken(ctx, liveToken(r))
+	if err != nil {
+		http.Error(w, "unauthorized", 401)
+		return
+	}
+	m, err := s.Store.MatchByID(ctx, id)
+	if err != nil || !canOpen(m, u) {
+		http.Error(w, "not found", 404)
+		return
+	}
+	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true, Subprotocols: []string{"bearer"}})
 	if err != nil {
 		return
 	}
 	defer c.Close(websocket.StatusNormalClosure, "done")
-	ctx := r.Context()
-	m, err := s.Store.MatchByID(ctx, id)
-	if err != nil {
-		_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"error"}`))
-		return
-	}
 	payload, _ := json.Marshal(map[string]any{"type": "state", "status": m.Status, "ballLog": json.RawMessage(orEmpty(m.BallLog)), "result": json.RawMessage(orEmpty(m.Result))})
 	_ = c.Write(ctx, websocket.MessageText, payload)
 	if m.Status == match.StatusComplete {

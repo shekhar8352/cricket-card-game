@@ -1,4 +1,4 @@
-import { bestReplyWords, canStillPlay, cardName, chargeHolder, counteredLine, counterNote, handView, inTen, momentumAt, momentumWords, oddsRow, opponentHolds, overWinner } from './tactics'
+import { bestReplyWords, canStillPlay, cardName, chargeHolder, counteredLine, counterNote, handView, inTen, moveName, momentumAt, momentumWords, oddsRow, opponentHolds, overWinner, planName } from './tactics'
 import type { BallEvent, CardOdds, EngineModel, Momentum, OddsCell, TacticCardDef } from '../types/engine'
 
 function eq(actual: unknown, expected: unknown, what: string) {
@@ -67,6 +67,9 @@ const odds: CardOdds[] = [{ card: '', grid: NONE }, { card: 'dig_in', grid: DIG_
   eq(cardName(model, 'dig_in'), 'Dig in', 'known')
   eq(cardName(model, undefined), '', 'none')
   eq(cardName(undefined, 'dig_in'), 'dig in', 'model not loaded')
+  const more = { masterstrokes: [{ code: 'trap_set', name: 'Trap set' }], breakCalls: [{ code: 'fast_start', name: 'Fast start' }] } as unknown as EngineModel
+  eq([moveName(more, 'trap_set'), moveName(more, 'old_move'), moveName(undefined, 'trap_set')], ['Trap set', 'old move', 'trap set'], 'masterstrokes')
+  eq([planName(more, 'fast_start'), planName(more, 'old_plan'), planName(undefined, 'fast_start')], ['Fast start', 'old plan', 'fast start'], 'game plans')
 }
 
 // Your hand: what each card does, and why one can't be played.
