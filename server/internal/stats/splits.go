@@ -4,7 +4,6 @@ import "time"
 
 // Played is one match as a player's splits count it.
 type Played struct {
-	MatchID         string
 	At              time.Time
 	VsBot, BatFirst bool
 	Pitch           string // "" for the oldest matches
@@ -87,7 +86,6 @@ type Cricketer struct {
 
 // Recent is one match in the order they were played.
 type Recent struct {
-	MatchID string    `json:"matchId"`
 	At      time.Time `json:"at"`
 	Outcome string    `json:"outcome"`
 	Bat     Tally     `json:"bat"`
@@ -144,7 +142,7 @@ func AddUp(played []Played) Splits {
 			into(s.Pitches, m.Pitch)
 		}
 		if i >= len(played)-recentMatches {
-			s.Recent = append(s.Recent, Recent{MatchID: m.MatchID, At: m.At, Outcome: m.Outcome, Bat: bat, Bowl: bowl})
+			s.Recent = append(s.Recent, Recent{At: m.At, Outcome: m.Outcome, Bat: bat, Bowl: bowl})
 		}
 		for _, l := range m.Sheet.Lines {
 			j, ok := at[l.PlayerID]

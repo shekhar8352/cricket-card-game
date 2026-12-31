@@ -7,6 +7,8 @@ import { api } from '../api/client'
 import { PlayerCard } from '../components/card/PlayerCard'
 import { Button } from '../components/ui/button'
 import { PageHeader, Panel } from '../components/ui/chrome'
+import { MatchMissing } from '../components/match/MatchMissing'
+import { isMissing, useMatch } from '../components/match/useMatch'
 import { ScoutingPanel } from '../components/match/MatchPlan'
 import { PlanEditor, type PlanSection } from '../components/match/PlanEditor'
 import { SwapNotice } from '../components/match/SwapNotice'
@@ -41,7 +43,7 @@ export function LineupPage() {
   const qc = useQueryClient()
   const choosing = useSeasonGate()
   const me = useQuery({ queryKey: ['me'], queryFn: api.me })
-  const match = useQuery({ queryKey: ['match', id], queryFn: () => api.match(id!), refetchInterval: 3000 })
+  const match = useMatch(id!, 3000)
   const cardsQ = useQuery({ queryKey: ['cards'], queryFn: api.cards })
   const savedQ = useQuery({ queryKey: ['squad'], queryFn: api.squad })
   const [plan, setPlan] = useState<MatchPlan | null>(null)
@@ -103,6 +105,8 @@ export function LineupPage() {
       setBusy(null)
     }
   }
+
+  if (isMissing(match)) return <MatchMissing />
 
   if (match.data?.status === 'WAITING_ROOM' || match.data?.status === 'CANCELLED') {
     return <WaitingRoom match={match.data} />

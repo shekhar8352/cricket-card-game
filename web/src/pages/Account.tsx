@@ -406,7 +406,8 @@ function Spotlight({ label, Icon, p, big, unit, line }: { label: string; Icon: t
 
 function RecordCard({ label, note, score, onOpen }: { label: string; note?: string; score?: TeamScore; onOpen?: (id: string) => void }) {
   if (!score) return <Tile label={label} value="—" />
-  if (!onOpen) {
+  const id = score.matchId
+  if (!onOpen || !id) {
     return (
       <Panel className="!p-4">
         <p className="text-xs font-bold uppercase tracking-wider text-muted">{label}{note && <span className="normal-case tracking-normal font-normal"> · {note}</span>}</p>
@@ -418,7 +419,7 @@ function RecordCard({ label, note, score, onOpen }: { label: string; note?: stri
   return (
     <button
       type="button"
-      onClick={() => onOpen(score.matchId)}
+      onClick={() => onOpen(id)}
       className="game-tile glass text-left rounded-2xl border border-border p-4 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
     >
       <p className="text-xs font-bold uppercase tracking-wider text-muted">{label}{note && <span className="normal-case tracking-normal font-normal"> · {note}</span>}</p>

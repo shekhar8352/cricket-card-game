@@ -37,10 +37,10 @@ eq([perOver({ r: 189, b: 120 }).text, perOver({ r: 249, b: 120 }).text, averageR
 eq([perOver({ r: 188, b: 120 }).text, average({ r: 944, b: 600, w: 100 }).text, averageRating(116, 18, 18).text], ['9.4', '9.4', '6.4'], 'less than half goes down')
 
 // The trend: total runs over total overs of ten matches, not the average of ten rates.
-const match = (i: number, bat: Tally = { r: 40, b: 30 }): Recent => ({ matchId: `m${i}`, at: `2027-01-01T00:00:${String(i).padStart(2, '0')}Z`, outcome: 'W', bat, bowl: { r: 50, b: 30 } })
+const match = (i: number, bat: Tally = { r: 40, b: 30 }): Recent => ({ at: `2027-01-01T00:00:${String(i).padStart(2, '0')}Z`, outcome: 'W', bat, bowl: { r: 50, b: 30 } })
 const matches = (n: number) => Array.from({ length: n }, (_, i) => match(i))
 eq([trend([]).length, trend(matches(9)).length, trend(matches(10)).length, trend(matches(59)).length], [0, 0, 1, 50], 'points')
-eq(trend(matches(10))[0], { matchId: 'm9', at: '2027-01-01T00:00:09Z', you: 8, them: 10 }, 'a point belongs to the last of its ten matches')
+eq(trend(matches(10))[0], { at: '2027-01-01T00:00:09Z', you: 8, them: 10 }, 'a point belongs to the last of its ten matches')
 {
   // Nine matches of 60 runs off 30 balls and one all out for 6 off 6: 546 runs off 276 balls.
   const uneven = [match(0, { r: 6, b: 6 }), ...Array.from({ length: 9 }, (_, i) => match(i + 1, { r: 60, b: 30 }))]
@@ -49,7 +49,7 @@ eq(trend(matches(10))[0], { matchId: 'm9', at: '2027-01-01T00:00:09Z', you: 8, t
 }
 
 // The chart's scale: even steps around the lines, never below 0.
-const point = (you: number, them: number) => ({ matchId: '', at: '', you, them })
+const point = (you: number, them: number) => ({ at: '', you, them })
 eq(rateTicks([point(8.8, 13.9), point(12, 10)]), [8, 10, 12, 14], 'steps of two')
 eq(rateTicks([point(9.2, 9.9)]), [9, 10], 'steps of one')
 eq(rateTicks([point(9, 9)]), [8, 9, 10], 'both the same')

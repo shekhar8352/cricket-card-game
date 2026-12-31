@@ -49,8 +49,7 @@ export const total = (n = 0): Figure => ({ value: n, text: n.toLocaleString(), f
 export const TREND_MATCHES = 10
 
 export interface TrendPoint {
-  /** The last of the matches it averages. */
-  matchId: string
+  /** When the last of the matches it averages was played. */
   at: string
   you: number
   them: number
@@ -67,7 +66,7 @@ export function trend(recent: Recent[]): TrendPoint[] {
       }
       return perOver(sum).value ?? 0
     }
-    return { matchId: last.matchId, at: last.at, you: rate('bat'), them: rate('bowl') }
+    return { at: last.at, you: rate('bat'), them: rate('bowl') }
   })
 }
 

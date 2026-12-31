@@ -6,6 +6,8 @@ import { FastForward, Flame, Gauge, Link2, ShieldAlert, SkipForward, Sparkles, T
 import { BreakPanel, ConditionsCard, SuperOverPanel } from '../components/match/PausePanels'
 import { bestCaptain, captainTendency } from '../lib/captaincy'
 import { api } from '../api/client'
+import { MatchMissing } from '../components/match/MatchMissing'
+import { isMissing, useMatch } from '../components/match/useMatch'
 import { useMatchPlayback } from '../components/match/useMatchPlayback'
 import { BallView } from '../components/match/BallView'
 import { PlayerAvatar } from '../components/card/PlayerAvatar'
@@ -44,7 +46,7 @@ const toneStyles: Record<Situation['tone'], { cls: string; Icon: typeof Flame }>
 export function LiveMatchPage() {
   const { id } = useParams()
   const nav = useNavigate()
-  const match = useQuery({ queryKey: ['match', id], queryFn: () => api.match(id!), refetchInterval: (q) => (q.state.data?.status === 'COMPLETE' ? false : 4000) })
+  const match = useMatch(id!, 4000)
   const me = useQuery({ queryKey: ['me'], queryFn: api.me })
   const model = useQuery({ queryKey: ['engine-model'], queryFn: api.engineModel, staleTime: Infinity })
   const m = match.data
@@ -214,6 +216,7 @@ export function LiveMatchPage() {
     still,
   })
 
+  if (isMissing(match)) return <MatchMissing />
   if (!m) return <p className="text-muted">Walking out to the middle…</p>
 
   const myLineup = m.youAreHome ? m.homeLineup : m.awayLineup

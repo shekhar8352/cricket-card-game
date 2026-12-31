@@ -18,13 +18,15 @@ import type { PlayerCard as Card, ResultExtras } from '../types/engine'
 import { useSeasonGate } from '../components/season/useSeasonGate'
 import { ArenaBadge } from '../components/trophy/ArenaBadge'
 import { MobileTabs } from '../components/ui/MobileTabs'
+import { MatchMissing } from '../components/match/MatchMissing'
+import { isMissing, useMatch } from '../components/match/useMatch'
 import { MatchReport } from '../components/report/MatchReport'
 
 export function ResultPage() {
   const { id } = useParams()
   const nav = useNavigate()
   const choosing = useSeasonGate()
-  const match = useQuery({ queryKey: ['match', id], queryFn: () => api.match(id!) })
+  const match = useMatch(id!)
   const me = useQuery({ queryKey: ['me'], queryFn: api.me })
   const [flip, setFlip] = useState<Record<number, boolean>>({})
   const [busy, setBusy] = useState(false)
@@ -32,6 +34,7 @@ export function ResultPage() {
   const m = match.data
   const res = m?.result
   const model = useQuery({ queryKey: ['engine-model'], queryFn: api.engineModel, staleTime: Infinity })
+  if (isMissing(match)) return <MatchMissing />
   if (!m || !res) return <p className="text-muted">Loading the scorecard…</p>
   const inTournament = m.mode === 'tournament' && !!m.tournamentId
   const tournamentLink = `/tournaments/${m.tournamentId}`
