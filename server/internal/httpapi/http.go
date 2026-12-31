@@ -83,6 +83,7 @@ func (s *Server) Router() http.Handler {
 		r.Post("/me/recovery-code", s.createRecoveryCode)
 		r.Get("/me/stats", s.myStats)
 		r.Get("/me/splits", s.mySplits)
+		r.Get("/me/tactics", s.myTactics)
 		r.Get("/me/trophies", s.myTrophies)
 		r.Get("/season", s.getSeason)
 		r.Post("/season/choose", s.chooseSquad)
