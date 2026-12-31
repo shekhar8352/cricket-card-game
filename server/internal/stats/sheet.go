@@ -9,8 +9,12 @@ import (
 )
 
 // SheetVersion says what a Sheet holds and how it is counted. Raise it when
-// either changes: every match is then counted again.
-const SheetVersion = 1
+// either changes: every match is then counted again. Version 2 added Tactics.
+const SheetVersion = 2
+
+// SheetReadable is the oldest version whose figures, apart from Tactics, are
+// still right. They stay on show while the matches are counted again.
+const SheetReadable = 1
 
 // Tally adds up balls. Balls are the legal ones and Dots the legal ones without
 // a run, wickets included. Whose runs and wickets they are depends on where the
@@ -52,6 +56,8 @@ type Sheet struct {
 	BatVs  [2]Tally `json:"batVs"`  // against pace, against spin
 	BowlBy [2]Tally `json:"bowlBy"` // own pace, own spin
 	Lines  []Line   `json:"lines"`  // by cricketer, whichever card they were on
+
+	Tactics *Tactics `json:"t,omitempty"` // nil when not counted, or the match has no over calls
 }
 
 func phaseOf(over int) int {

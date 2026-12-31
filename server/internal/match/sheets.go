@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -18,8 +19,8 @@ import (
 var errUncountable = errors.New("can't be counted")
 
 // saveSheets records a finished ranked match for the Stats page, once for each
-// player in it. cards are both teams'. Doing it again changes nothing.
-func (s *Service) saveSheets(ctx context.Context, m store.MatchRow, res engine.MatchResult, cards []engine.Card) error {
+// player in it. Doing it again changes nothing.
+func (s *Service) saveSheets(ctx context.Context, m store.MatchRow, res engine.MatchResult, home, away engine.Lineup) error {
 	if m.Mode != ModeRanked {
 		return nil
 	}
@@ -27,6 +28,8 @@ func (s *Service) saveSheets(ctx context.Context, m store.MatchRow, res engine.M
 	if !m.IsBot && m.AwayUserID != nil {
 		players["away"] = *m.AwayUserID
 	}
+	teams := map[string]engine.Lineup{"home": home, "away": away}
+	cards := slices.Concat(home.Cards, away.Cards)
 	var errs []error
 	for _, side := range []string{"home", "away"} {
 		player, ok := players[side]
@@ -37,6 +40,12 @@ func (s *Service) saveSheets(ctx context.Context, m store.MatchRow, res engine.M
 		if err != nil {
 			return fmt.Errorf("%w: %w", errUncountable, err)
 		}
+		own, err := s.Store.OwnCalls(ctx, m.ID, side)
+		if err != nil {
+			errs = append(errs, err) // no sheet rather than one that says the captain made every call
+			continue
+		}
+		sheet.Tactics = stats.CountTactics(res, stats.Team{Side: side, Lineup: teams[side], Own: own})
 		outcome := "L"
 		switch res.Winner {
 		case side:
@@ -54,27 +63,23 @@ func (s *Service) saveSheets(ctx context.Context, m store.MatchRow, res engine.M
 
 // fillSheet records a match that has already been played.
 func (s *Service) fillSheet(ctx context.Context, id uuid.UUID) error {
-	m, err := s.Store.MatchByID(ctx, id)
+	m, homeL, awayL, err := s.loadSides(ctx, id)
 	if err != nil {
 		return err
 	}
-	teams, err := s.Store.Lineups(ctx, id)
-	if err != nil {
-		return err
+	if homeL == nil || awayL == nil {
+		return fmt.Errorf("%w: a line-up is missing", errUncountable)
+	}
+	home, homeErr := lineupFromRow(*homeL)
+	away, awayErr := lineupFromRow(*awayL)
+	if err := errors.Join(homeErr, awayErr); err != nil {
+		return fmt.Errorf("%w: its teams: %w", errUncountable, err)
 	}
 	var res engine.MatchResult
 	if err := json.Unmarshal(m.Result, &res); err != nil {
 		return fmt.Errorf("%w: %w", errUncountable, err)
 	}
-	var cards []engine.Card
-	for _, l := range teams {
-		var team []engine.Card
-		if err := json.Unmarshal(l.Snapshot, &team); err != nil {
-			return fmt.Errorf("%w: %s's team: %w", errUncountable, l.UserID, err)
-		}
-		cards = append(cards, team...)
-	}
-	return s.saveSheets(ctx, m, res, cards)
+	return s.saveSheets(ctx, m, res, home, away)
 }
 
 // SheetFiller records the matches that have no up-to-date sheet, a few at a

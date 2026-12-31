@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/sudhanshushekhar/cricket-card-game/internal/engine"
 )
 
 // CallRow is one side's answer to one decision of a match played on calls.
@@ -51,6 +53,21 @@ func (s *Store) CallsFor(ctx context.Context, matchID uuid.UUID, seq int) ([]Cal
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// OwnCalls is what the player of side sent for each over call of a match, in
+// order, with nil for those left to their captain. It is nil for a match played
+// without calls. A call that was sent isn't always the one played: a player can
+// lock it and then hand their calls to the captain.
+func (s *Store) OwnCalls(ctx context.Context, matchID uuid.UUID, side string) ([]*engine.SideCall, error) {
+	rows, err := s.Pool.Query(ctx, `
+		SELECT CASE WHEN payload->>'source' = 'player' THEN payload->'call' END
+		FROM match_calls WHERE match_id = $1 AND side = $2 AND kind = 'over' ORDER BY seq
+	`, matchID, side)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.AppendRows([]*engine.SideCall(nil), rows, pgx.RowTo[*engine.SideCall])
 }
 
 // MatchesDue is up to limit matches played on calls whose open call, break

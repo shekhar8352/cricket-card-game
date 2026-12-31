@@ -71,8 +71,9 @@ type SheetFilter struct {
 	Pitch           string
 }
 
-// Sheets returns a player's up-to-date sheets that fit the filter, oldest first.
-func (s *Store) Sheets(ctx context.Context, userID uuid.UUID, f SheetFilter) ([]SheetRow, error) {
+// Sheets returns a player's sheets that fit the filter, oldest match first. oldest
+// is the oldest version to read.
+func (s *Store) Sheets(ctx context.Context, userID uuid.UUID, f SheetFilter, oldest int) ([]SheetRow, error) {
 	limit := func(t time.Time) *time.Time {
 		if t.IsZero() {
 			return nil
@@ -81,14 +82,14 @@ func (s *Store) Sheets(ctx context.Context, userID uuid.UUID, f SheetFilter) ([]
 	}
 	rows, err := s.Pool.Query(ctx, `
 		SELECT user_id, match_id, played_at, vs_bot, bat_first, pitch, outcome, data FROM match_sheets
-		WHERE user_id = $1 AND version = $2
+		WHERE user_id = $1 AND version BETWEEN $2 AND $8
 			AND ($3::timestamptz IS NULL OR played_at >= $3)
 			AND ($4::timestamptz IS NULL OR played_at < $4)
 			AND ($5::boolean IS NULL OR vs_bot = $5)
 			AND ($6::boolean IS NULL OR bat_first = $6)
 			AND ($7 = '' OR pitch = $7)
 		ORDER BY played_at, match_id
-	`, userID, stats.SheetVersion, limit(f.From), limit(f.To), f.VsBot, f.BatFirst, f.Pitch)
+	`, userID, oldest, limit(f.From), limit(f.To), f.VsBot, f.BatFirst, f.Pitch, stats.SheetVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -98,15 +99,15 @@ func (s *Store) Sheets(ctx context.Context, userID uuid.UUID, f SheetFilter) ([]
 	})
 }
 
-// SheetCount is how many of a player's finished ranked matches have an
-// up-to-date sheet, and how many there are.
-func (s *Store) SheetCount(ctx context.Context, userID uuid.UUID) (counted, played int, err error) {
+// SheetCount is how many of a player's finished ranked matches have a sheet of
+// version oldest or later, and how many there are.
+func (s *Store) SheetCount(ctx context.Context, userID uuid.UUID, oldest int) (counted, played int, err error) {
 	err = s.Pool.QueryRow(ctx, `
 		SELECT count(x.match_id), count(*) FROM matches m
-		LEFT JOIN match_sheets x ON x.user_id = $1 AND x.match_id = m.id AND x.version = $2
+		LEFT JOIN match_sheets x ON x.user_id = $1 AND x.match_id = m.id AND x.version BETWEEN $2 AND $3
 		WHERE m.status = 'COMPLETE' AND m.mode = 'ranked' AND m.result IS NOT NULL
 			AND (m.home_user_id = $1 OR m.away_user_id = $1 AND NOT m.is_bot)
-	`, userID, stats.SheetVersion).Scan(&counted, &played)
+	`, userID, oldest, stats.SheetVersion).Scan(&counted, &played)
 	return counted, played, err
 }
 
