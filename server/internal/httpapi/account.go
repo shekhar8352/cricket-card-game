@@ -20,7 +20,7 @@ import (
 // myStats powers the Account page: profile details, collection summary, and
 // career stats across every completed match.
 func (s *Server) myStats(w http.ResponseWriter, r *http.Request) {
-	out, _, err := s.career(r.Context(), userFrom(r))
+	out, _, err := s.career(r.Context(), userFrom(r), true)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
@@ -45,7 +45,7 @@ func (s *Server) userProfile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	out, cards, err := s.career(ctx, u)
+	out, cards, err := s.career(ctx, u, false)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
@@ -142,8 +142,10 @@ func (s *Server) goalMarks(ctx context.Context, u store.User) ([]map[string]any,
 }
 
 // career builds the account, collection and stats sections shared by the
-// Account page and public profiles. It also returns the user's cards.
-func (s *Server) career(ctx context.Context, u store.User) (map[string]any, []store.CardRow, error) {
+// Account page and public profiles. It also returns the user's cards. Only the
+// user's own copy says which matches the figures come from: nobody else may
+// open those.
+func (s *Server) career(ctx context.Context, u store.User, own bool) (map[string]any, []store.CardRow, error) {
 	rows, err := s.Store.CompletedMatchesWithLineup(ctx, u.ID)
 	if err != nil {
 		return nil, nil, err
@@ -188,8 +190,12 @@ func (s *Server) career(ctx context.Context, u store.User) (map[string]any, []st
 		if delta != nil {
 			d = *delta
 		}
+		id := ""
+		if own {
+			id = row.ID.String()
+		}
 		matches = append(matches, stats.Match{
-			ID: row.ID.String(), Side: side, Opponent: opp, VsBot: row.IsBot,
+			ID: id, Side: side, Opponent: opp, VsBot: row.IsBot,
 			Result: res, Cards: cards, TrophyDelta: d, PlayedAt: row.CreatedAt,
 		})
 	}

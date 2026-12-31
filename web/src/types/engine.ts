@@ -544,7 +544,8 @@ export interface StatPlayer {
 }
 
 export interface TeamScore {
-  matchId: string
+  /** Only in your own stats: nobody else can open the match. */
+  matchId?: string
   runs: number
   wickets: number
   balls: number
@@ -1047,7 +1048,6 @@ export interface SplitSide {
 }
 
 export interface Recent {
-  matchId: string
   at: string
   outcome: 'W' | 'L' | 'T'
   bat: Tally

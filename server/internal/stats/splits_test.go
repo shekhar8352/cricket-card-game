@@ -2,7 +2,6 @@ package stats
 
 import (
 	"encoding/json"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -23,9 +22,9 @@ func threeMatches(t *testing.T) []Played {
 		ball(1, 0, "x", "b", engine.OutcomeWide, 1)), "home")
 	third := count(t, played(ball(0, 0, "b", "q", engine.OutcomeTwo, 2), ball(1, 3, "x", "a", engine.OutcomeTwo, 2)), "home")
 	return []Played{
-		{MatchID: "m1", At: day(1), VsBot: true, BatFirst: true, Pitch: "green", Outcome: "W", Sheet: first},
-		{MatchID: "m2", At: day(2), Pitch: "", Outcome: "L", Sheet: second},
-		{MatchID: "m3", At: day(3), VsBot: true, Pitch: "green", Outcome: "T", Sheet: third},
+		{At: day(1), VsBot: true, BatFirst: true, Pitch: "green", Outcome: "W", Sheet: first},
+		{At: day(2), Pitch: "", Outcome: "L", Sheet: second},
+		{At: day(3), VsBot: true, Pitch: "green", Outcome: "T", Sheet: third},
 	}
 }
 
@@ -46,7 +45,7 @@ func TestAddUp(t *testing.T) {
 	if s.Order["first"].Won != 1 || s.Order["first"].Matches != 1 || s.Order["second"].Matches != 2 || s.Order["second"].Tied != 1 {
 		t.Errorf("order %+v", s.Order)
 	}
-	if len(s.Recent) != 3 || s.Recent[0].MatchID != "m1" || s.Recent[2].Outcome != "T" || !s.Recent[1].At.Equal(day(2)) {
+	if len(s.Recent) != 3 || !s.Recent[0].At.Equal(day(1)) || s.Recent[2].Outcome != "T" || !s.Recent[1].At.Equal(day(2)) {
 		t.Fatalf("recent %+v", s.Recent)
 	}
 	same(t, "a recent match", []Tally{s.Recent[1].Bat, s.Recent[1].Bowl}, []Tally{loss.Bat, loss.Bowl})
@@ -87,10 +86,10 @@ func TestAddUpNothing(t *testing.T) {
 func TestAddUpKeepsLast59(t *testing.T) {
 	var ms []Played
 	for i := range 70 {
-		ms = append(ms, Played{MatchID: strconv.Itoa(i), Outcome: "W"})
+		ms = append(ms, Played{At: time.Unix(int64(i), 0), Outcome: "W"})
 	}
 	s := AddUp(ms)
-	if len(s.Recent) != 59 || s.Recent[0].MatchID != "11" || s.Recent[58].MatchID != "69" || s.Total.Matches != 70 {
-		t.Errorf("%d recent, from %s, of %d", len(s.Recent), s.Recent[0].MatchID, s.Total.Matches)
+	if len(s.Recent) != 59 || s.Recent[0].At.Unix() != 11 || s.Recent[58].At.Unix() != 69 || s.Total.Matches != 70 {
+		t.Errorf("%d recent, from %d, of %d", len(s.Recent), s.Recent[0].At.Unix(), s.Total.Matches)
 	}
 }

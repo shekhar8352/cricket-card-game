@@ -91,7 +91,7 @@ func (s *Server) splits(w http.ResponseWriter, r *http.Request, u store.User) {
 	}
 	matches := make([]stats.Played, len(rows))
 	for i, x := range rows {
-		matches[i] = stats.Played{MatchID: x.MatchID.String(), At: x.PlayedAt, VsBot: x.VsBot, BatFirst: x.BatFirst, Pitch: x.Pitch, Outcome: x.Outcome}
+		matches[i] = stats.Played{At: x.PlayedAt, VsBot: x.VsBot, BatFirst: x.BatFirst, Pitch: x.Pitch, Outcome: x.Outcome}
 		if err := json.Unmarshal(x.Data, &matches[i].Sheet); err != nil {
 			http.Error(w, err.Error(), 500)
 			return

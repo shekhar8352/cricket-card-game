@@ -139,6 +139,10 @@ export const api = {
   traits: () => req<{ code: string; name: string; description: string }[]>('/traits'),
 }
 
-export function liveUrl(matchId: string) {
-  return `${API_URL.replace(/^http/, 'ws')}/matches/${matchId}/live`
+/**
+ * Opens a match's live feed. Only its players may: a browser can't send the usual
+ * sign-in header with a WebSocket, so the token goes along as a second protocol.
+ */
+export function openLive(matchId: string) {
+  return new WebSocket(`${API_URL.replace(/^http/, 'ws')}/matches/${matchId}/live`, ['bearer', getToken() || 'none']) // an empty protocol would throw here
 }
