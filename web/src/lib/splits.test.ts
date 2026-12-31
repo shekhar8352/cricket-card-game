@@ -1,4 +1,4 @@
-import { average, BATTING_COLUMNS, battingRows, BOWLING_COLUMNS, bowlingRows, clearFilters, filterQuery, MIN_BALLS, MIN_MATCHES, perOver, perWicket, PITCH_COLUMNS, rateTicks, readFilters, readTab, share, sortRows, strikeRate, TEAM_COLUMNS, teamRows, trend, winRate } from './splits'
+import { average, averageRating, BATTING_COLUMNS, battingRows, BOWLING_COLUMNS, bowlingRows, clearFilters, filterQuery, MIN_BALLS, MIN_MATCHES, perOver, perWicket, PITCH_COLUMNS, rateTicks, readFilters, readTab, share, sortRows, strikeRate, TEAM_COLUMNS, teamRows, trend, winRate } from './splits'
 import type { Recent, SplitCricketer, SplitRecord, Tally } from '../types/engine'
 
 function eq(actual: unknown, expected: unknown, what: string) {
@@ -31,6 +31,10 @@ const record = (won: number, lost: number, tied = 0): SplitRecord => ({ matches:
 eq(winRate(record(3, 1, 1)), { value: 60, text: '60%', from: 5, thin: false }, 'a win rate')
 eq(winRate(record(3, 1)).thin, true, '4 matches')
 eq(winRate(record(0, 0)), { value: null, text: '–', from: 0, thin: true }, 'no matches')
+
+// An exact half goes up, also where the computer's sum lands just under it.
+eq([perOver({ r: 189, b: 120 }).text, perOver({ r: 249, b: 120 }).text, averageRating(116.1, 18, 18).text, winRate(record(23, 17)).text], ['9.5', '12.5', '6.5', '58%'], 'halves')
+eq([perOver({ r: 188, b: 120 }).text, average({ r: 944, b: 600, w: 100 }).text, averageRating(116, 18, 18).text], ['9.4', '9.4', '6.4'], 'less than half goes down')
 
 // The trend: total runs over total overs of ten matches, not the average of ten rates.
 const match = (i: number, bat: Tally = { r: 40, b: 30 }): Recent => ({ matchId: `m${i}`, at: `2027-01-01T00:00:${String(i).padStart(2, '0')}Z`, outcome: 'W', bat, bowl: { r: 50, b: 30 } })
@@ -77,7 +81,7 @@ eq(filterQuery({ season: 'before', pitch: 'green' }), '?season=before&pitch=gree
 eq(clearFilters(new URLSearchParams('season=2&tab=batting&vs=bots&pitch=flat&bat=first')).toString(), 'tab=batting', 'clearing keeps the tab')
 
 // The tab is in the address too. Anything unknown is the first one.
-const tab = (q: string) => readTab(new URLSearchParams(q))
+const tab = (q: string) => readTab(new URLSearchParams(q), true)
 eq([tab(''), tab('tab=batting&vs=bots'), tab('tab=bowling'), tab('tab=fielding')], ['overview', 'batting', 'bowling', 'overview'], 'tabs')
 
 // The team's rows: each phase, then pace and spin.

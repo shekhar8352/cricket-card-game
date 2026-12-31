@@ -6,11 +6,15 @@ type Call = (typeof CALLS)[number]
 
 const cardDef = (model: EngineModel | undefined, code?: string) => model?.tacticCards?.find((c) => c.code === code)
 
-/** A tactic card's name, or its code in words if the model doesn't know it. */
-export function cardName(model: EngineModel | undefined, code?: string): string {
-  if (!code) return ''
-  return cardDef(model, code)?.name ?? code.replaceAll('_', ' ')
-}
+/** The name of what has this code, or the code in words if the model doesn't know it. */
+const nameIn = (defs: { code: string; name: string }[] | undefined, code: string) => defs?.find((d) => d.code === code)?.name ?? code.replaceAll('_', ' ')
+
+/** A tactic card's name. */
+export const cardName = (model: EngineModel | undefined, code?: string) => (code ? nameIn(model?.tacticCards, code) : '')
+/** A masterstroke's name. */
+export const moveName = (model: EngineModel | undefined, code: string) => nameIn(model?.masterstrokes, code)
+/** A game plan's name. */
+export const planName = (model: EngineModel | undefined, code: string) => nameIn(model?.breakCalls, code)
 
 /** A chance out of 10 in words, e.g. "4 in 10". */
 export function inTen(n: number): string {
