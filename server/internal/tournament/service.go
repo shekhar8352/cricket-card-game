@@ -35,7 +35,7 @@ type Service struct {
 func (s *Service) Create(ctx context.Context, user store.User, name string) (store.TournamentRow, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		name = user.Username + "'s Cup"
+		name = store.PublicName(user.Username) + "'s Cup"
 	}
 	if utf8.RuneCountInString(name) > MaxNameLen {
 		name = string([]rune(name)[:MaxNameLen])

@@ -24,7 +24,7 @@ type TournamentRow struct {
 
 type TournamentPlayer struct {
 	UserID   uuid.UUID
-	Username string
+	Username string // as other players see it
 	Trophies int
 	JoinedAt time.Time
 }
@@ -140,6 +140,7 @@ func (s *Store) TournamentPlayers(ctx context.Context, id uuid.UUID) ([]Tourname
 		if err := rows.Scan(&p.UserID, &p.Username, &p.Trophies, &p.JoinedAt); err != nil {
 			return nil, err
 		}
+		p.Username = PublicName(p.Username)
 		out = append(out, p)
 	}
 	return out, rows.Err()

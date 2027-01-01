@@ -68,7 +68,7 @@ func (s *Server) myTournaments(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		out = append(out, map[string]any{
-			"id": t.ID, "name": t.Name, "status": t.Status, "format": t.Format,
+			"id": t.ID, "name": store.PublicName(t.Name), "status": t.Status, "format": t.Format,
 			"players": len(ps), "createdAt": t.CreatedAt, "yourOpenMatches": open,
 			"youAreHost": t.HostUserID == u.ID,
 		})
@@ -236,7 +236,7 @@ func (s *Server) tournamentView(ctx context.Context, id uuid.UUID, viewer store.
 	}
 
 	v := map[string]any{
-		"id": t.ID, "name": t.Name, "code": t.Code, "status": t.Status, "format": format,
+		"id": t.ID, "name": store.PublicName(t.Name), "code": t.Code, "status": t.Status, "format": format,
 		"hostUserId": t.HostUserID, "youAreHost": t.HostUserID == viewer.ID, "youAreIn": in,
 		"createdAt": t.CreatedAt, "startedAt": t.StartedAt, "completedAt": t.CompletedAt,
 		"players": ps, "minPlayers": tournament.MinPlayers, "maxPlayers": tournament.MaxPlayers,
@@ -247,6 +247,9 @@ func (s *Server) tournamentView(ctx context.Context, id uuid.UUID, viewer store.
 	if len(t.Awards) > 0 {
 		var h tournament.Honours
 		if json.Unmarshal(t.Awards, &h) == nil {
+			for i := range h.Awards { // saved when the tournament ended
+				h.Awards[i].Username = store.PublicName(h.Awards[i].Username)
+			}
 			placings := make([]map[string]any, 0, len(h.Placings))
 			for _, uid := range h.Placings {
 				placings = append(placings, user(uid))

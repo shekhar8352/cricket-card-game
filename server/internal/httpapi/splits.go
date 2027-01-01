@@ -116,7 +116,7 @@ func (s *Server) splits(w http.ResponseWriter, r *http.Request, u store.User) {
 		Counted  int    `json:"counted"` // of Played, whatever the filter
 		Played   int    `json:"played"`
 		Seasons  []int  `json:"seasons"` // so far, newest first
-	}{Splits: stats.AddUp(matches), Username: u.Username, Seasons: []int{}}
+	}{Splits: stats.AddUp(matches), Username: store.PublicName(u.Username), Seasons: []int{}}
 	if out.Counted, out.Played, err = s.Store.SheetCount(ctx, u.ID, stats.SheetReadable); err != nil {
 		http.Error(w, err.Error(), 500)
 		return
