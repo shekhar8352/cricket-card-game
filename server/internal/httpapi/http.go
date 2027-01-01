@@ -36,6 +36,8 @@ type Server struct {
 	Q      *matchmaking.Queue
 	Redis  *redis.Client
 	Secret []byte
+
+	compared recent[recordsKey, comparison]
 }
 
 func New(s *store.Store, q *matchmaking.Queue, rdb *redis.Client, secret string) *Server {
@@ -114,6 +116,7 @@ func (s *Server) Router() http.Handler {
 		r.Post("/tournaments/{id}/leave", s.leaveTournament)
 		r.Post("/tournaments/{id}/autoplay", s.autoplayTournament)
 		r.Get("/leaderboard", s.leaderboard)
+		r.Get("/records", s.records)
 		r.Get("/users/{id}", s.userProfile)
 		r.Get("/users/{id}/splits", s.userSplits)
 		r.Get("/traits", s.traits)

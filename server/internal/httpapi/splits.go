@@ -116,7 +116,7 @@ func (s *Server) splits(w http.ResponseWriter, r *http.Request, u store.User) {
 		Counted  int    `json:"counted"` // of Played, whatever the filter
 		Played   int    `json:"played"`
 		Seasons  []int  `json:"seasons"` // so far, newest first
-	}{Splits: stats.AddUp(matches), Username: store.PublicName(u.Username), Seasons: []int{}}
+	}{Splits: stats.AddUp(matches), Username: store.PublicName(u.Username), Seasons: s.seasonsSoFar(now)}
 	if out.Counted, out.Played, err = s.Store.SheetCount(ctx, u.ID, stats.SheetReadable); err != nil {
 		http.Error(w, err.Error(), 500)
 		return
@@ -135,9 +135,15 @@ func (s *Server) splits(w http.ResponseWriter, r *http.Request, u store.User) {
 		p := who[c.PlayerID]
 		c.Name, c.Country, c.Role = p.Name, p.Country, string(p.Role)
 	}
+	writeJSON(w, 200, out)
+}
+
+// seasonsSoFar lists the seasons that have started, newest first.
+func (s *Server) seasonsSoFar(now time.Time) []int {
+	out := []int{}
 	latest, _ := s.Store.Season.At(now)
 	for n := latest.Number; n > 0; n-- {
-		out.Seasons = append(out.Seasons, n)
+		out = append(out, n)
 	}
-	writeJSON(w, 200, out)
+	return out
 }
