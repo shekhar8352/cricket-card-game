@@ -103,6 +103,34 @@ func checkSheet(t *testing.T, s *Service, m store.MatchRow, u store.User, side s
 	if len(sh.Lines) == 0 {
 		t.Errorf("%s: no cricketers", side)
 	}
+	if got, want := savedMarks(t, s, m.ID, u.ID), marksText(sh.Marks()); got != want {
+		t.Errorf("%s: saved the numbers %s, want %s", side, got, want)
+	}
+}
+
+// savedMarks is the row's plain numbers as text, and marksText what they should be.
+func savedMarks(t *testing.T, s *Service, matchID, userID uuid.UUID) string {
+	t.Helper()
+	var out string
+	if err := s.Store.Pool.QueryRow(context.Background(), `
+		SELECT concat_ws(' ', runs, balls, wickets, sixes, '/', opp_runs, opp_balls, opp_wickets,
+			'/', score_player, score_runs, score_balls, '/', spell_player, spell_wickets, spell_runs)
+		FROM match_sheets WHERE match_id = $1 AND user_id = $2`, matchID, userID).Scan(&out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func marksText(m stats.Marks) string {
+	out := fmt.Sprintf("%d %d %d %d / %d %d %d /", m.Runs, m.Balls, m.Wickets, m.Sixes, m.OppRuns, m.OppBalls, m.OppWickets)
+	if b := m.Score; b != nil {
+		out += fmt.Sprintf(" %s %d %d", b.PlayerID, b.Runs, b.Balls)
+	}
+	out += " /"
+	if b := m.Spell; b != nil {
+		out += fmt.Sprintf(" %s %d %d", b.PlayerID, b.Wickets, b.Runs)
+	}
+	return out
 }
 
 func TestSheetSavedAtMatchEnd(t *testing.T) {
@@ -383,6 +411,36 @@ func TestFillCountsOldVersionAgain(t *testing.T) {
 	}
 }
 
+const noMarks = `UPDATE match_sheets SET runs = NULL, balls = NULL, wickets = NULL, sixes = NULL, opp_runs = NULL, opp_balls = NULL, opp_wickets = NULL,
+	score_player = NULL, score_runs = NULL, score_balls = NULL, spell_player = NULL, spell_wickets = NULL, spell_runs = NULL WHERE match_id = $1 AND user_id = ANY($2)`
+
+// Sheets saved before the plain numbers existed get them, and keep the rest.
+func TestFillAddsNumbers(t *testing.T) {
+	s, ctx := testService(t)
+	m, home, away := rankedBetween(t, s, ctx, 41)
+	want := sheets(t, s, m.ID)
+	due := func() bool {
+		keys, err := s.Store.MatchesWithoutSheet(ctx, store.MatchKey{}, 100000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.ContainsFunc(keys, func(k store.MatchKey) bool { return k.ID == m.ID })
+	}
+	for name, who := range map[string][]uuid.UUID{"both": {home.ID, away.ID}, "the home side": {home.ID}, "the visitor": {away.ID}} {
+		dbExec(t, s, noMarks, m.ID, who)
+		if sheets(t, s, m.ID) == want || !due() {
+			t.Fatalf("%s: the numbers should be missing, and the match due", name)
+		}
+		fill(t, s.NewSheetFiller(), ctx)
+		if got := sheets(t, s, m.ID); got != want {
+			t.Errorf("%s: filled in as\n%s\nwant\n%s", name, got, want)
+		}
+		if due() {
+			t.Errorf("%s: the match would be counted again and again", name)
+		}
+	}
+}
+
 // One match that can't be counted doesn't hold up the older ones, and is only
 // tried once by a job.
 func TestFillSkipsBadMatch(t *testing.T) {
@@ -394,9 +452,15 @@ func TestFillSkipsBadMatch(t *testing.T) {
 	dbExec(t, s, `UPDATE matches SET result = result || '{"balls": []}' WHERE id = $1`, bad.ID)
 	f := s.NewSheetFiller()
 	for range 1000 {
+		if s.SheetsFilled() {
+			t.Fatal("filled before the first pass is over")
+		}
 		if f.Step(ctx, 1) { // alone in its batch
 			break
 		}
+	}
+	if !s.SheetsFilled() {
+		t.Error("the first pass is over, whatever can't be counted")
 	}
 	if sheets(t, s, old.ID) != want {
 		t.Error("the older match wasn't filled in")
@@ -425,7 +489,7 @@ func TestFillGoesOnAfterFailedLookup(t *testing.T) {
 	}
 	gone.Close()
 	f.s = &Service{Store: &store.Store{Pool: gone}}
-	if f.Step(ctx, 1) {
+	if f.Step(ctx, 1) || f.s.SheetsFilled() {
 		t.Error("a failed lookup ended the pass")
 	}
 	f.s = s
@@ -545,6 +609,9 @@ func TestSheetsMigrationTwice(t *testing.T) {
 	if err := s.Store.Migrate(ctx, filepath.Join("..", "..", "migrations", "018_match_sheets.sql")); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.Store.Migrate(ctx, filepath.Join("..", "..", "migrations", "019_sheet_marks.sql")); err != nil {
+		t.Fatal(err)
+	}
 	if before == "" || sheets(t, s, m.ID) != before {
 		t.Error("running the migration again changed something")
 	}
@@ -606,4 +673,135 @@ func TestSheetsFilter(t *testing.T) {
 	if counted, played, err := s.Store.SheetCount(ctx, u.ID, stats.SheetReadable); err != nil || counted != 3 || played != 4 {
 		t.Errorf("%d of %d counted, %v, want 3 of 4", counted, played, err)
 	}
+}
+
+func TestStandings(t *testing.T) {
+	s, ctx := testService(t)
+	a, b, idle := newPlayer(t, s, ctx), newPlayer(t, s, ctx), newPlayer(t, s, ctx)
+	day := func(n int) time.Time { return time.Date(2027, 1, n, 0, 0, 0, 0, time.UTC) }
+	add := func(u store.User, at time.Time, bot, first bool, outcome string, m stats.Marks) uuid.UUID {
+		row, err := s.Store.InsertMatch(ctx, store.MatchRow{HomeUserID: u.ID, IsBot: true, Status: StatusComplete, Seed: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		dbExec(t, s, `UPDATE matches SET result = '{}' WHERE id = $1`, row.ID)
+		if err := s.Store.SaveSheet(ctx, store.SheetRow{UserID: u.ID, MatchID: row.ID, PlayedAt: at, VsBot: bot, BatFirst: first, Outcome: outcome, Data: []byte(`{}`), Marks: m}); err != nil {
+			t.Fatal(err)
+		}
+		return row.ID
+	}
+	best := func(id string, runs, balls, wickets int) *stats.Best {
+		return &stats.Best{PlayerID: id, Runs: runs, Balls: balls, Wickets: wickets}
+	}
+	marks := func(runs, balls, wickets, sixes, oppRuns, oppBalls, oppWickets int, score, spell *stats.Best) stats.Marks {
+		return stats.Marks{Runs: runs, Balls: balls, Wickets: wickets, Sixes: sixes, OppRuns: oppRuns, OppBalls: oppBalls, OppWickets: oppWickets, Score: score, Spell: spell}
+	}
+	// Against bots, batting first: won by 20, won by 20 again, level and won in a Super Over.
+	add(a, day(1), true, true, "W", marks(60, 30, 2, 3, 40, 30, 5, best("x", 30, 15, 0), best("p", 9, 6, 2)))
+	add(a, day(2), true, true, "W", marks(60, 30, 1, 1, 40, 30, 3, best("y", 30, 12, 0), best("q", 7, 6, 2)))
+	add(a, day(3), true, true, "W", marks(50, 30, 0, 0, 50, 30, 0, best("z", 30, 12, 0), nil))
+	// Against players: won chasing, lost batting first, all out for nothing.
+	add(a, day(4), false, false, "W", marks(61, 20, 4, 5, 20, 30, 1, best("x", 31, 9, 0), best("p", 2, 6, 1)))
+	add(a, day(5), false, true, "L", marks(0, 8, 7, 0, 1, 1, 0, nil, nil))
+	add(b, day(3), true, false, "L", marks(0, 8, 7, 0, 1, 1, 0, nil, nil))
+	// Left out: no numbers yet, and counted by rules too old to read.
+	empty := add(b, day(3), true, true, "W", marks(99, 30, 0, 9, 1, 30, 9, best("x", 99, 9, 0), best("p", 0, 6, 9)))
+	dbExec(t, s, noMarks, empty, []uuid.UUID{b.ID})
+	dbExec(t, s, `UPDATE match_sheets SET version = 0 WHERE match_id = $1`, add(b, day(3), true, true, "W", marks(99, 30, 0, 9, 1, 30, 9, nil, nil)))
+
+	feat := func(b stats.Best, n int) *stats.Feat { return &stats.Feat{Best: b, At: day(n)} }
+	win := func(by, n int) *stats.Feat { return &stats.Feat{By: by, At: day(n)} }
+	nothing := stats.Standing{UserID: b.ID, Username: b.Username, Matches: 1, Balls: 8, OppRuns: 1, OppBalls: 1}
+	yes, no := true, false
+	for name, x := range map[string]struct {
+		f    store.SheetFilter
+		want []stats.Standing
+	}{
+		"all": {store.SheetFilter{}, []stats.Standing{{UserID: a.ID, Username: a.Username, Matches: 5,
+			Runs: 231, Balls: 118, Sixes: 9, OppRuns: 151, OppBalls: 121, OppWickets: 9,
+			Total: feat(stats.Best{Runs: 61, Wickets: 4}, 4), Score: feat(stats.Best{PlayerID: "x", Runs: 31, Balls: 9}, 4),
+			Spell: feat(stats.Best{PlayerID: "q", Runs: 7, Wickets: 2}, 2), Win: win(20, 1)}, nothing}},
+		"bots": {store.SheetFilter{VsBot: &yes}, []stats.Standing{{UserID: a.ID, Username: a.Username, Matches: 3,
+			Runs: 170, Balls: 90, Sixes: 4, OppRuns: 130, OppBalls: 90, OppWickets: 8,
+			Total: feat(stats.Best{Runs: 60, Wickets: 1}, 2), Score: feat(stats.Best{PlayerID: "y", Runs: 30, Balls: 12}, 2),
+			Spell: feat(stats.Best{PlayerID: "q", Runs: 7, Wickets: 2}, 2), Win: win(20, 1)}, nothing}},
+		"players": {store.SheetFilter{VsBot: &no}, []stats.Standing{{UserID: a.ID, Username: a.Username, Matches: 2,
+			Runs: 61, Balls: 28, Sixes: 5, OppRuns: 21, OppBalls: 31, OppWickets: 1,
+			Total: feat(stats.Best{Runs: 61, Wickets: 4}, 4), Score: feat(stats.Best{PlayerID: "x", Runs: 31, Balls: 9}, 4),
+			Spell: feat(stats.Best{PlayerID: "p", Runs: 2, Wickets: 1}, 4)}}},
+		"from the 2nd up to the 3rd": {store.SheetFilter{From: day(2), To: day(3)}, []stats.Standing{{UserID: a.ID, Username: a.Username, Matches: 1,
+			Runs: 60, Balls: 30, Sixes: 1, OppRuns: 40, OppBalls: 30, OppWickets: 3,
+			Total: feat(stats.Best{Runs: 60, Wickets: 1}, 2), Score: feat(stats.Best{PlayerID: "y", Runs: 30, Balls: 12}, 2),
+			Spell: feat(stats.Best{PlayerID: "q", Runs: 7, Wickets: 2}, 2), Win: win(20, 2)}}},
+		"nothing fits": {store.SheetFilter{From: day(6)}, nil},
+	} {
+		all, err := s.Store.Standings(ctx, x.f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[uuid.UUID]string{}
+		for _, st := range all { // other tests' players are there too
+			if st.UserID == a.ID || st.UserID == b.ID || st.UserID == idle.ID {
+				for _, f := range []*stats.Feat{st.Total, st.Score, st.Spell, st.Win} {
+					if f != nil {
+						f.At = f.At.UTC()
+					}
+				}
+				got[st.UserID] = string(mustJSON(st))
+			}
+		}
+		if len(got) != len(x.want) {
+			t.Errorf("%s: %d players, want %d", name, len(got), len(x.want))
+		}
+		for _, w := range x.want {
+			if want := string(mustJSON(w)); got[w.UserID] != want {
+				t.Errorf("%s:\n got %s\nwant %s", name, got[w.UserID], want)
+			}
+		}
+	}
+}
+
+// Everyone's finished ranked matches, and how many have all their numbers.
+func TestSheetsCounted(t *testing.T) {
+	s, ctx := testService(t)
+	m, _, away := rankedBetween(t, s, ctx, 43)
+	rankedBetween(t, s, ctx, 47)
+	dbExec(t, s, noMarks, m.ID, []uuid.UUID{away.ID})
+	// The long way round, one match at a time.
+	byHand := func() (out [2]int) {
+		rows, err := s.Store.Pool.Query(ctx, `SELECT m.is_bot OR m.away_user_id IS NULL,
+				(SELECT count(*) FROM match_sheets x WHERE x.match_id = m.id AND x.version = $1 AND x.runs IS NOT NULL)
+			FROM matches m WHERE m.status = 'COMPLETE' AND m.mode = 'ranked' AND m.result IS NOT NULL`, stats.SheetVersion)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var alone bool
+			var n int
+			if err := rows.Scan(&alone, &n); err != nil {
+				t.Fatal(err)
+			}
+			out[1]++
+			if n == 2 || alone && n == 1 {
+				out[0]++
+			}
+		}
+		return out
+	}
+	for range 50 { // another package's tests may be adding matches
+		want := byHand()
+		counted, played, err := s.Store.SheetsCounted(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if byHand() != want {
+			continue
+		}
+		if counted != want[0] || played != want[1] || counted == 0 || counted == played {
+			t.Errorf("%d of %d counted, want %d of %d", counted, played, want[0], want[1])
+		}
+		return
+	}
+	t.Fatal("the matches never stood still")
 }

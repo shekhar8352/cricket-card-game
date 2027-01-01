@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"math/rand"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -31,6 +32,8 @@ type Service struct {
 	Q     *matchmaking.Queue
 	// OnComplete, if set, runs after a match finishes (tournaments advance from it).
 	OnComplete func(context.Context, store.MatchRow)
+
+	sheetsFilled atomic.Bool
 }
 
 // LineupGrace is how long a player-vs-player opponent who has locked in waits
