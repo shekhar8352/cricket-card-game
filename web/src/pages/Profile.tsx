@@ -3,9 +3,10 @@ import { FounderBadge } from '../components/trophy/FounderBadge'
 import { GoalMarks } from '../components/trophy/GoalMarks'
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useLocation, useParams } from 'react-router-dom'
 import { ArrowLeft, CalendarDays, ChartLine, Crown, Link2, Target, TrendingUp, Trophy } from 'lucide-react'
 import { api } from '../api/client'
+import { useOpenAtTop } from '../components/layout/useOpenAtTop'
 import { Button } from '../components/ui/button'
 import { EmptyState, Panel } from '../components/ui/chrome'
 import { PlayerCard } from '../components/card/PlayerCard'
@@ -22,6 +23,8 @@ const date = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day:
 /** Another player's public profile: record, default seven and career stats. */
 export function ProfilePage() {
   const { id = '' } = useParams()
+  const board = (useLocation().state as { board?: string } | null)?.board // the leaderboard as it was when they left it
+  useOpenAtTop(id)
   const q = useQuery({ queryKey: ['profile', id], queryFn: () => api.profile(id), enabled: !!id })
 
   if (q.isPending) return <p className="text-muted">Loading player…</p>
@@ -41,7 +44,7 @@ export function ProfilePage() {
 
   return (
     <div className="space-y-6">
-      <Link to="/leaderboard" className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-fg">
+      <Link to={board ?? '/leaderboard'} className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-fg">
         <ArrowLeft size={15} aria-hidden /> Leaderboard
       </Link>
 
