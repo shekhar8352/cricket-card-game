@@ -11,6 +11,8 @@ import { GamePlanPicker } from './GamePlanPicker'
 import type { ConditionsDef, LineupDTO, MatchDTO, MatchPause, PlayerCard } from '../../types/engine'
 import { countdownCue } from '../../lib/calls'
 import type { Moment } from '../../lib/moments'
+import { Tip } from '../guide/Tip'
+import { useTips } from '../guide/useTips'
 
 const COND_ICON: Record<string, typeof CloudSun> = { clear: CloudSun, dew: Droplets, crumbling: Mountain, overcast: CloudRain }
 
@@ -94,6 +96,8 @@ export function BreakPanel({ m, pause, mine, moment }: { m: MatchDTO; pause: Mat
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const chasing = pause.role === 'chase'
+  const tips = useTips()
+  const tipUp = m.isBot && tips.shows('break')
   const bowlers = (mine?.cards ?? []).filter((c) => c.role === 'BOWL' || c.role === 'AR')
   const bowlErr = !chasing && bowling.length === 5 ? validateBowlingPlan(mine?.cards ?? [], bowling) : null
 
@@ -108,6 +112,7 @@ export function BreakPanel({ m, pause, mine, moment }: { m: MatchDTO; pause: Mat
         ...(changedBat ? { battingOrder: order } : {}),
         ...(changedBowl ? { bowlingPlan: bowling } : {}),
       })
+      if (tipUp) tips.close('break')
       qc.setQueryData(['match', m.id], next)
     } catch (e) {
       setErr((e as Error).message)
@@ -138,6 +143,8 @@ export function BreakPanel({ m, pause, mine, moment }: { m: MatchDTO; pause: Mat
       </div>
 
       <ConditionsCard c={pause.conditions} />
+
+      {tipUp && <Tip id="break" onClose={() => tips.close('break')} onSkipAll={tips.skipAll} />}
 
       <div>
         <h3 className="font-bold flex items-center gap-1.5 mb-2"><Swords size={16} aria-hidden /> Your plan for the {chasing ? 'chase' : 'defence'}</h3>

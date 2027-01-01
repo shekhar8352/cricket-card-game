@@ -21,6 +21,8 @@ import { MobileTabs } from '../components/ui/MobileTabs'
 import { MatchMissing } from '../components/match/MatchMissing'
 import { isMissing, useMatch } from '../components/match/useMatch'
 import { MatchReport } from '../components/report/MatchReport'
+import { Tip } from '../components/guide/Tip'
+import { useTips } from '../components/guide/useTips'
 
 export function ResultPage() {
   const { id } = useParams()
@@ -31,6 +33,7 @@ export function ResultPage() {
   const [flip, setFlip] = useState<Record<number, boolean>>({})
   const [busy, setBusy] = useState(false)
   const [tab, setTab] = useState<'summary' | 'ratings' | 'scorecard' | 'report'>('summary')
+  const tips = useTips()
   const m = match.data
   const res = m?.result
   const model = useQuery({ queryKey: ['engine-model'], queryFn: api.engineModel, staleTime: Infinity })
@@ -147,6 +150,8 @@ export function ResultPage() {
     }
   }
 
+  const tip = friendly ? null : youWon ? (newCards.length > 0 ? 'win' : null) : 'loss'
+
   const only = (k: typeof tab) => (tab === k ? '' : 'hidden lg:block')
   return (
     <div className="space-y-4 lg:space-y-6">
@@ -184,6 +189,8 @@ export function ResultPage() {
           </div>
         </div>
       </section>
+
+      {tip && tips.shows(tip) && <Tip id={tip} onClose={() => tips.close(tip)} onSkipAll={tips.skipAll} />}
 
       {(newCards.length > 0 || trainingXp > 0) && (
         <section>
