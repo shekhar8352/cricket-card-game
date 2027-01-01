@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"math/rand"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -31,6 +32,8 @@ type Service struct {
 	Q     *matchmaking.Queue
 	// OnComplete, if set, runs after a match finishes (tournaments advance from it).
 	OnComplete func(context.Context, store.MatchRow)
+
+	sheetsFilled atomic.Bool
 }
 
 // LineupGrace is how long a player-vs-player opponent who has locked in waits
@@ -93,7 +96,7 @@ func (s *Service) lockDefault(ctx context.Context, user store.User, m store.Matc
 	}
 	req, err := s.defaultLineup(ctx, user, cards, engine.PitchForSeed(m.Seed))
 	if err != nil {
-		return fmt.Errorf("%s can't field a team: %w", user.Username, err)
+		return fmt.Errorf("%s can't field a team: %w", store.PublicName(user.Username), err)
 	}
 	return s.lock(ctx, user, m.ID, req, cards, now)
 }

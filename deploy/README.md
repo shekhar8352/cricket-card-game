@@ -62,6 +62,9 @@ Going back to a version with match summaries but without the Tactics tab is safe
 because it can't use the newer summaries, and fills up at 2 matches a second. Coming forward again changes nothing on
 the other tabs; Tactics fills up at the same pace.
 
+Going back to a version with the Tactics tab but without the numbers for the records (`019_sheet_marks.sql`) changes
+nothing on the Stats page. Matches played on it get their numbers once the newer version is back.
+
 If there is no other way, keep a copy of the personal bests **before** starting the old version:
 ```bash
 docker compose -f docker-compose.prod.yml exec postgres psql -U cricket cricket -c "CREATE TABLE kept_bests AS SELECT id, best_trophies, best_at FROM users"
@@ -77,6 +80,9 @@ Then remove the copy with `DROP TABLE kept_bests`.
 in the background, 2 matches a second (about 8 minutes for 1,000), and the log says `match sheets: added … matches`
 at the end. The first release with tactics counts every match again in this way; meanwhile the Overview, Batting and
 Bowling tabs go on from the older summaries. A match that can't be counted is logged once each time the API starts, and is left out of the page.
+
+The columns from `019_sheet_marks.sql` hold each match's main numbers for comparing all players. They are filled in
+the same way for matches saved before them, and the whole Stats page keeps its figures meanwhile.
 
 Everything in the table comes from the saved matches. To count them all again, empty it and restart the API:
 ```bash

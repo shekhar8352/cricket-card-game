@@ -1,9 +1,10 @@
 import * as Tabs from '@radix-ui/react-tabs'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { ArrowLeft } from 'lucide-react'
-import { useEffect, useRef } from 'react'
-import { Link, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom'
+import { ArrowLeft, Medal } from 'lucide-react'
+import { useRef } from 'react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, retryUnlessRefused } from '../api/client'
+import { useOpenAtTop } from '../components/layout/useOpenAtTop'
 import { CricketerTable } from '../components/stats/CricketerTable'
 import { Filters } from '../components/stats/Filters'
 import { Overview } from '../components/stats/Overview'
@@ -11,6 +12,7 @@ import { Tactics } from '../components/stats/Tactics'
 import { TeamSplits } from '../components/stats/TeamSplits'
 import { Button } from '../components/ui/button'
 import { EmptyState } from '../components/ui/chrome'
+import { TabBar } from '../components/ui/TabBar'
 import { cn } from '../lib/cn'
 import { BATTING_COLUMNS, battingRows, BOWLING_COLUMNS, bowlingRows, clearFilters, filterQuery, MIN_BALLS, PITCH_COLUMNS, readFilters, readTab, tabsFor, TEAM_COLUMNS, teamRows, winRate, type SplitFilters } from '../lib/splits'
 import { readCaller } from '../lib/tacticStats'
@@ -27,7 +29,6 @@ export function StatsPage() {
   const { id } = useParams()
   const nav = useNavigate()
   const [query, setQuery] = useSearchParams()
-  const opened = useNavigationType()
   const status = useRef<HTMLParagraphElement>(null)
   const filters = readFilters(query)
   const filtered = Object.keys(filters).length > 0
@@ -42,11 +43,7 @@ export function StatsPage() {
     placeholderData: (old, last) => (last?.queryKey[1] === (id ?? 'me') ? keepPreviousData(old) : undefined),
   })
 
-  // A link halfway down another page opens this one at its top. Back returns to where you were.
-  useEffect(() => {
-    if (opened === 'PUSH') window.scrollTo({ top: 0 })
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- a filter is a new address too, and must not scroll
-  }, [id])
+  useOpenAtTop(id)
 
   function change(name: keyof SplitFilters | 'tab' | 'calls', value: string) {
     const next = new URLSearchParams(query)
@@ -83,6 +80,11 @@ export function StatsPage() {
       )}
       <h1 className="font-display text-3xl font-bold uppercase tracking-tight [overflow-wrap:anywhere] sm:text-5xl">{own ? 'Stats' : `${s.username}: stats`}</h1>
       <p className="mt-1 text-sm text-muted sm:text-base">Ranked matches only. Friendlies, tournaments and Super Over balls aren’t counted.</p>
+      {own && (
+        <Link to="/leaderboard?view=records" className="inline-flex min-h-11 items-center gap-1.5 font-semibold text-accent underline underline-offset-2">
+          <Medal size={16} aria-hidden /> See how you compare
+        </Link>
+      )}
 
       {s.played === 0 ? (
         <div className="mt-4">
@@ -102,16 +104,7 @@ export function StatsPage() {
             </p>
             {s.total.matches > 0 ? (
               <Tabs.Root value={tab} onValueChange={(t) => change('tab', t === 'overview' ? '' : t)} activationMode="manual">
-                <Tabs.List aria-label="Stats" className="mb-4 flex gap-1 rounded-xl bg-black/5 p-1 dark:bg-white/5 sm:w-fit">
-                  {tabsFor(own).map((t) => (
-                    <Tabs.Trigger
-                      key={t.key} value={t.key}
-                      className="min-h-11 flex-1 cursor-pointer rounded-lg px-1 text-sm font-semibold text-muted min-[375px]:text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent data-[state=active]:bg-[var(--card-bg)] data-[state=active]:text-fg data-[state=active]:shadow dark:data-[state=active]:bg-white/15 sm:px-6"
-                    >
-                      {t.label}
-                    </Tabs.Trigger>
-                  ))}
-                </Tabs.List>
+                <TabBar label="Stats" tabs={tabsFor(own)} />
                 <Tabs.Content value={tab} className="space-y-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
                   {tab === 'overview' ? <Overview splits={s} name={own ? 'You' : s.username} />
                     : tab === 'tactics' ? <Tactics filters={filters} total={s.total.matches} counted={s.counted} caller={readCaller(query)} onCaller={(c) => change('calls', c === 'all' ? '' : c)} clear={filtered && clear} />

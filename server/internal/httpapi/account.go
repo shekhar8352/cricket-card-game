@@ -178,7 +178,7 @@ func (s *Server) career(ctx context.Context, u store.User, own bool) (map[string
 			name, ok := opponents[*oppID]
 			if !ok {
 				if ou, err := s.Store.UserByID(ctx, *oppID); err == nil {
-					name = ou.Username
+					name = store.PublicName(ou.Username)
 				}
 				opponents[*oppID] = name
 			}
@@ -226,6 +226,9 @@ func (s *Server) career(ctx context.Context, u store.User, own bool) (map[string
 		return nil, nil, err
 	}
 	account := publicUser(u)
+	if !own {
+		account["username"] = store.PublicName(u.Username)
+	}
 	account["createdAt"] = u.CreatedAt
 	account["founder"] = u.Founder
 	account["season"] = nil

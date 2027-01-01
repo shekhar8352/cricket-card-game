@@ -9,6 +9,8 @@ import { Button } from '../components/ui/button'
 import { PageHeader, Panel } from '../components/ui/chrome'
 import { MatchMissing } from '../components/match/MatchMissing'
 import { isMissing, useMatch } from '../components/match/useMatch'
+import { Tip } from '../components/guide/Tip'
+import { useTips } from '../components/guide/useTips'
 import { ScoutingPanel } from '../components/match/MatchPlan'
 import { PlanEditor, type PlanSection } from '../components/match/PlanEditor'
 import { SwapNotice } from '../components/match/SwapNotice'
@@ -21,7 +23,7 @@ import { Stakes } from '../components/trophy/Stakes'
 import { WaitingRoom } from '../components/match/WaitingRoom'
 import { compareForm } from '../lib/ratings'
 import { pickValue } from '../lib/strategy'
-import { bestTeam, emptyPlan, placeInSlots, planErrors, planFromDefault, samePlan, toRequest, withTeam, type MatchPlan } from '../lib/plan'
+import { bestTeam, placeInSlots, planErrors, planFromDefault, samePlan, suggestedPlan, toRequest, withTeam, type MatchPlan } from '../lib/plan'
 
 /** Past the lineup stage: the match is being played, paused for a call, or finished. */
 const isUnderway = (status: string) => ['SIMULATING', 'AWAITING_CALL', 'INNINGS_BREAK', 'SUPER_OVER', 'COMPLETE'].includes(status)
@@ -63,15 +65,19 @@ export function LineupPage() {
     if (status && isUnderway(status)) nav(`/match/${id}/live`)
   }, [status, id, nav])
 
-  // Start from the saved default so locking in only needs tweaks; edits replace it.
-  const ready = cardsQ.isSuccess && savedQ.isSuccess
-  const current = plan ?? saved ?? emptyPlan()
+  // Start from the saved default, or the best seven for the pitch, so locking in only needs tweaks; edits replace it.
+  const pitch = match.data?.pitch
+  const suggested = useMemo(() => suggestedPlan(all, byId, pitch), [all, byId, pitch])
+  const ready = cardsQ.isSuccess && savedQ.isSuccess && !!match.data
+  const current = plan ?? saved ?? suggested
   const { squadErr, bowlErr, ok } = planErrors(current, byId)
   const changedFromDefault = !!saved && !samePlan(current, saved)
+  const youLocked = (match.data?.youAreHome ? match.data?.homeLineup : match.data?.awayLineup)?.locked
   const swaps = savedQ.data?.swaps ?? []
+  const tips = useTips()
+  const tipUp = ready && ok && !youLocked && tips.shows('lineup')
 
   function fill(by: 'pitch' | 'form') {
-    const pitch = match.data?.pitch
     const rank = by === 'form' ? compareForm : (a: (typeof all)[number], b: (typeof all)[number]) => pickValue(b, pitch) - pickValue(a, pitch)
     setPlan(withTeam(current, placeInSlots(bestTeam(all, rank)), byId))
     setNote('')
@@ -82,6 +88,7 @@ export function LineupPage() {
     setBusy('lock')
     try {
       const m = await api.lockLineup(id!, toRequest(current))
+      if (tipUp) tips.close('lineup')
       if (isUnderway(m.status)) nav(`/match/${id}/live`)
       else setNote('Locked in. Waiting for your opponent.')
     } catch (e) {
@@ -121,7 +128,6 @@ export function LineupPage() {
     )
   }
 
-  const youLocked = (match.data?.youAreHome ? match.data?.homeLineup : match.data?.awayLineup)?.locked
   const fillTools = (
     <div className="chip-row">
       {saved && <Button variant="outline" disabled={!changedFromDefault} onClick={() => { setPlan(null); setNote('Back to your default.') }}><RotateCcw size={16} aria-hidden /> Load my default</Button>}
@@ -187,8 +193,10 @@ export function LineupPage() {
           <p>Your default team, captain and orders are loaded. Adjust for this pitch and opponent, or lock in as is.</p>
         </div>
       )}
-      {ready && !saved && (
-        <p className="text-sm text-muted">Tip: save a default in <Link className="underline" to="/squad">Squad &amp; strategy</Link> and every match will start from it.</p>
+      {tipUp ? (
+        <Tip id="lineup" onClose={() => tips.close('lineup')} onSkipAll={tips.skipAll} />
+      ) : ready && !saved && (
+        <p className="text-sm text-muted">You start with your best seven for this pitch. To start from a team of your own, save one in <Link className="underline" to="/squad">Squad &amp; strategy</Link>.</p>
       )}
 
       {ready && tab === 'summary' && (

@@ -36,6 +36,8 @@ type Server struct {
 	Q      *matchmaking.Queue
 	Redis  *redis.Client
 	Secret []byte
+
+	compared recent[recordsKey, comparison]
 }
 
 func New(s *store.Store, q *matchmaking.Queue, rdb *redis.Client, secret string) *Server {
@@ -114,6 +116,7 @@ func (s *Server) Router() http.Handler {
 		r.Post("/tournaments/{id}/leave", s.leaveTournament)
 		r.Post("/tournaments/{id}/autoplay", s.autoplayTournament)
 		r.Get("/leaderboard", s.leaderboard)
+		r.Get("/records", s.records)
 		r.Get("/users/{id}", s.userProfile)
 		r.Get("/users/{id}/splits", s.userSplits)
 		r.Get("/traits", s.traits)
@@ -543,7 +546,7 @@ func (s *Server) leaderboard(w http.ResponseWriter, r *http.Request) {
 	var out []row
 	for i, u := range users {
 		rk := trophy.RankOf(u.Arena, u.Trophies)
-		out = append(out, row{i + 1, u.ID.String(), u.Username, u.Trophies, u.Arena, rk.Label, rk.Protected, max(u.BestTrophies, u.Trophies), u.ID == me.ID})
+		out = append(out, row{i + 1, u.ID.String(), store.PublicName(u.Username), u.Trophies, u.Arena, rk.Label, rk.Protected, max(u.BestTrophies, u.Trophies), u.ID == me.ID})
 	}
 	writeJSON(w, 200, out)
 }
@@ -699,13 +702,13 @@ func (s *Server) matchDTO(ctx context.Context, m store.MatchRow, viewer store.Us
 		}
 	} else if m.AwayUserID != nil {
 		if u, err := s.Store.UserByID(ctx, *m.AwayUserID); err == nil {
-			oppName = u.Username
+			oppName = store.PublicName(u.Username)
 			oppTrophies = u.Trophies
 		}
 	}
 	if viewer.ID != m.HomeUserID && m.AwayUserID != nil && viewer.ID == *m.AwayUserID {
 		if u, err := s.Store.UserByID(ctx, m.HomeUserID); err == nil {
-			oppName = u.Username
+			oppName = store.PublicName(u.Username)
 			oppTrophies = u.Trophies
 		}
 	}
@@ -754,7 +757,7 @@ func (s *Server) matchDTO(ctx context.Context, m store.MatchRow, viewer store.Us
 			dto["stage"] = *m.Stage
 		}
 		if t, err := s.Store.TournamentByID(ctx, *m.TournamentID); err == nil {
-			dto["tournamentName"] = t.Name
+			dto["tournamentName"] = store.PublicName(t.Name)
 		}
 	}
 	if m.Status == match.StatusWaitingRoom && m.RoomCode != nil {
@@ -820,6 +823,7 @@ func mapCard(c store.CardRow) map[string]any {
 	}
 }
 
+// publicUser is an account as its own player sees it, with the whole username.
 func publicUser(u store.User) map[string]any {
 	next := trophy.NextAfter(u.Arena)
 	var nextName string

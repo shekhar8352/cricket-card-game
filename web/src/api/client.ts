@@ -1,6 +1,7 @@
 import type { SavedDefault } from '../lib/plan'
+import type { RecordFilters } from '../lib/records'
 import { filterQuery, type SplitFilters } from '../lib/splits'
-import type { AccountStats, CallBody, PublicProfile, EngineModel, LeaderRow, MatchDTO, OddsRequest, OddsResult, PathOption, PlayerCard, SeasonChoice, SeasonOutcome, SeasonState, SeasonView, Splits, Streak, SuperOverPicks, TacticsSplits, Tournament, TournamentSummary, TrainResult, TrophyProgress, User } from '../types/engine'
+import type { AccountStats, CallBody, PublicProfile, EngineModel, LeaderRow, MatchDTO, OddsRequest, OddsResult, PathOption, PlayerCard, Records, SeasonChoice, SeasonOutcome, SeasonState, SeasonView, Splits, Streak, SuperOverPicks, TacticsSplits, Tournament, TournamentSummary, TrainResult, TrophyProgress, User } from '../types/engine'
 
 /** Before a match the player picks the seven, the captain, the orders and a game plan for each discipline. */
 export interface LineupBody {
@@ -141,6 +142,7 @@ export const api = {
   lockLineup: (id: string, body: LineupBody) =>
     req<MatchDTO>(`/matches/${id}/lineup`, { method: 'POST', body: JSON.stringify(body) }),
   leaderboard: (arena?: string) => req<LeaderRow[]>(`/leaderboard${arena ? `?arena=${arena}` : ''}`),
+  records: (asked: RecordFilters) => req<Records>(`/records${filterQuery(asked)}`),
   traits: () => req<{ code: string; name: string; description: string }[]>('/traits'),
 }
 

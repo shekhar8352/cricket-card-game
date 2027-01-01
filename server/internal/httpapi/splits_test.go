@@ -72,7 +72,7 @@ func giveMatch(t *testing.T, s *Server, user uuid.UUID, at time.Time, pitch, out
 		return
 	}
 	data, _ := json.Marshal(sheet)
-	if err := s.Store.SaveSheet(ctx, store.SheetRow{UserID: user, MatchID: m.ID, PlayedAt: at, VsBot: true, Pitch: pitch, Outcome: outcome, Data: data}); err != nil {
+	if err := s.Store.SaveSheet(ctx, store.SheetRow{UserID: user, MatchID: m.ID, PlayedAt: at, VsBot: true, Pitch: pitch, Outcome: outcome, Data: data, Marks: sheet.Marks()}); err != nil {
 		t.Fatal(err)
 	}
 }

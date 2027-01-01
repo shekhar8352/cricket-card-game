@@ -1,7 +1,8 @@
 import { SQUAD_SLOTS } from './labels'
 import { defaultBattingOrder, defaultBowlingPlan, validateBowlingPlan, validateSquad } from './rules'
 import { bestCaptain } from './captaincy'
-import type { PlayerCard, Role } from '../types/engine'
+import { pickValue } from './strategy'
+import type { PitchDef, PlayerCard, Role } from '../types/engine'
 
 /** What a player sets before a match. The captain makes the tactical calls. */
 export interface MatchPlan {
@@ -68,6 +69,11 @@ export function bestTeam(all: PlayerCard[], rank: (a: PlayerCard, b: PlayerCard)
       .slice(0, n)
   }
   return [...take('BAT', 3), ...take('WK', 1), ...take('AR', 1), ...take('BOWL', 2)]
+}
+
+/** Where a line-up starts without a saved team: the best seven for the pitch, with their captain and orders. */
+export function suggestedPlan(all: PlayerCard[], byId: Record<string, PlayerCard>, pitch?: PitchDef): MatchPlan {
+  return withTeam(emptyPlan(), placeInSlots(bestTeam(all, (a, b) => pickValue(b, pitch) - pickValue(a, pitch))), byId)
 }
 
 /**

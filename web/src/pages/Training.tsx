@@ -9,6 +9,8 @@ import { ConfirmSheet } from '../components/training/ConfirmSheet'
 import { PathPanel, Step } from '../components/training/PathPicker'
 import { CHOICE_KEY, usePlanned14 } from '../components/season/seasonChoice'
 import { SeasonNote } from '../components/season/SeasonPanel'
+import { Tip } from '../components/guide/Tip'
+import { useTips } from '../components/guide/useTips'
 import { Button } from '../components/ui/button'
 import { EmptyState, PageHeader, Panel } from '../components/ui/chrome'
 import { shortName } from '../lib/cardStats'
@@ -49,6 +51,7 @@ export function TrainingPage() {
 
 function TargetPicker({ all, loading, inSquad, prog, balance = 0, season, planned, onPick }: { all: Card[]; loading: boolean; inSquad: Set<string>; prog?: Progression; balance?: number; season?: SeasonState; planned?: Set<string>; onPick: (id: string) => void }) {
   const [showAll, setShowAll] = useState(false)
+  const tips = useTips()
   const rows = useMemo(() => {
     const team = teamCards(all, inSquad)
     return all.map((c) => {
@@ -97,6 +100,7 @@ function TargetPicker({ all, loading, inSquad, prog, balance = 0, season, planne
         }
         action={balance > 0 && <p className="inline-flex items-center gap-1.5 rounded-full bg-cta/15 px-3 py-1.5 text-sm font-semibold"><Zap size={16} className="text-cta" aria-hidden /> {balance} training XP to spend</p>}
       />
+      {balance > 0 && tips.shows('training') && <Tip id="training" className="mb-4" onClose={() => tips.close('training')} onSkipAll={tips.skipAll} />}
       <SeasonNote season={season} limits />
       {all.length === 0 && !loading ? (
         <EmptyState title="No cards to train" body="Earn cards from matches, then come back to level them up." />

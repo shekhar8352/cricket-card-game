@@ -5,7 +5,8 @@ import { useQuery } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import { Calculator, Clock, Crown, Dice5, Eye, Gauge, Hand, Percent, Layers, Link2, ListChecks, Lock, Scale, Shield, ShieldAlert, Sparkles, Star, Swords, Trophy, Wind, Zap } from 'lucide-react'
 import { CAPTAINCY_ATTRS } from '../lib/captaincy'
-import { api } from '../api/client'
+import { api, getToken } from '../api/client'
+import { TipsAgain } from '../components/guide/TipsAgain'
 import { Panel } from '../components/ui/chrome'
 import { PitchCard, PlanSegment } from '../components/match/MatchPlan'
 import { cn } from '../lib/cn'
@@ -78,6 +79,8 @@ export function EnginePage() {
             </p>
           </div>
         </header>
+
+        {getToken() && <TipsAgain />}
 
         {q.isPending && <p className="text-muted">Loading the engine’s numbers…</p>}
         {q.isError && <p className="text-wicket">Couldn’t load the engine model: {(q.error as Error).message}</p>}

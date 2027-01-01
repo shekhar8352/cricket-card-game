@@ -55,7 +55,7 @@ func (s *Service) saveSheets(ctx context.Context, m store.MatchRow, res engine.M
 		}
 		errs = append(errs, s.Store.SaveSheet(ctx, store.SheetRow{
 			UserID: player, MatchID: m.ID, PlayedAt: m.CreatedAt, VsBot: m.IsBot, BatFirst: res.Innings[0].BattingSide == side,
-			Pitch: string(res.Pitch), Outcome: outcome, Data: mustJSON(sheet),
+			Pitch: string(res.Pitch), Outcome: outcome, Data: mustJSON(sheet), Marks: sheet.Marks(),
 		}))
 	}
 	return errors.Join(errs...)
@@ -83,8 +83,8 @@ func (s *Service) fillSheet(ctx context.Context, id uuid.UUID) error {
 }
 
 // SheetFiller records the matches that have no up-to-date sheet, a few at a
-// time and the newest first: those played before there were sheets, counted by
-// older rules, or whose sheet couldn't be saved when they ended.
+// time and the newest first: those played before there were sheets or their plain
+// numbers, counted by older rules, or whose sheet couldn't be saved when they ended.
 type SheetFiller struct {
 	s      *Service
 	before store.MatchKey     // where the pass has got to
@@ -96,6 +96,10 @@ type SheetFiller struct {
 func (s *Service) NewSheetFiller() *SheetFiller {
 	return &SheetFiller{s: s, bad: map[uuid.UUID]bool{}}
 }
+
+// SheetsFilled tells whether a SheetFiller has been through every match since the
+// server started. What still has no sheet then can't be counted.
+func (s *Service) SheetsFilled() bool { return s.sheetsFilled.Load() }
 
 // Step records up to n matches. It returns true at the end of a pass over them
 // all; the next step starts a new one. When the database doesn't answer, steps do
@@ -138,5 +142,6 @@ func (f *SheetFiller) Step(ctx context.Context, n int) (done bool) {
 		log.Printf("match sheets: added %d matches", f.saved)
 	}
 	f.before, f.saved = store.MatchKey{}, 0
+	f.s.sheetsFilled.Store(true)
 	return true
 }

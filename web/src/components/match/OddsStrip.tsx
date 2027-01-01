@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import { ArrowDown, ArrowUp } from 'lucide-react'
 import { cn } from '../../lib/cn'
 import { inTen, type OddsAgainst } from '../../lib/tactics'
@@ -14,8 +15,14 @@ export function OddsStrip({ row, call, youBat, theirLabel }: {
   youBat: boolean
   theirLabel: (theirs: OddsAgainst['theirs']) => string
 }) {
+  // On a small phone the odds can start behind the buttons at the bottom of the panel.
+  const strip = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (call) strip.current?.scrollIntoView({ block: 'nearest' })
+  }, [call])
+
   return (
-    <section aria-label={call ? `The odds for ${call}` : 'The odds'} aria-live="polite" className="grid min-h-[4.25rem] rounded-xl bg-black/5 dark:bg-white/5 px-1 py-1.5">
+    <section ref={strip} aria-label={call ? `The odds for ${call}` : 'The odds'} aria-live="polite" className="grid min-h-[4.25rem] rounded-xl bg-black/5 dark:bg-white/5 px-1 py-1.5">
       {row ? (
         <ul className="grid grid-cols-3 gap-1">
           {row.map((c, i) => {

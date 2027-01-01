@@ -3,7 +3,7 @@ import { cn } from '../../lib/cn'
 import { PITCHES, type SplitFilters } from '../../lib/splits'
 import { controlClass } from '../ui/chrome'
 
-function Filter({ label, value, onChange, children }: { label: string; value?: string; onChange: (value: string) => void; children: ReactNode }) {
+export function Filter({ label, value, onChange, children }: { label: string; value?: string; onChange: (value: string) => void; children: ReactNode }) {
   return (
     <label className="min-w-0 text-sm font-medium text-muted">
       {label}
@@ -11,6 +11,16 @@ function Filter({ label, value, onChange, children }: { label: string; value?: s
         {children}
       </select>
     </label>
+  )
+}
+
+export function VsFilter({ value, onChange }: { value?: string; onChange: (value: string) => void }) {
+  return (
+    <Filter label="Against" value={value} onChange={onChange}>
+      <option value="">Everyone</option>
+      <option value="players">Players</option>
+      <option value="bots">Bots</option>
+    </Filter>
   )
 }
 
@@ -25,11 +35,7 @@ export function Filters({ value, seasons, onChange }: { value: SplitFilters; sea
           <option value="before">Before Season 1</option>
         </Filter>
       )}
-      <Filter label="Against" value={value.vs} onChange={(v) => onChange('vs', v)}>
-        <option value="">Everyone</option>
-        <option value="players">Players</option>
-        <option value="bots">Bots</option>
-      </Filter>
+      <VsFilter value={value.vs} onChange={(v) => onChange('vs', v)} />
       <Filter label="Pitch" value={value.pitch} onChange={(v) => onChange('pitch', v)}>
         <option value="">All pitches</option>
         {PITCHES.map((p) => <option key={p.code} value={p.code}>{p.label}</option>)}

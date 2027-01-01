@@ -1,4 +1,4 @@
-import { bestTeam, emptyPlan, placeInSlots, planErrors, planFromDefault, swapIn, swapNote, withTeam } from './plan'
+import { bestTeam, emptyPlan, placeInSlots, planErrors, planFromDefault, suggestedPlan, swapIn, swapNote, withTeam } from './plan'
 import { pickValue } from './strategy'
 import type { BowlType, PitchDef, PlayerCard, Role } from '../types/engine'
 
@@ -34,6 +34,15 @@ const byId = Object.fromEntries(all.map((c) => [c.id, c]))
 const forPitch = (p: PitchDef) => bestTeam(all, (a, b) => pickValue(b, p) - pickValue(a, p)).map((c) => c.id)
 eq(forPitch(balanced), ['star-new', 'b2', 'b3', 'wk', 'ar', 'top', 'spin'], 'best team, balanced')
 eq(forPitch(green), ['star-new', 'b2', 'b3', 'wk', 'ar', 'top', 'pace'], 'best team, green')
+
+// Without a saved team a line-up starts from the best seven for the pitch, ready to lock in.
+const start = suggestedPlan(all, byId, green)
+eq(start.picked, ['star-new', 'b2', 'b3', 'wk', 'ar', 'top', 'pace'], 'suggested team, green')
+eq(planErrors(start, byId).ok, true, 'a suggested team can be locked in')
+eq(start.picked.includes(start.captainId), true, 'it has a captain')
+const noKeeper = all.filter((c) => c.role !== 'WK')
+eq(planErrors(suggestedPlan(noKeeper, byId, green), byId).squadErr, 'Add 1 more player', 'a gap stays open when nobody fits it')
+eq(suggestedPlan([], {}, undefined), emptyPlan(), 'no cards')
 
 // Swapping in another copy keeps the place, the orders and the armband.
 const seven = { ...withTeam(emptyPlan(), ['star-new', 'b2', 'b3', 'wk', 'ar', 'top', 'spin'], byId), captainId: 'star-new' }

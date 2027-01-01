@@ -5,8 +5,10 @@ import { Button } from '../components/ui/button'
 import { EmptyState, Panel } from '../components/ui/chrome'
 import { RankPanel } from '../components/trophy/RankPanel'
 import { PlayerCard } from '../components/card/PlayerCard'
+import { FirstSteps } from '../components/guide/FirstSteps'
 import { SeasonPanel } from '../components/season/SeasonPanel'
 import { useSeasonGate } from '../components/season/useSeasonGate'
+import { finishedMatches } from '../lib/guide'
 import { nextWin, placementText } from '../lib/trophies'
 import { matchPath, statusLabel } from '../lib/labels'
 import { ratingsNoticeDue, skipRatingsNotice } from '../lib/ratingsNotice'
@@ -34,6 +36,7 @@ export function HomePage() {
   // Friendlies stay out of the record, like they do for trophies and streaks.
   const done = (hist.data ?? []).filter((m) => m.status === 'COMPLETE' && (!m.mode || m.mode === 'ranked'))
   const played = done.length
+  const finished = finishedMatches(hist.data)
   const wins = done.filter((m) => m.winnerUserId === user?.id).length
   const streak = me.data?.streak
   // During a season: the ranked match to finish first, or the placement match that comes next.
@@ -55,13 +58,16 @@ export function HomePage() {
     }
   }
 
+  const play = () => (open ? nav(matchPath(open)) : start('bot'))
+
   return (
     <div className="space-y-8">
       {starter && (
         <Panel>
           <h2 className="font-display text-3xl font-bold uppercase">Your starter pack <span className="text-cta">has arrived!</span></h2>
           <p className="text-muted mt-1 mb-4">Tap each card to turn it over. These players are yours to keep.</p>
-          <div className="felt-tray flex flex-wrap gap-3">
+          {/* One row that swipes on phones, so the rest of the page isn't ten cards further down. */}
+          <div className="felt-tray chip-scroll flex gap-3 overflow-x-auto sm:flex-wrap">
             {starter.map((c, i) => (
               <PlayerCard key={c.id} card={c} hidden={!flipped[i]} placeholder="Tap to reveal" onClick={() => setFlipped((f) => ({ ...f, [i]: true }))} />
             ))}
@@ -72,6 +78,8 @@ export function HomePage() {
           </div>
         </Panel>
       )}
+
+      <FirstSteps finished={finished} busy={!!busy} onPlay={play} />
 
       <SeasonPanel season={me.data?.season} />
 
@@ -108,11 +116,12 @@ export function HomePage() {
             </h1>
             <p className="text-white/80 mt-3 max-w-md text-lg">Seven cards. Five overs. Every ball can swing it. Win to climb the arenas and earn new players.</p>
             <div className="flex flex-wrap gap-3 mt-6">
-              <Button className="min-h-14 px-7 text-2xl" disabled={!!busy} onClick={() => (open ? nav(matchPath(open)) : start('bot'))}>
+              <Button className="min-h-14 px-7 text-2xl" disabled={!!busy} onClick={play}>
                 <Play size={22} fill="currentColor" aria-hidden />
                 {busy === 'bot' ? 'Starting…' : open ? 'Finish your match' : placement ? placementText(placement) : 'Quick match'}
               </Button>
-              {!open && !placement && (
+              {/* Against people calls are timed, so a first match is against a bot. */}
+              {!open && !placement && (!!finished || hist.isError) && (
                 <Button variant="pitch" className="min-h-14 px-6 text-xl" disabled={!!busy} onClick={() => start('pvp')}>
                   <Swords size={20} aria-hidden />
                   {busy === 'pvp' ? 'Searching…' : 'Versus player'}
@@ -181,8 +190,8 @@ export function HomePage() {
       <section className="grid sm:grid-cols-3 gap-3">
         {[
           { Icon: Users, title: 'Pick your seven', body: '3 batters, a keeper, an all-rounder and 2 bowlers.' },
-          { Icon: ListOrdered, title: 'Pick a captain', body: 'Your captain makes the calls. You set the batting and bowling order.' },
-          { Icon: Flame, title: 'Call it at the break', body: 'Watch live, then make the call that wins the chase.' },
+          { Icon: ListOrdered, title: 'Pick a captain', body: 'You set the batting and bowling order. Your captain decides any over you leave to them.' },
+          { Icon: Flame, title: 'Make a call every over', body: 'Choose how to bat or bowl, see the odds, then watch it play out.' },
         ].map(({ Icon, title, body }, i) => (
           <Panel key={title} className="flex gap-3 items-start">
             <span className="grid place-items-center w-11 h-11 shrink-0 rounded-xl bg-accent/15 text-accent">

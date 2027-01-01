@@ -533,6 +533,48 @@ export interface LeaderRow {
   me: boolean
 }
 
+/** A player's place on one of the nine boards. Which figures it has depends on the board. */
+export interface BoardPlace {
+  place: number
+  id: string
+  username: string
+  me: boolean
+  matches: number
+  runs: number
+  balls: number
+  wickets: number
+  sixes?: number
+  /** Won by this many runs. */
+  by?: number
+  /** Whose score or spell it was. */
+  cricketer?: { name: string }
+}
+
+export interface Board {
+  key: 'total' | 'score' | 'spell' | 'win' | 'runs' | 'wickets' | 'sixes' | 'rate' | 'economy'
+  /** The first ten, best first. */
+  top: BoardPlace[]
+  /** Your place when it's outside them. */
+  you?: BoardPlace
+  /** Matches you lack for a board of rates. */
+  needs?: number
+}
+
+/** All players compared over their ranked matches. Up to a minute old. */
+export interface Records {
+  boards: Board[]
+  /** Matches needed for a board of rates. */
+  needed: number
+  counted: number
+  played: number
+  /** Older matches are still being counted. */
+  filling: boolean
+  /** The one running, or 0. */
+  season: number
+  /** So far, newest first. */
+  seasons: number[]
+}
+
 export interface StatPlayer {
   playerId: string
   name: string

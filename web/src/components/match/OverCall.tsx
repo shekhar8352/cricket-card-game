@@ -11,6 +11,9 @@ import { Actions, CallTimer, RadioRow, Tile } from './callParts'
 import { HandPicker } from './HandPicker'
 import { OddsStrip } from './OddsStrip'
 import { useSend } from './useSend'
+import { callTip } from '../../lib/guide'
+import { Tip } from '../guide/Tip'
+import { useTips } from '../guide/useTips'
 
 /** Your call for the coming over: how you bat or your field, its odds, your cards, and who bowls next. */
 export function OverCall({ m, cards, model, youBat, opponent, tendency, onDone, onPick, onSent }: CallPanelProps) {
@@ -37,6 +40,14 @@ export function OverCall({ m, cards, model, youBat, opponent, tendency, onDone, 
   const call = youBat ? approach : field
   const hand = handView({ held: m.hands?.[yours], playable: p.cards, captainCard: cap.card, model })
   const picked = hand.find((c) => c.code === card)
+  // One tip a call: closing it doesn't bring up the next one until the next over.
+  const tips = useTips()
+  const [tipDone, setTipDone] = useState(false)
+  const tip = tipDone ? null : callTip({ bot: m.isBot, youBat, cards: hand.length > 0, bowlers: !youBat && bowlers.length > 1, botReads: !!p.botMayRead }, tips.seen, tips.finished)
+  function closeTip() {
+    if (tip) tips.close(tip)
+    setTipDone(true)
+  }
   const aboutMove = stroke && (about === 'move' || !picked)
   const info = aboutMove
     ? { text: move?.description ?? '', note: undefined }
@@ -58,6 +69,7 @@ export function OverCall({ m, cards, model, youBat, opponent, tendency, onDone, 
       from: { x: r.left + r.width / 2, y: r.top + r.height / 2 },
     })
     send(sel)
+    closeTip()
   }
 
   return (
@@ -80,6 +92,7 @@ export function OverCall({ m, cards, model, youBat, opponent, tendency, onDone, 
         {[opponentHolds(m.hands?.[theirs], !!m.reviewsLeft?.[theirs], opponent, model), tendency, !!p.odds?.length && `The odds leave out ${opponent}’s card and any masterstroke.`]
           .filter(Boolean).map((line) => <p key={String(line)}>{line}</p>)}
       </Scout>
+      {tip && <Tip id={tip} onClose={closeTip} onSkipAll={tips.skipAll} />}
       <RadioRow label={youBat ? 'How you bat' : 'Your field'} className="grid grid-cols-3 gap-2">
         {youBat
           ? (p.approaches ?? []).map((a, i) => <Tile key={a} on={approach === a} first={!approach && i === 0} onClick={() => { setApproach(a); onPick?.({ approach: a }) }} name={APPROACH[a].label} captain={cap.approach === a} />)

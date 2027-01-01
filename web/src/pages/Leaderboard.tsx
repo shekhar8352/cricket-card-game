@@ -1,16 +1,53 @@
+import * as Tabs from '@radix-ui/react-tabs'
+import { useOpenAtTop } from '../components/layout/useOpenAtTop'
+import { Boards } from '../components/stats/Boards'
 import { ArenaBadge } from '../components/trophy/ArenaBadge'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../api/client'
+import { Button } from '../components/ui/button'
 import { Choice, EmptyState, PageHeader, Panel } from '../components/ui/chrome'
+import { TabBar } from '../components/ui/TabBar'
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { ChevronRight } from 'lucide-react'
 import { joinBoard } from '../lib/season'
+import { clearFilters } from '../lib/splits'
 
 /** Division number from a label like "Gold II" (0 for the top arena). */
 const divisionOf = (label?: string) => (label?.endsWith(' III') ? 3 : label?.endsWith(' II') ? 2 : label?.endsWith(' I') ? 1 : 0)
 
+const VIEWS = [{ key: 'trophies', label: 'Trophies' }, { key: 'records', label: 'Records' }] as const
+
+/** Players by trophies, or by what they have done in their matches. */
 export function LeaderboardPage() {
+  const [query, setQuery] = useSearchParams()
+  const me = useQuery({ queryKey: ['me'], queryFn: api.me })
+  const view = query.get('view') === 'records' ? 'records' : 'trophies'
+  useOpenAtTop()
+
+  function open(v: string) {
+    const next = clearFilters(query)
+    if (v === 'trophies') next.delete('view')
+    else next.set('view', v)
+    setQuery(next, { preventScrollReset: true })
+  }
+  return (
+    <div>
+      <PageHeader title="Leaderboard" />
+      <Tabs.Root value={view} onValueChange={open} activationMode="manual">
+        <TabBar label="Leaderboard" tabs={VIEWS} />
+        <Tabs.Content value={view} className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
+          {view === 'trophies' ? <Trophies />
+            : me.data ? <Boards running={me.data.season?.now?.number ?? null} />
+            : me.isError ? <EmptyState title="Couldn’t load the records" body={me.error.message} action={<Button onClick={() => me.refetch()}>Retry</Button>} />
+            : <p className="text-muted">Loading records…</p>}
+        </Tabs.Content>
+      </Tabs.Root>
+    </div>
+  )
+}
+
+function Trophies() {
   const me = useQuery({ queryKey: ['me'], queryFn: api.me })
   const [tab, setTab] = useState<'global' | 'arena'>('global')
   const q = useQuery({
@@ -24,7 +61,7 @@ export function LeaderboardPage() {
 
   return (
     <div>
-      <PageHeader title={season?.now ? `Season ${season.now.number} leaderboard` : 'Leaderboard'} lede="Trophies decide the order. Arenas group players at a similar level. Tap a player to see their stats and default seven." />
+      <p className="mb-4 max-w-2xl text-sm leading-relaxed text-muted sm:text-base">{season?.now && `Season ${season.now.number}. `}Trophies decide the order. Arenas group players at a similar level. Tap a player to see their stats and default seven.</p>
       <div className="chip-row mb-4" role="group" aria-label="Leaderboard scope">
         <Choice pressed={tab === 'global'} onClick={() => setTab('global')}>Global</Choice>
         <Choice pressed={tab === 'arena'} onClick={() => setTab('arena')}>My arena{me.data?.user.arena ? ` · ${me.data.user.arena}` : ''}</Choice>
